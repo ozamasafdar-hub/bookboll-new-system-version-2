@@ -11,7 +11,7 @@
 | 3 | Platform staff alerts and action queues | Verified on Railway preview at `6f2be3c7` |
 | 4 | Shared export controls and Bookings | Verified on Railway preview at `9140320d` |
 | 5 | Member register and Payments exports | Verified on Railway preview at `32875c99` |
-| 6 | Platform policy editor | Planned |
+| 6 | Platform policy editor | Verified on Railway preview at `7d0a28d8` |
 | 7 | Versioned agreements at sign-in | Planned |
 | 8 | Complete preview checks and release evidence | Planned |
 
@@ -62,7 +62,7 @@ Railway preview deployed `9140320da6e3390d4db1e2cdac1e0f2d93d38f85`.
 
 ## Batch 5 results · 19 December 2026
 
-Railway preview deployed `32875c99a4f7d695a52ca9eb0b9f99034d1ec4a1`. Production was untouched. Continue with **Batch 6 · Platform policy editor** when requested.
+Railway preview deployed `32875c99a4f7d695a52ca9eb0b9f99034d1ec4a1`. Production was untouched.
 
 - Open [Member register](https://bookboll-admin-preview.up.railway.app/subscriptions) or [Payments](https://bookboll-admin-preview.up.railway.app/payments) and choose **Export**. The shared drawer starts with the current filters across all pages. Staff can select all accessible records or choose rows from the current page. Detail layouts use the full filtered or accessible set. Search fields, select groups, restore defaults and download CSV or Excel. Field preferences are separate for each role, business and layout. File headings use English.
 - The member summary has 29 selectable fields for a fully authorised account. Collections use one non-voided receipt per row with the member, period and charge reference. The summary subtracts reversals when calculating the amount paid. The collection report keeps collections and reversals in separate columns.
@@ -71,6 +71,18 @@ Railway preview deployed `32875c99a4f7d695a52ca9eb0b9f99034d1ec4a1`. Production 
 - **Local tests** — 495 admin tests, the admin build and 66 backend tests passed. Local fixtures covered a Premium provider, downgrade, split card and credit payments, partial refund tax, repeated batches and multi-booking checkouts. The isolated test database was removed. The available provider account on preview was on the Free plan and the preview register had no account-credit tender rows. No plans or financial records were changed for verification.
 - **Preview checks** — Chrome at 1474 × 1050 and 390 × 844 in light and dark mode covered both drawers, layout changes, field search, restoring defaults, remembered preferences, CSV across pages and Excel for two selected rows. The Free provider received the Premium prompt on both pages. Arabic field search and right-to-left layout passed at 320 and 1474 pixels. Raw filter values may appear in English. Free, restricted team and customer accounts could not export. The server rejected forged fields, stale counts, duplicate columns, out-of-scope IDs and reused tickets.
 - **Reconciliation** — The full export after deployment contained 22,493 unique payment references in 45 batches. The December filter returned 206 payments including 12 split bookings. All payment totals matched their 389 allocations by reference and currency. Both exchange adjustments matched payment cost details and had provider wallet links. The refund report returned 52 rows including 9 partial portions. Twelve sampled refund breakdowns matched the payment drawer. The register contained 106 enrolments. All 76 collections reconciled to 53 members with receipts, including 12 with multiple receipts. The filtered fee report returned 160 entries.
+
+## Batch 6 results · 20 December 2026
+
+Railway preview deployed `7d0a28d8646243e05a5bef033c9c6074a57e574e` for the editor and API. The shared reader shipped at `b9c47ee99b2785982bbcd3757498d1d9fb3169bd`. Production was untouched. Continue with **Batch 7 · Acceptance on the next login** when requested.
+
+- Open [Settings → Platform policies](https://bookboll-admin-preview.up.railway.app/platform-policies). Super Admins can publish. A Platform Admin needs **Draft platform policies** to edit. Provider roles, platform staff and customers cannot edit policies. Each document has an independent private draft. A stale revision or changed checkout configuration blocks submission.
+- Search 16 customer, 17 provider and 12 privacy topics. Edit English and Arabic, preview resolved values and compare with the last release. On the first release compare with the original using **View live page**. Save a change summary. Review both languages and confirm the audience and surfaces. Publish immediately or schedule using local time. The API stores UTC and immutable snapshots with the editor, publisher and change summary. A scheduled version locks editing until it takes effect.
+- Existing pages remain in place until the first release. The English starting drafts need review, particularly for payout schedules, refund choices, provider loyalty and invitations. Arabic titles and controls are in place. Supply and review Arabic body text for every topic before the first release. The language and placeholder checks cannot verify translation accuracy. No general release or sign-in prompt was issued.
+- [Customer terms](https://bookboll-marketplace-preview.up.railway.app/terms), [provider terms](https://bookboll-business-preview.up.railway.app/terms) and [privacy](https://bookboll-marketplace-preview.up.railway.app/privacy-policy) use a common public reader. Existing checkout links retain topic anchors. The reader refreshes on return to the tab, at a known effective time and once per minute to detect new releases. Historical links use `policyVersion`. Published text does not change financial logic.
+- Local checks passed for the admin build, 495 frontend tests and 31 backend tests with 246 assertions. The backend suite includes the opt-in drafting permission, denied publication, immutable history, conflicts, language validation, rule changes, UTC scheduling and preview isolation.
+- Railway preview browser tests used Chrome at 1474 and 390 pixels in light and dark mode. Arabic checks covered 320 pixels in dark mode and 1474 in light mode. Search, keyboard navigation, language switching, value insertion, saving, comparing, review, publishing and history passed without layout overflow or browser errors. Tested the shared reader in both languages on all three pages, including an open tab switching at the scheduled time, a previous version, customer terms in both themes and provider-branded terms on desktop and mobile.
+- Six restricted accounts received denials for editor reads, saves and publishing. The provider dashboard also hid the editor. The separate drafting grant and support-session restrictions were checked locally through tests or code inspection. Preview releases used synthetic text in disposable namespaces. All rehearsal records were removed. Normal public pages retained their original wording. Available, under process, in transfer and statement totals were unchanged.
 
 ## Original investigation before Batch 1
 
