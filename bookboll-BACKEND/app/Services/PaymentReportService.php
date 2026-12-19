@@ -122,13 +122,20 @@ final class PaymentReportService
             },$request->boolean('refresh'));
             return sendSuccess('Payments fetched',$data);
         }
-        $rows = PaymentReportCache::remember($scope, 'rows', function () use ($query, $hasAllocations, $actor) {
+        // Avoid deserializing the entire uncompressed payment history in the file cache.
+        $packed = PaymentReportCache::remember($scope, 'row-chunks', function () use ($query, $hasAllocations, $actor) {
             $rows = [];
             $query->toBase()->chunkById(\App\Support\PaymentReportBatch::SIZE, function ($batch) use (&$rows, $hasAllocations) {
                 foreach (\App\Support\PaymentReportBatch::rows($batch, $hasAllocations) as $row) $rows[] = $row;
             });
-            return $this->withProcessorIdentity($actor, $rows);
+            $rows = $this->withProcessorIdentity($actor, $rows);
+            $chunks = [];
+            foreach (array_chunk($rows,500) as $chunk) $chunks[] = gzcompress(serialize($chunk),1);
+            return $chunks;
         }, $request->boolean('refresh'));
+        $rows = [];
+        foreach ($packed as $chunk) array_push($rows,...unserialize(gzuncompress($chunk),['allowed_classes'=>false]));
+        unset($packed,$chunk);
         $creditReferences = [];
         array_push($rows, ...app(OfflineMembershipReport::class)->rows($actor, $creditReferences));
         $rows = array_map([\App\Support\BookbollFeeType::class, 'annotate'], $rows);

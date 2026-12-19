@@ -5,7 +5,7 @@ namespace App\Services;
 use App\Models\{BusinessWalletEntry,BookbollTreasuryEntry,BookbollTreasuryAccount,PaymentRefund};
 use App\Support\{AccessScope,Capabilities as C,Money,PaymentReference,PaymentReportTotals,ReceiptRefundEvidence};
 use Illuminate\Support\Arr;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\{Cache,Crypt,DB};
 
 /** Project the same scoped, sorted checkout groups used by the dashboard. */
 final class PaymentExport extends ReportAccess
@@ -13,6 +13,31 @@ final class PaymentExport extends ReportAccess
     public const DEFAULTS = ['reference','date','bookings','membership','method','status','currency','amount','paid','provider','refunded','allocation','recipient','refund_id','delivery'];
     public const NUMBERS = ['amount','paid','provider','pending','commission','gateway','net','fx','card','credit','returned','remaining','refunded','decision','base','tax','tax_returned','tax_net'];
     private array $batch = [];
+    public bool $stage = false;
+
+    /** Large reports reuse the sorted groups. Recheck the full scope before releasing a file. */
+    public function stagePages($query,string $key,int $size,$expires): void
+    {
+        foreach ($query->chunk($size) as $n=>$page) {
+            $sources = [];
+            foreach ($page as $id=>$info) {
+                $parent = $info['parent'] ?? $id;
+                $sources[$parent] = $this->batch[$parent];
+            }
+            $data = Crypt::encrypt([$page->all(),$sources]);
+            abort_unless(Cache::put("$key:source:$n",$data,$expires),503);
+        }
+        $this->batch=[];
+    }
+
+    public function page(string $key,int $n)
+    {
+        $data = Cache::get("$key:source:$n");
+        abort_unless($data,410,'Export expired. Start again.');
+        [$rows,$sources] = Crypt::decrypt($data);
+        foreach ($sources as $id=>$source) $this->batch[$id] = unserialize(gzuncompress($source),['allowed_classes'=>false]);
+        return collect($rows);
+    }
 
     public function groups(): array
     {
@@ -83,7 +108,9 @@ final class PaymentExport extends ReportAccess
                 $sources = $this->sources($children);
                 $rows[$id] = ['currency'=>$item['currency'],'amount'=>$item['amount'],'sources'=>$sources,
                     'stamp'=>hash('sha256',serialize(Arr::only($item,['status','amount','paid_amount','refunded_amount','payment_date','booking_id','member_id'])))];
-                if (isset($keep[$id]) || ($keep && $this->layout==='refunds' && isset($keep['parent:'.$id]))) {
+                if ($this->stage) {
+                    $this->batch[$id] = gzcompress(serialize([Arr::except($entry,['bookings','allocations','anchor']),$children]),1);
+                } elseif (isset($keep[$id]) || ($keep && $this->layout==='refunds' && isset($keep['parent:'.$id]))) {
                     $this->batch[$id] = [$entry,$children];
                 }
             }
@@ -179,13 +206,13 @@ final class PaymentExport extends ReportAccess
             $row = ['reference'=>$entry['display_reference'] ?? $part['display_reference'] ?? PaymentReference::forRow($part) ?? $parent,
                 'payments'=>$receipts->keys()->implode(' | '),'checkout'=>$values('checkout_reference'),
                 'date'=>$entry['payment_date'] ?? null,'created'=>$created ? \Carbon\Carbon::parse($created)->utc()->toDateTimeString():null,
-                'method'=>$entry['method'],'status'=>$entry['fee_status'] ?? $entry['status'],'source'=>$values('source'),
+                'method'=>$entry['fee_method'] ?? $entry['method'],'status'=>$entry['fee_status'] ?? $entry['status'],'source'=>$values('source'),
                 'channel'=>$values('sales_origin'),'creator'=>$values('created_by_kind'),'collection'=>$values('collection_kind'),
                 'seller'=>$values('business_name') ?: $values('operator'),'charge'=>$list($receipts,'charge_id'),
                 'intent'=>$list($receipts,'payment_intent_id'),'bookings'=>$values('booking_ref'),'booking_id'=>$values('booking_id'),
                 'booking_status'=>$list($bookings,'status'),'membership'=>$values('membership_name'),'program'=>$values('program_id'),
                 'member_id'=>$values('member_id'),'subscription'=>$values('subscription_id'),
-                'event'=>$receipts->map(fn($p)=>$p->financial_context['event_id'] ?? $p->financial_context['game_id'] ?? $p->booking?->game_id)->filter()->unique()->implode(' | '),
+                'event'=>$receipts->map(fn($p)=>$p->financial_context['hosted_game_id'] ?? $p->financial_context['event_id'] ?? $p->financial_context['game_id'] ?? $p->booking?->game_id)->filter()->unique()->implode(' | '),
                 'venue'=>$values('venue_name'),'listing'=>$values('listing_name'),'zone'=>$bookings->map(fn($b)=>$b->venue?->timezone_override ?: config('app.timezone'))->unique()->implode(' | '),
                 'service'=>$bookings->map(fn($b)=>substr($b->date,0,10).' '.substr($b->start_time,0,5))->implode(' | '),
                 'resources'=>$extras('resourcesAllocated'),'extras'=>$extras('addOns'),'customer'=>$values('customer_name'),

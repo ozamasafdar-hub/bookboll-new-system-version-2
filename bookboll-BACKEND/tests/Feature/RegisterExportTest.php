@@ -25,6 +25,21 @@ beforeEach(function () {
     $this->venue = Venue::create(['name'=>'Stadium','currency_override'=>'QAR','status'=>'active']);
 });
 
+it('exports a large register in independent pages without duplicating checkouts',function(){
+    $rows = [];
+    for ($i=0;$i<501;$i++) {
+        $rows[] = ['payment_id'=>'csv-'.$i,'amount'=>15,'currency'=>'QAR','date'=>'2026-12-12',
+            'method'=>'cash','status'=>'paid','type'=>'full','user_id'=>$this->customer->id];
+    }
+    Payment::insert($rows);
+    $ticket = $this->postJson($this->base.'prepare',['scope'=>'all','expected'=>501,'format'=>'csv','columns'=>['reference','amount']])
+        ->assertOk()->assertJsonPath('data.batches',2)->json('data');
+    foreach ([0,0,1] as $batch) $this->postJson($this->base.'next',$ticket+compact('batch'))->assertOk()
+        ->assertJsonPath('data.count',$batch ? 1:500);
+    $lines = explode("\n",trim($this->postJson($this->base.'download',$ticket)->assertOk()->streamedContent()));
+    expect(array_unique($lines))->toHaveCount(502);
+});
+
 function exportRegisterFile($test,$path,$count,$columns,$filters=[])
 {
     $input = ['scope'=>'filtered','filters'=>$filters];
@@ -69,7 +84,25 @@ it('prevents a provider from requesting internal fields, allocations or exportin
     $business = Business::create(['name'=>'Export QA','username'=>'exportqa','owner_id'=>$user->id,'status'=>'active']);
     $business->forceFill(['plan'=>'premium'])->saveQuietly();
     BusinessMembership::create(['business_id'=>$business->id,'user_id'=>$user->id,'role'=>'provider_admin','scope'=>'all','status'=>'active','version'=>1]);
-    $this->actingAs($user->fresh());
+    $this->venue->forceFill(['business_id'=>$business->id,'operator_type'=>'provider','owner_user_id'=>$user->id])->saveQuietly();
+    $booking = Booking::create(['venue_id'=>$this->venue->id,'user_id'=>$this->customer->id,'date'=>'2026-12-10',
+        'start_time'=>'18:00','end_time'=>'19:00','subtotal'=>100,'total_price'=>100,'currency'=>'QAR',
+        'status'=>'confirmed','payment_status'=>'fully_paid','origin'=>'bookboll_web']);
+    $payment = Payment::withoutEvents(fn()=>Payment::create(['booking_id'=>$booking->id,'user_id'=>$booking->user_id,
+        'type'=>'full','amount'=>100,'method'=>'online','status'=>'paid','currency'=>'QAR','date'=>'2026-12-10','payment_id'=>uniqid()]));
+    $payment->forceFill(['charge_id'=>'ch_partial','financial_context'=>['operator'=>'provider','business_id'=>$business->id,
+        'tax'=>\App\Support\CheckoutTax::line(10000,['pricing'=>'inclusive','components'=>[['name'=>'VAT','rate_bps'=>500]]])],
+        'processor_adjustment'=>['state'=>'refunded','loss_minor'=>2500,'fee_loss_minor'=>175,'provider_loss_minor'=>2325]])->saveQuietly();
+    foreach (['platform'=>700,'venue'=>9300] as $bucket=>$minor) {
+        $payment->ownedAllocations()->create(['bucket'=>$bucket,'amount_minor'=>$minor,'currency'=>'QAR',
+            'fee_rate'=>7,'basis'=>'provider_booking_quote']);
+    }
+    foreach ([$this->admin,$user->fresh()] as $actor) {
+        $this->actingAs($actor);
+        $csv = exportRegisterFile($this,$this->base,1,['amount','paid','returned','refunded','tax','tax_returned','tax_net']);
+        expect(trim($csv))->toEndWith('100,75,25,25,4.76,1.19,3.57');
+        expect(trim(exportRegisterFile($this,'/api/admin/payments/export/refunds/',1,['currency','amount'])))->toEndWith('QAR,25');
+    }
     $data = ['scope'=>'all'];
     $this->postJson($this->base.'options',$data)->assertOk()->assertJsonMissingPath('data.groups.Wallets.treasury');
     $this->postJson($this->base.'prepare',$data+['expected'=>1,'format'=>'csv','columns'=>['net']])->assertForbidden();

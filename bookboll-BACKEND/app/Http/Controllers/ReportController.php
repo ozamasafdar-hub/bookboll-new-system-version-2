@@ -73,6 +73,10 @@ final class ReportController extends Controller
             $scope = $data['scope'];
             $filters = $scope==='all' ? [] : ($data['filters'] ?? []);
             $selected = $scope==='selected' ? array_map($report instanceof PaymentExport ? 'strval' : 'intval',$data['ids']) : [];
+            if ($step==='prepare' && $report instanceof PaymentExport) {
+                abort_if(array_diff($data['columns'],array_keys($labels)),403,'One or more fields are unavailable.');
+                $report->stage = (int)$data['expected']>self::SIZE;
+            }
             $query = $report->query($filters,$selected);
             $count = (clone $query)->count();
             abort_if($scope==='selected' && (!$selected || count($selected)!==$count),403,'Selection unavailable.');
@@ -104,6 +108,7 @@ final class ReportController extends Controller
             $key = 'report:'.$identity.':'.$token;
             $expires = now()->addMinutes(15);
             $visibility = $report->visibility($query);
+            if ($report instanceof PaymentExport && $report->stage) $report->stagePages($query,$key,self::SIZE,$expires);
             $job = compact('filters','scope','selected','ids','columns','format','visibility');
             $job['until'] = $expires->timestamp;
             abort_unless(Cache::put($key,Crypt::encrypt($job),$expires),503);
@@ -121,11 +126,13 @@ final class ReportController extends Controller
         abort_if(array_diff($columns,array_keys($labels)),403);
         $chunks = array_chunk($job['ids'],self::SIZE);
         $wanted = count($chunks)===1 ? $chunks[0] : ($step==='next' ? ($chunks[$r->integer('batch')] ?? []) : []);
-        $query = $report->query($job['filters'],$job['selected'],$wanted);
+        if ($step!=='next') $query = $report->query($job['filters'],$job['selected'],$wanted);
         // The open drawer drives the queue one bounded batch at a time. Repeating a step is safe.
         if ($step==='next') {
             $index = $r->validate(['batch'=>'required|integer|min:0'])['batch'];
             abort_unless(count($chunks)>1 && isset($chunks[$index]),422);
+            $query = $report instanceof PaymentExport ? $report->page($key,(int)$index)
+                : $report->query($job['filters'],$job['selected'],$wanted);
             $rows = $report->rows($query,$chunks[$index],$columns);
             abort_unless(Cache::put("$key:$index",Crypt::encrypt($rows),$ttl),503);
             return sendSuccess('Batch ready',['count'=>count($rows)],200,false);
@@ -138,7 +145,10 @@ final class ReportController extends Controller
         } else {
             foreach ($chunks as $i=>$_) abort_unless(Cache::has("$key:$i"),410,'Export incomplete or expired. Start again.');
             $rows = (function() use ($chunks,$key) {
-                foreach ($chunks as $i=>$_) yield from Crypt::decrypt(Cache::pull("$key:$i"));
+                foreach ($chunks as $i=>$_) {
+                    yield from Crypt::decrypt(Cache::pull("$key:$i"));
+                    Cache::forget("$key:source:$i");
+                }
             })();
         }
         abort_unless(Cache::forget($key),410);
