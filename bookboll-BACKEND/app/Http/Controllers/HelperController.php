@@ -115,6 +115,10 @@ class HelperController extends Controller
 
     public function homePageData()
     {
+        if (!config('customer_reviews.enabled')) {
+            return sendSuccess('Data fetched successfully', []);
+        }
+
         $total_reviews  = Review::count();
         $average_rating = Review::avg('overall_rating') ?? 0;
 

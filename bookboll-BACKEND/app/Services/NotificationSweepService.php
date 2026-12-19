@@ -67,7 +67,7 @@ class NotificationSweepService
 
         $bookings = Booking::query()
             ->whereIn('venue_id', $venues->keys())
-            ->whereDate('date', '>=', $yesterday)
+            ->whereDate('date', '>=', config('customer_reviews.enabled') ? $yesterday : $today)
             ->whereDate('date', '<=', $until)
             ->where('status', 'confirmed')
             ->whereNotNull('user_id')
@@ -113,7 +113,7 @@ class NotificationSweepService
             if ($date >= $today && $date <= $until) {
                 $out[] = ['event_key' => 'booking_reminder', 'subject_id' => (string) $b->id, 'cycle_key' => $date] + $payload;
             }
-            if ($date === $yesterday) {
+            if (config('customer_reviews.enabled') && $date === $yesterday) {
                 $out[] = ['event_key' => 'review_request', 'subject_id' => (string) $b->id, 'cycle_key' => $date] + $payload;
             }
         }
@@ -163,6 +163,10 @@ class NotificationSweepService
             'subject_id'   => 'required|string|max:64',
             'cycle_key'    => 'required|string|max:32',
         ]);
+
+        if ($data['event_key'] === 'review_request' && !config('customer_reviews.enabled')) {
+            return sendSuccess('Suppressed', ['ok' => false, 'suppressed' => true]);
+        }
 
         NotificationLog::firstOrCreate($data);
 

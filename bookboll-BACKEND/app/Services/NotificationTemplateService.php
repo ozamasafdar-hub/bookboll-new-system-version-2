@@ -15,10 +15,39 @@ class NotificationTemplateService
 {
     public const SETTING_KEY = 'notification_templates';
 
+    // Reject untyped sends from old dashboard tabs as well as paused events.
+    public static function deliveryEvents(): array
+    {
+        $keys = ['booking_confirmation', 'booking_changed', 'booking_cancelled', 'payment_receipt', 'booking_reminder', 'hosted_event'];
+        if (config('customer_reviews.enabled')) {
+            $keys[] = 'review_request';
+        }
+        return $keys;
+    }
+
+    private function visible(?array $templates): ?array
+    {
+        if (!config('customer_reviews.enabled') && isset($templates['events']['review_request'])) {
+            unset($templates['events']['review_request']);
+        }
+        return $templates;
+    }
+
+    // Keep the archived override intact even when an older editor saves a stale copy.
+    private function forStorage(array $incoming, ?array $saved): array
+    {
+        $incoming = $this->visible($incoming);
+        if (!config('customer_reviews.enabled') && isset($saved['events']['review_request'])) {
+            $incoming['events']['review_request'] = $saved['events']['review_request'];
+        }
+        return $incoming;
+    }
+
     public function getPlatform()
     {
         return sendSuccess('Notification templates fetched', [
-            'templates' => $this->readPlatformTemplates(),
+            'templates' => $this->visible($this->readPlatformTemplates()),
+            'customer_reviews_enabled' => (bool) config('customer_reviews.enabled'),
             'scope'     => 'platform',
         ]);
     }
@@ -27,12 +56,13 @@ class NotificationTemplateService
     {
         $data = $request->validate([
             'templates' => 'required|array',
+            'templates.events' => 'sometimes|array',
         ]);
 
         Setting::updateOrCreate(
             ['key' => self::SETTING_KEY],
             [
-                'value'       => json_encode($data['templates']),
+                'value'       => json_encode($this->forStorage($data['templates'], $this->readPlatformTemplates())),
                 'type'        => 'json',
                 'description' => 'Marketplace default notification templates (email/sms/whatsapp)',
                 'updated_at'  => now(),
@@ -40,7 +70,8 @@ class NotificationTemplateService
         );
 
         return sendSuccess('Notification templates saved', [
-            'templates' => $data['templates'],
+            'templates' => $this->visible($data['templates']),
+            'customer_reviews_enabled' => (bool) config('customer_reviews.enabled'),
             'scope'     => 'platform',
         ]);
     }
@@ -53,8 +84,9 @@ class NotificationTemplateService
         }
 
         return sendSuccess('Business notification templates fetched', [
-            'platform'  => $this->readPlatformTemplates(),
-            'templates' => $business->notification_templates,
+            'platform'  => $this->visible($this->readPlatformTemplates()),
+            'templates' => $this->visible($business->notification_templates),
+            'customer_reviews_enabled' => (bool) config('customer_reviews.enabled'),
             'scope'     => 'business',
             'business'  => [
                 'id'   => $business->id,
@@ -72,13 +104,15 @@ class NotificationTemplateService
 
         $data = $request->validate([
             'templates' => 'required|array',
+            'templates.events' => 'sometimes|array',
         ]);
 
-        $business->notification_templates = $data['templates'];
+        $business->notification_templates = $this->forStorage($data['templates'], $business->notification_templates);
         $business->save();
 
         return sendSuccess('Business notification templates saved', [
-            'templates' => $business->notification_templates,
+            'templates' => $this->visible($business->notification_templates),
+            'customer_reviews_enabled' => (bool) config('customer_reviews.enabled'),
             'scope'     => 'business',
             'business'  => [
                 'id'   => $business->id,

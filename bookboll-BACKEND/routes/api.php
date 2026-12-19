@@ -906,16 +906,18 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
     Route::post('booking-claims/claim', [\App\Services\BookingClaimService::class, 'claim'])->middleware('throttle:10,1');
 
 
-        Route::get('my-reviews', [ReviewController::class, 'myReviews'])->name('customer.my-reviews');
-        Route::patch('reviews/{review}/helpful', [ReviewController::class, 'helpful'])->name('reviews.helpful');
-        Route::apiResource('reviews', ReviewController::class)->except(['show', 'index']);
+        if (config('customer_reviews.enabled')) {
+            Route::get('my-reviews', [ReviewController::class, 'myReviews'])->name('customer.my-reviews');
+            Route::patch('reviews/{review}/helpful', [ReviewController::class, 'helpful'])->name('reviews.helpful');
+            Route::apiResource('reviews', ReviewController::class)->except(['show', 'index']);
+            Route::get('bookings/reviewable', [ReviewController::class, 'reviewableBookings'])->name('bookings.reviewable');
+        }
 
         Route::get('gift-cards', [GiftCardController::class, 'fetchGiftCards'])->name('customer.gift-cards.index');
         Route::post('gift-cards/redeem', [GiftCardController::class, 'redeemGiftCard'])->name('gift-cards.redeem');
         Route::get('gift-cards/balance', [GiftCardController::class, 'getBalance'])->name('gift-cards.balance');
         Route::get('gift-cards/promocodes', [GiftCardController::class, 'getGiftCardPromocodes'])->name('gift-cards.promocodes');
 
-        Route::get('bookings/reviewable', [ReviewController::class, 'reviewableBookings'])->name('bookings.reviewable');
         Route::post('bookings/validate', [BookingController::class, 'validateBooking'])->name('bookings.validate');
         Route::post('bookings/confirm', [BookingController::class, 'confirmBooking'])->name('bookings.confirmBooking');
         Route::post('bookings/tax-quote', \App\Http\Controllers\BookingTaxQuoteController::class)->middleware('throttle:60,1');
@@ -959,8 +961,10 @@ Route::prefix('customer')->group(function () {
     Route::post('booking-claims/claim', [\App\Services\BookingClaimService::class, 'claim'])->middleware('throttle:10,1');
 
 
-    Route::get('reviews', [ReviewController::class, 'index'])->name('customer.reviews.index');
-    Route::get('reviews/my', [ReviewController::class, 'myReviews'])->name('customer.reviews.my');
+    if (config('customer_reviews.enabled')) {
+        Route::get('reviews', [ReviewController::class, 'index'])->name('customer.reviews.index');
+        Route::get('reviews/my', [ReviewController::class, 'myReviews'])->name('customer.reviews.my');
+    }
     // Same reasoning as the public password routes above: IP-keyed limits that stop
     // brute force / reset-spam without locking out a shared-IP user. The social logins
     // verify a provider token rather than a password, so they are left untouched.

@@ -2,7 +2,9 @@
 namespace App\Http\Controllers;
 
 use App\Services\WhatsappService;
+use App\Services\NotificationTemplateService;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class WhatsappController extends Controller
 {
@@ -12,6 +14,7 @@ class WhatsappController extends Controller
     public function send(Request $request)
     {
         $data = $request->validate([
+            'event_key' => ['required', 'string', Rule::in(NotificationTemplateService::deliveryEvents())],
             'action'     => 'nullable|in:send_text,send_template',
             'to'         => 'required|string',
             'text'       => 'nullable|string',

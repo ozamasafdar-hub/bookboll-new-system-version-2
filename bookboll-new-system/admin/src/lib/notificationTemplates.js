@@ -22,7 +22,7 @@ export const AUDIENCES = [
   { key: 'provider', label: 'To you & your team' },
 ]
 
-export const TEMPLATE_VARS = [
+const ALL_VARS = [
   { group: 'Customer', vars: [
     { code: '[customer_name]',       label: 'Customer full name',   sample: 'Sara Ahmed' },
     { code: '[customer_first_name]', label: 'Customer first name',  sample: 'Sara' },
@@ -61,7 +61,11 @@ export const TEMPLATE_VARS = [
     { code: '[review_link]',     label: 'Leave-a-review link',    sample: 'bookboll.com/review/7AF320' },
   ]},
 ]
-const VAR_SAMPLES = Object.fromEntries(TEMPLATE_VARS.flatMap(g => g.vars.map(v => [v.code, v.sample])))
+export const TEMPLATE_VARS = ALL_VARS.map(group => ({
+  ...group, vars: group.vars.filter(v => v.code !== '[review_link]'),
+}))
+export const templateVars = settings => settings?.events?.review_request ? ALL_VARS : TEMPLATE_VARS
+const VAR_SAMPLES = Object.fromEntries(ALL_VARS.flatMap(g => g.vars.map(v => [v.code, v.sample])))
 
 export function renderPreview(text) {
   return String(text || '').replace(/\[[a-z_]+\]/g, (m) => VAR_SAMPLES[m] ?? m)
@@ -78,7 +82,7 @@ const T = (subject, body, sms = '', whatsapp = '') => ({
   whatsapp: { on: false, body: whatsapp },
 })
 
-export const NOTIFICATION_EVENTS = [
+const ALL_EVENTS = [
   {
     key: 'booking_confirmation', label: 'Booking confirmation', icon: 'CalendarCheck',
     desc: 'Sent right after a booking is placed (online or by your front desk).',
@@ -110,6 +114,9 @@ export const NOTIFICATION_EVENTS = [
     audiences: ['client'],
   },
 ]
+
+export const NOTIFICATION_EVENTS = ALL_EVENTS.filter(event => event.key !== 'review_request')
+export const notificationEvents = settings => settings?.events?.review_request ? ALL_EVENTS : NOTIFICATION_EVENTS
 
 const BUILTIN_TEMPLATES = {
   booking_confirmation: {
@@ -196,9 +203,9 @@ for (const k of ['booking_reminder', 'booking_changed']) {
   if (BUILTIN_TEMPLATES[k]?.provider) BUILTIN_TEMPLATES[k].provider.email.on = false
 }
 
-export function builtinSettings() {
+export function builtinSettings(reviews = false) {
   const events = {}
-  for (const ev of NOTIFICATION_EVENTS) {
+  for (const ev of reviews === true ? ALL_EVENTS : NOTIFICATION_EVENTS) {
     events[ev.key] = {}
     for (const aud of ev.audiences) {
       const t = BUILTIN_TEMPLATES[ev.key]?.[aud] || T('', '')
@@ -222,8 +229,8 @@ function deepMerge(base, patch) {
 }
 
 // Never revive obsolete auto-billing templates from saved platform/business settings.
-export function currentNotificationSettings(settings) {
-  const allowed = new Set(NOTIFICATION_EVENTS.map(event => event.key))
+export function currentNotificationSettings(settings, reviews = false) {
+  const allowed = new Set((reviews === true ? ALL_EVENTS : NOTIFICATION_EVENTS).map(event => event.key))
   return { remind_before_days: settings.remind_before_days ?? 1,
     events: Object.fromEntries(Object.entries(settings.events || {}).filter(([key]) => allowed.has(key))) }
 }
@@ -232,7 +239,8 @@ export function currentNotificationSettings(settings) {
 export async function loadPlatformNotificationSettings() {
   const res = await apiFetch('/admin/notification-templates')
   if (!res.success) return builtinSettings()
-  return currentNotificationSettings(deepMerge(builtinSettings(), res.data?.templates || null))
+  const reviews = res.data?.customer_reviews_enabled === true
+  return currentNotificationSettings(deepMerge(builtinSettings(reviews), res.data?.templates || null), reviews)
 }
 
 /**
@@ -245,9 +253,10 @@ export async function loadProviderNotificationSettings(_ownerId) {
     const platform = await loadPlatformNotificationSettings()
     return { settings: platform, providerSaved: null, error: res.message }
   }
-  const platformMerged = deepMerge(builtinSettings(), res.data?.platform || null)
+  const reviews = res.data?.customer_reviews_enabled === true
+  const platformMerged = deepMerge(builtinSettings(reviews), res.data?.platform || null)
   const saved = res.data?.templates || null
-  return { settings: currentNotificationSettings(deepMerge(platformMerged, saved)), providerSaved: saved }
+  return { settings: currentNotificationSettings(deepMerge(platformMerged, saved), reviews), providerSaved: saved }
 }
 
 /** Save marketplace defaults (super admin / platform staff). */

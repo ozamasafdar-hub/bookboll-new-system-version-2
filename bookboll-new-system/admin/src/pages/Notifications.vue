@@ -20,7 +20,7 @@ import { pushToast } from '../lib/toast.js'
 import { markDirty, clearDirty } from '../lib/unsavedGuard.js'
 import { useProviderSmtp } from '../lib/emailSender.js'
 import {
-  NOTIFICATION_EVENTS, CHANNELS, AUDIENCES, TEMPLATE_VARS,
+  notificationEvents, CHANNELS, AUDIENCES, templateVars,
   builtinSettings, renderPreview, smsSegments,
   loadPlatformNotificationSettings, loadProviderNotificationSettings,
   savePlatformNotificationSettings, saveProviderNotificationSettings,
@@ -43,11 +43,12 @@ const EVENT_ICONS = { CalendarCheck, Clock, CalendarClock, CalendarX, Receipt, G
 const CHANNEL_ICONS = { email: Mail, sms: MessageSquare, whatsapp: MessageCircle }
 
 const settings = ref(builtinSettings())
+const variables = computed(() => templateVars(settings.value))
 const loading  = ref(true)
 const saving   = ref(false)
 const search = ref('')
 const eventGroup = ref('all')
-const visibleEvents = computed(() => NOTIFICATION_EVENTS.filter(event => {
+const visibleEvents = computed(() => notificationEvents(settings.value).filter(event => {
   const membership = event.key.startsWith('membership_') || event.key === 'trial_ending'
   return (eventGroup.value === 'all' || (eventGroup.value === 'memberships' ? membership : !membership)) &&
     (event.label + ' ' + event.desc).toLowerCase().includes(search.value.trim().toLowerCase())
@@ -83,7 +84,7 @@ function toggleEditor(ev) {
   editorAud.value = ev.audiences.includes(editorAud.value) ? editorAud.value : ev.audiences[0]
   editorCh.value  = 'email'
 }
-const openEventDef = computed(() => NOTIFICATION_EVENTS.find(e => e.key === openEvent.value) || null)
+const openEventDef = computed(() => notificationEvents(settings.value).find(e => e.key === openEvent.value) || null)
 const activeTpl = computed(() => openEvent.value ? tpl(openEvent.value, editorAud.value, editorCh.value) : null)
 
 // Click a var chip → insert at the cursor of the last-focused textarea/input.
@@ -114,7 +115,7 @@ const previewSegs    = computed(() => smsSegments(activeTpl.value?.body || ''))
 
 // Reset the ACTIVE template back to the built-in default wording.
 function resetActive() {
-  const d = builtinSettings().events?.[openEvent.value]?.[editorAud.value]?.[editorCh.value]
+  const d = builtinSettings(!!settings.value.events.review_request).events?.[openEvent.value]?.[editorAud.value]?.[editorCh.value]
   const t = activeTpl.value
   if (!d || !t) return
   t.subject = d.subject || ''
@@ -343,7 +344,7 @@ async function save() {
                         <!-- Insertable variables -->
                         <div class="nt-vars-mini">
                           <span class="nt-vars-mini-t"><Hash :size="12" /> Click to insert:</span>
-                          <template v-for="g in TEMPLATE_VARS" :key="g.group">
+                          <template v-for="g in variables" :key="g.group">
                             <button v-for="v in g.vars" :key="v.code" class="nt-var" :title="v.label" @click="insertVar(v.code)">{{ v.code }}</button>
                           </template>
                         </div>
@@ -373,7 +374,7 @@ async function save() {
     <details class="card nt-vars-card">
       <summary class="nt-vars-title"><Hash :size="15" /> Template variables <span>Show reference</span></summary>
       <div class="nt-vars-sub">Use these tags anywhere in a subject or message — they’re replaced with the real values when the message is sent. Click a tag to copy it.</div>
-      <div v-for="g in TEMPLATE_VARS" :key="g.group" class="nt-vars-group">
+      <div v-for="g in variables" :key="g.group" class="nt-vars-group">
         <div class="nt-vars-g">{{ g.group }}</div>
         <div class="nt-vars-list">
           <button v-for="v in g.vars" :key="v.code" class="nt-var nt-var-lg" @click="copyVar(v.code)">

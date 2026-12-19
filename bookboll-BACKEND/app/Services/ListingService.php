@@ -945,7 +945,9 @@ class ListingService
                 'sport'                   => $listing->sportsCategory?->name,
                 'max_multiple_bookings'   => $listing->max_multiple_bookings,
                 'allow_multiple_bookings' => $listing->allow_multiple_bookings,
-                'rating'                  => round($listing->average_rating, 1),
+                ...(config('customer_reviews.enabled') ? [
+                    'rating'                  => round($listing->average_rating, 1),
+                ] : []),
                 'duration'                => getFormattedDuration($listing->slotDurationMinutes()),
             ];
         });
@@ -994,7 +996,9 @@ class ListingService
                     'max_multiple_bookings'   => $listing->max_multiple_bookings,
                     'allow_multiple_bookings' => $listing->allow_multiple_bookings,
                     'icon'                    => $listing->sportsCategory?->sportsType?->icon,
-                    'rating'                  => round($listing->average_rating, 1),
+                    ...(config('customer_reviews.enabled') ? [
+                        'rating'                  => round($listing->average_rating, 1),
+                    ] : []),
                     'duration'                => getFormattedDuration($listing->slotDurationMinutes()),
                 ];
             });
@@ -1135,8 +1139,10 @@ class ListingService
                 'tags'                    => $listing->tags ?? [],
                 'max_multiple_bookings'   => $listing->max_multiple_bookings,
                 'allow_multiple_bookings' => $listing->allow_multiple_bookings,
-                'rating'                  => round($listing->average_rating, 1),
-                'total_reviews'           => $listing->total_reviews,
+                ...(config('customer_reviews.enabled') ? [
+                    'rating'                  => round($listing->average_rating, 1),
+                    'total_reviews'           => $listing->total_reviews,
+                ] : []),
                 'venue'                   => [
                     'id'          => $listing->venue?->id,
                     'name'        => $listing->venue?->name,
@@ -1225,7 +1231,9 @@ class ListingService
             'sport'                   => $listing->sportsCategory?->name,
             'max_multiple_bookings'   => $listing->max_multiple_bookings,
             'allow_multiple_bookings' => $listing->allow_multiple_bookings,
-            'rating'                  => round($listing->average_rating, 1),
+            ...(config('customer_reviews.enabled') ? [
+                'rating'                  => round($listing->average_rating, 1),
+            ] : []),
             'tags'                    => $listing->tags ?? [],
         ];
 

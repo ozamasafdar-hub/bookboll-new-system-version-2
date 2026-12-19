@@ -27,7 +27,7 @@ import { normalizeWaNumber } from '../lib/whatsappNumber.js'
 // notifications route, never the caller's marketing sender.
 async function invokeWhatsapp(payload) {
   try {
-    const res = await apiFetch('/admin/notifications/whatsapp', { method: 'POST', body: payload })
+    const res = await apiFetch('/admin/notifications/whatsapp', { method: 'POST', body: { ...payload, event_key: 'hosted_event' } })
     if (res.data && typeof res.data.ok === 'boolean') return res.data
     return { ok: Boolean(res.success) }
   } catch { return { ok: false } }

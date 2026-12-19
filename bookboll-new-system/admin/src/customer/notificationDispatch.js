@@ -61,22 +61,22 @@ function render(text, data) {
   }).replace(/[ \t]{2,}/g, ' ').replace(/ +\n/g, '\n').trim()
 }
 
-async function deliverWhatsapp(to, body) {
+async function deliverWhatsapp(eventKey, to, body) {
   const num = normalizeWaNumber(to)
   if (!num || !body) return
-  const res = await invokeWhatsapp({ action: 'send_text', ownerId: null, to: num, text: body })
+  const res = await invokeWhatsapp({ event_key: eventKey, action: 'send_text', ownerId: null, to: num, text: body })
   if (res?.ok) return
-  await invokeWhatsapp({ action: 'send_template', ownerId: null, to: num, template: FALLBACK_TEMPLATE, variables: [body, ''], bodyText: body })
+  await invokeWhatsapp({ event_key: eventKey, action: 'send_template', ownerId: null, to: num, template: FALLBACK_TEMPLATE, variables: [body, ''], bodyText: body })
 }
 /**
  * A service message — booking confirmations, reminders, receipts. Transactional, so it
  * carries no unsubscribe link and is not gated on marketing consent. The sender is
  * resolved server-side from the caller's business.
  */
-async function deliverEmail(to, subject, body) {
+async function deliverEmail(eventKey, to, subject, body) {
   if (!to || !subject || !body) return
   try {
-    await apiFetch('/admin/notifications/email', { method: 'POST', body: { to, subject, body } })
+    await apiFetch('/admin/notifications/email', { method: 'POST', body: { event_key: eventKey, to, subject, body } })
   } catch { /* fire-and-forget: a messaging hiccup never breaks the user's action */ }
 }
 // eslint-disable-next-line no-unused-vars
@@ -97,9 +97,9 @@ export async function sendCustomerNotification(eventKey, { ownerId, phone, email
     if (tpl) {
       if (tpl.whatsapp?.on) {
         const to = await resolvePhone({ phone, customerId, email })
-        if (to) deliverWhatsapp(to, render(tpl.whatsapp.body, data))
+        if (to) deliverWhatsapp(eventKey, to, render(tpl.whatsapp.body, data))
       }
-      if (tpl.email?.on && email) deliverEmail(email, render(tpl.email.subject, data), render(tpl.email.body, data))
+      if (tpl.email?.on && email) deliverEmail(eventKey, email, render(tpl.email.subject, data), render(tpl.email.body, data))
       if (tpl.sms?.on && phone) deliverSms(phone, render(tpl.sms.body, data))
     }
     // Provider audience → the business owner. WhatsApp rides Bookboll's number; email
@@ -107,9 +107,9 @@ export async function sendCustomerNotification(eventKey, { ownerId, phone, email
     const prov = ev.provider
     if (prov && ownerId && (prov.whatsapp?.on || prov.email?.on || prov.sms?.on)) {
       const owner = await resolveOwnerContact(ownerId)
-      if (prov.whatsapp?.on && owner.phone) deliverWhatsapp(owner.phone, render(prov.whatsapp.body, data))
+      if (prov.whatsapp?.on && owner.phone) deliverWhatsapp(eventKey, owner.phone, render(prov.whatsapp.body, data))
       if (prov.email?.on && owner.email) {
-        deliverEmail(owner.email, render(prov.email.subject, data), render(prov.email.body, data))
+        deliverEmail(eventKey, owner.email, render(prov.email.subject, data), render(prov.email.body, data))
       }
       if (prov.sms?.on && owner.phone) deliverSms(owner.phone, render(prov.sms.body, data))
     }

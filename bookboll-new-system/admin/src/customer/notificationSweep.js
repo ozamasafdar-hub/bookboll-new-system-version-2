@@ -5,13 +5,8 @@
  *   • trial_ending                — X days before a trial converts (trial_ending_days)
  *   • membership_renewal_reminder — X days before a recurring charge (renewal_reminder_days)
  *
- * There is no server cron yet, so the sweep still runs when a provider opens their
- * dashboard. What changed is WHERE the work happens: the backend decides what is due
- * (scoped to the caller, so a provider can only sweep their own bookings and members)
- * and owns the once-only log; this file only dispatches, through the same notification
- * path as every other message. `cycle_key` is the date the reminder is FOR, so the same
- * subscription is reminded again next cycle but never twice for the same one.
- *
+ * This legacy runner needs a dashboard caller. Scheduling is separate from the
+ * server command that issues comeback offers.
  * Fire-and-forget throughout — a sweep hiccup never affects the dashboard.
  */
 import { apiFetch } from '../lib/api.js'
@@ -61,15 +56,19 @@ export async function runNotificationSweep(ownerId) {
     if (!res.success) return
 
     for (const item of (res.data?.bookings || [])) {
+      if (!settings?.events?.[item.event_key]) continue
       const booking = { ...item.booking, date: fmtDate(item.booking?.date) }
       if (item.event_key === 'booking_reminder') notifyBookingReminder({ ownerId, customer: item.customer, booking })
-      else notifyReviewRequest({ ownerId, customer: item.customer, booking })
+      else if (item.event_key === 'review_request') notifyReviewRequest({ ownerId, customer: item.customer, booking })
+      else continue
       await markSent(item, 'booking')
     }
 
     for (const item of (res.data?.subscriptions || [])) {
+      if (!settings?.events?.[item.event_key]) continue
       if (item.event_key === 'trial_ending') notifyTrialEnding({ ownerId, sub: item.subscription, program: item.program })
-      else notifyRenewalReminder({ ownerId, sub: item.subscription, program: item.program })
+      else if (item.event_key === 'membership_renewal_reminder') notifyRenewalReminder({ ownerId, sub: item.subscription, program: item.program })
+      else continue
       await markSent(item, 'subscription')
     }
   } catch { /* never break the dashboard */ }

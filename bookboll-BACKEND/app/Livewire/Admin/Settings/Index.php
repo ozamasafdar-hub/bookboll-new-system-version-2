@@ -3,6 +3,7 @@
 namespace App\Livewire\Admin\Settings;
 
 use App\Models\Setting;
+use App\Services\NotificationTemplateService;
 use App\Services\SettingService;
 use App\Support\BookingPolicies;
 use App\Support\SettingsRegistry;
@@ -17,7 +18,7 @@ use Livewire\Component;
 /**
  * Edit the `settings` table from the admin panel.
  *
- * Every key is reachable, including ones SettingsRegistry has never heard of —
+ * Notification templates have a dedicated editor. Other unregistered keys remain editable —
  * those render in the "Other" group from the `type` column, so a setting added
  * by code is editable the day it appears rather than the day someone remembers
  * to describe it.
@@ -58,7 +59,7 @@ class Index extends Component
 
     private function loadSettings(): void
     {
-        $rows = Setting::query()->orderBy('key')->get(['key', 'value', 'type']);
+        $rows = Setting::query()->where('key', '!=', NotificationTemplateService::SETTING_KEY)->orderBy('key')->get(['key', 'value', 'type']);
 
         $this->values = [];
         $this->original = [];
@@ -194,7 +195,7 @@ class Index extends Component
 
     public function render()
     {
-        $rows = Setting::query()->orderBy('key')->get(['key', 'value', 'type', 'description']);
+        $rows = Setting::query()->where('key', '!=', NotificationTemplateService::SETTING_KEY)->orderBy('key')->get(['key', 'value', 'type', 'description']);
 
         $search = trim(mb_strtolower($this->q));
 

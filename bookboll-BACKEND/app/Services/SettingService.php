@@ -29,6 +29,7 @@ class SettingService
     {
         $settings = $this->settingModel::query()
             ->where('encrypted', false)
+            ->where('key', '!=', NotificationTemplateService::SETTING_KEY) // Dedicated, scoped endpoints only.
             ->get(['key', 'value'])
             ->pluck('value', 'key')
             ->toArray();
@@ -81,6 +82,7 @@ class SettingService
      */
     public function put(string $key, mixed $value): array
     {
+        abort_if(strtolower(trim($key)) === NotificationTemplateService::SETTING_KEY, 403, 'Use notification settings.');
         abort_if($key === ChatService::SETTINGS_KEY, 403, 'Use the superadmin chat alert controls.');
         if ($key === 'default_bookings_slot_lock_time') {
             return $this->put('booking_hold_minutes', $value);
