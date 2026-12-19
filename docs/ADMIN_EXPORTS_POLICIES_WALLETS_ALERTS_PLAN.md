@@ -7,7 +7,7 @@
 | Batch | Work | Status |
 |---|---|---|
 | 1 | Wallet summaries and adjustment records | Verified on Railway preview at `429d17cb` |
-| 2 | Payout bank drawer for both wallets | Planned |
+| 2 | Payout bank drawer for both wallets | Verified on Railway preview at `42b4ea77` |
 | 3 | Platform staff alerts and action queues | Planned |
 | 4 | Shared export controls and Bookings | Planned |
 | 5 | Member register and Payments exports | Planned |
@@ -17,7 +17,7 @@
 
 ## Batch 1 results · 19 December 2026
 
-Railway preview deployed `429d17cb0a6005f90d71341e7fd5ec4a369bd1a3`. Production was untouched. Continue with **Batch 2** when requested.
+Railway preview deployed `429d17cb0a6005f90d71341e7fd5ec4a369bd1a3`. Production was untouched.
 
 - The [provider wallet](https://bookboll-admin-preview.up.railway.app/payment-setup?payouts=1&business=25&wallet=2) shows four matching cards, the next request date and any bank requirement. Open **Payout calculation → View cleared entries** for the cleared ledger. The duplicate period strip is gone.
 - In [Bookboll balance](https://bookboll-admin-preview.up.railway.app/bookboll-balance), **Transactions → Adjusted payments** opens individual records. The normal statement still groups each checkout. The share reversed is already reflected in the net share. Adding the two figures as separate deductions would count it twice.
@@ -25,6 +25,16 @@ Railway preview deployed `429d17cb0a6005f90d71341e7fd5ec4a369bd1a3`. Production 
 - The two membership payments without a refund label had recorded processor dispute status `lost`. The Bookboll share reversed was AUD 4.17 for #24188 and AUD 41.66 for #24199. Verify the recorded status per payment when investigating future records. These amounts represent Bookboll’s share of each reversal.
 - Local verification passed 484 admin tests, 397 wallet and accounting tests and 106 membership tests. The admin build passed. The zero-fee booking and membership checks used an isolated test database. No new financial transactions were submitted to preview for this display change.
 - Chrome checks on preview covered the Bookboll balance, the administrator’s provider wallet and a provider account at 1474 and 390 pixels in light and dark themes. Payment search, individual details, pagination, reason filters, CSV export, recovery drawers, cleared and pending entries and payout history links passed. Existing balances and payout rules were left in place.
+
+## Batch 2 results · 19 December 2026
+
+Railway preview deployed `42b4ea77e2d8172eb542f57e55c0f042bc9f0750`. Continue with **Batch 3 · Platform staff alerts and action queues** when requested.
+
+- [Provider wallets](https://bookboll-admin-preview.up.railway.app/payment-setup) and [Bookboll balance](https://bookboll-admin-preview.up.railway.app/bookboll-balance) now use a shared side drawer. It opens full screen on phones. Country selection controls which fields appear. Review masks the account number and requires confirmation before saving.
+- Chrome checks passed for both wallets at 1474 × 1050 and 390 × 844 in light and dark themes. Checks covered Australian and Qatari fields, clearing incompatible details on country change, Back, cancellation, keyboard focus, visible actions and horizontal overflow.
+- Bookboll linked a QA recipient from the Wise sandbox, showed it as already linked, added a second test account and changed the default on mobile. Cancelling removal preserved both accounts. Removing the two temporary links restored the original empty list, default and balances. No Wise recipient was deleted and no transfer was initiated.
+- Preview rejected an invalid provider BSB and an unconfirmed update. The empty provider account used a simulated successful response to avoid leaving a bank behind. A separate QA provider owner re-saved the existing test bank on mobile through the real preview API. One save was submitted. The destination, automatic request setting and balances stayed unchanged. The save updates the audit trail.
+- Provider accounts could not access the company Wise directory. Staff, viewer and support sessions could not change bank details. Browser tests simulated a timeout, empty directory and unavailable route, then retried against the sandbox. The admin build, 489 admin tests and 397 backend tests passed. Production was untouched.
 
 ## Original investigation before Batch 1
 
