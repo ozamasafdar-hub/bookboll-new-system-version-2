@@ -111,7 +111,23 @@ final class VerifyNotificationDelivery extends Command
             self::eventChecks($check);
             $this->info('Team permission changes, approval decisions and elapsed host credit release passed.');
             $this->info('Delivery controls and isolated email capture passed. Event notices passed. Private invitations, decisions, waitlist, reminder changes and cancellation verified.');
-            $this->payoutChecks($business,$user,$check);
+            // An in-memory role exercises the read projection without granting anyone access.
+            $reviewer=new User();
+            $reviewer->status=User::ACTIVE;
+            $reviewer->setRelation('roles',new \Illuminate\Database\Eloquent\Collection([
+                new \Spatie\Permission\Models\Role(['name'=>'super_admin','guard_name'=>'web']),
+            ]));
+            // Only touch the current rollback fixtures. No actions on existing applications.
+            $business->forceFill(['status'=>Business::STATUS_PENDING])->saveQuietly();
+            $li->forceFill(['approval_status'=>'pending','submitted_at'=>now()->subDays(3)])->saveQuietly();
+            $contains=static fn($type,$id)=>collect(\App\Services\PlatformActions::queue($reviewer)['items'])
+                ->contains(fn($r)=>$r['type']===$type && $r['id']===$id);
+            $check($contains('business',$business->id) && $contains('listing',$li->id),'open staff reviews');
+            $business->forceFill(['status'=>Business::STATUS_ACTIVE])->saveQuietly();
+            $li->forceFill(['approval_status'=>'approved'])->saveQuietly();
+            $check(!$contains('business',$business->id) && !$contains('listing',$li->id),'resolved staff reviews');
+            $this->payoutChecks($business,$user,$check,$contains);
+            $this->info('Staff queue checks passed for business, listing, pending payout and processing transitions.');
             self::rolloutChecks($check);
             $this->info('Six category rollout and rollback checks passed.');
             $this->info('Notification delivery checks passed. Duplicate, schedule, retry, uncertain handoff, access, cancellation and outbound isolation verified.');
@@ -418,7 +434,7 @@ final class VerifyNotificationDelivery extends Command
     /** Exercise the real state machine with deterministic sandbox responses.
      * All rows, including treasury postings, are in the outer rollback transaction.
      */
-    private function payoutChecks(Business $business, User $owner, callable $check): void
+    private function payoutChecks(Business $business, User $owner, callable $check, callable $contains): void
     {
         $owner->assignRole(\Spatie\Permission\Models\Role::findOrCreate('provider_admin','web'));
         \App\Models\BusinessMembership::create(['business_id'=>$business->id,'user_id'=>$owner->id,
@@ -462,9 +478,11 @@ final class VerifyNotificationDelivery extends Command
                 'period_end'=>$end->toDateString(),'amount_minor'=>10000,'bank_snapshot'=>$bank,'sandbox_only'=>true,
                 'statement_snapshot'=>$reports->snapshot($w,$end->utc(),10000,null,$start->toDateString())]);
             $check($reports->payout($w,$p)['total']===10000,'payout snapshot');
+            $check($contains('payout',$p->id),'pending payout action');
             $t=$p->wiseTransfer()->create(['profile_id'=>1,'balance_id'=>1,'request_key'=>Str::uuid(),
                 'debit_minor'=>10000,'fee_minor'=>200,'target_minor'=>9800,'bank_snapshot'=>$bank,
                 'status'=>'processing','submitted_at'=>now(),'created_by'=>$owner->id]);
+            $check(!$contains('payout',$p->id),'submitted payout leaves approval queue');
             $check($gateway->recipient($t)===912345678 && $gateway->created===1,'new and reused Wise recipients');
             \App\Services\PayoutNotifications::changed($p);
             $delivery=fn($event)=>DB::table(NotificationOutbox::TABLE)->where('source','payout')

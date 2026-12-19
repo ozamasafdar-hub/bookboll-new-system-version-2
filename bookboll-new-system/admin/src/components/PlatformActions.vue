@@ -39,7 +39,7 @@ async function refresh(){
   try{
     const res=await apiFetch('/admin/notifications/actions')
     if(!res.success)throw Error()
-    const first=!data.value
+    const first=!data.value||!total.value
     data.value=res.data
     if(first || (selected.value&&!counts.value[selected.value]))choose()
     failed.value=false
@@ -71,7 +71,7 @@ onUnmounted(()=>{clearInterval(timer);document.removeEventListener('visibilitych
     <div v-for="g in groups" :key="g.key" class="queue-group">
       <button class="queue-toggle" type="button" :aria-expanded="selected===g.key" @click="expand(selected===g.key?'':g.key)">
         <component :is="g.icon" :size="19" class="symbol"/>
-        <span>{{g.label}} <small v-if="g.late">{{g.late}} {{tr('over 48 hours','منذ أكثر من ٤٨ ساعة')}}</small></span>
+        <span>{{g.label}} <small v-if="g.late">{{g.late===g.count?tr('Over 48 hours','منذ أكثر من ٤٨ ساعة'):g.late+' '+tr('over 48 hours','منذ أكثر من ٤٨ ساعة')}}</small></span>
         <strong>{{g.count}}</strong><ChevronDown class="caret" :size="16"/>
       </button>
       <template v-if="selected===g.key">

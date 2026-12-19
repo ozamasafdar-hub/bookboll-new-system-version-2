@@ -128,15 +128,21 @@ final class PlatformActions
         if (in_array('payout',$types,true)) {
             $exceptions=['failed','needs_review','return_pending','awaiting_funding'];
             $requests=BusinessWalletPayout::select('id','wallet_id','status','created_at')->with([
-                'wallet:id,business_id','wallet.business:id,name','wiseTransfer:id,payout_id,status,resolved_at,submitted_at,updated_at',
+                'wallet:id,business_id','wallet.business:id,name','wiseTransfer:id,payout_id,status,resolved_at,submitted_at,history',
             ])->where(function ($q) use ($exceptions) {
                 $q->where('status','pending')->orWhereHas('wiseTransfer',fn($t)=>$t->whereIn('status',$exceptions)->whereNull('resolved_at'));
             })->get();
             foreach ($requests as $p) {
                 $t=$p->wiseTransfer;
                 $issue=$t && !$t->resolved_at && in_array($t->status,$exceptions,true);
-                if (!$p->wallet || (!$issue && ($t?->submitted_at || in_array($t?->status,['sent','returned','cancellation_pending'],true)))) continue;
-                $add($issue?'transfer':'payout',$p,$p->wallet->business?->name,$issue ? $t->updated_at : $p->created_at,
+                if (!$p->wallet || (!$issue && ($t?->submitted_at || ($t && $t->status!=='quoted')))) continue;
+                // A sync updates updated_at even when Wise reports the same state.
+                $since=$p->created_at;
+                if ($issue) {
+                    $transition=collect($t->history ?? [])->last(fn($h)=>($h['status']??null)===$t->status);
+                    $since=$transition['at'] ?? $t->submitted_at ?? $since;
+                }
+                $add($issue?'transfer':'payout',$p,$p->wallet->business?->name,$since,
                     '/payment-setup?payouts=1&business='.$p->wallet->business_id.'&wallet='.$p->wallet_id.'&reviewPayout='.$p->id);
             }
         }

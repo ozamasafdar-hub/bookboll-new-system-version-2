@@ -45,11 +45,12 @@ class NotificationFeedService
         $actions=$types ? PlatformActions::queue($user) : ['counts'=>[],'items'=>[]];
         $links=array_column($actions['items'],'to');
         $due=in_array(true,array_column($actions['items'],'overdue'),true);
-        $rows=$rows->filter(function ($n,$i) use ($user,$restricted,$ids,$bookings,$payments,$links,$due) {
+        $rows=$rows->filter(function ($n,$i) use ($user,$restricted,$ids,$bookings,$payments,$links,$due,$actions) {
             $kind=$n->data['kind'] ?? '';
             $link=$n->data['link']??'';
             if (isset($n->data['staff_due'])) return $due && $n->data['staff_due']===now('UTC')->toDateString();
-            if ($link==='/approvals' && $kind==='approval') return false;
+            // Unscoped legacy links cannot establish an active review for this user.
+            if (($link==='/approvals' && $kind==='approval') || ($link==='/team' && $kind==='provider')) return false;
             if (str_starts_with($link,'/approvals?')) {
                 parse_str(parse_url($link,PHP_URL_QUERY)??'',$args);
                 if (isset($args['review'])) return in_array($link,$links,true) && (!isset($n->data['staff_revision']) ||
@@ -67,6 +68,10 @@ class NotificationFeedService
             }
             if (array_key_exists('payout_business',$n->data)) {
                 $business=$n->data['payout_business'];
+                if (!$business && isset($n->data['review_kind'])) {
+                    $target=collect($actions['items'])->firstWhere('to',$link);
+                    if (!$target || $target['type']!==$n->data['review_kind']) return false;
+                }
                 return $business ? PayoutNotifications::provider($user) && (int)AccessScope::businessId($user)===(int)$business
                     : PayoutNotifications::approver($user) && (!str_contains($link,'reviewPayout=') || in_array($link,$links,true));
             }

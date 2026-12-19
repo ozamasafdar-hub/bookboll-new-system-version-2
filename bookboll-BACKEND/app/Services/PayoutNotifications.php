@@ -151,14 +151,16 @@ final class PayoutNotifications
                 if (!self::approver($user)) continue;
                 $target=in_array($event,['payout_returned','payout_mismatch'],true) ? $link.'&payouts=1'
                     : '/payment-setup?payouts=1&business='.$w->business_id.'&wallet='.$w->id.'&reviewPayout='.$p->id;
-                self::bell($user,$key,'Review payout #'.$p->id,$body,$target,true,null);
+                self::bell($user,$key,'Review payout #'.$p->id,$body,$target,true,null,
+                    str_contains($target,'reviewPayout=') ? ($event==='payout_requested'?'payout':'transfer') : null);
             }
         }
     }
 
-    private static function bell(User $u,string $key,string $title,string $body,string $link,bool $action,?int $business): void
+    private static function bell(User $u,string $key,string $title,string $body,string $link,bool $action,?int $business,?string $reviewKind=null): void
     {
         $data = (new AdminAlert('wallet',$action?'warn':'ok',$title,$body,$link))->toArray($u);
+        if ($reviewKind) $data['review_kind']=$reviewKind;
         $data += ['payout_business'=>$business,'action'=>$action];
         DB::table('notifications')->insertOrIgnore([
             'id'=>(string)Uuid::uuid5(Uuid::NAMESPACE_URL,'bookboll/payout/'.$key.'/'.$u->id),

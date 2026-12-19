@@ -156,8 +156,8 @@ const muted=k=>k.startsWith('email_platform_') ? !prefs.value[k.slice(6)] : k===
         </section>
         <section v-if="data.actionTypes?.length && !query" class="panel">
           <h2><LockKeyhole/>{{local('Always sent')}}</h2>
-          <div v-if="data.actionTypes.includes('payout')" class="line"><span class="glyph"><Landmark/></span><span>{{local('Payout requests and transfer issues')}}<small>{{local('Only authorised super admins can review payouts.')}}</small></span></div>
-          <div class="line"><span class="glyph"><CalendarClock/></span><span>{{local('Overdue reviews')}}<small>{{local('One inbox reminder per day after 48 hours.')}}</small></span></div>
+          <div v-if="data.actionTypes.includes('payout')" class="line"><span class="glyph"><Landmark/></span><span class="grow">{{local('Payout requests and transfer issues')}}<small>{{local('Only authorised super admins can review payouts.')}}</small></span></div>
+          <div class="line"><span class="glyph"><CalendarClock/></span><span class="grow">{{local('Overdue reviews')}}<small>{{local('One inbox reminder per day after 48 hours.')}}</small></span></div>
         </section>
         <p v-if="!groups.length&&query" class="empty">{{local("No matching alerts")}}</p>
         <div v-if="!query&&!data.actionTypes?.length" class="note"><LockKeyhole/><div><b>{{local("Always sent")}}</b><small>{{local("Account security and required updates for your role.")}}</small></div></div>

@@ -22,6 +22,23 @@ beforeEach(function () {
     $this->url='/api/admin/notifications/';
 });
 
+it('uses the transition time for transfer exceptions and skips processing requests',function () {
+    $biz=Business::create(['name'=>'Transfer QA','username'=>'transferqa','status'=>'active']);
+    $wallet=app(BusinessWalletLedger::class)->wallet($biz->id,'AUD');
+    $p=$wallet->payouts()->create(['cycle'=>'2026-11','amount_minor'=>10000,'bank_snapshot'=>[],'sandbox_only'=>true]);
+    PayoutNotifications::changed($p);
+    $since=now()->subDays(5)->toIso8601String();
+    $transfer=$p->wiseTransfer()->create(['request_key'=>(string)\Illuminate\Support\Str::uuid(),'profile_id'=>1,'balance_id'=>1,
+        'bank_snapshot'=>[],'debit_minor'=>10000,'created_by'=>$this->reviewer->id,'status'=>'processing','submitted_at'=>now()->subDays(6)]);
+    $this->getJson($this->url.'feed')->assertJsonPath('data.actionCounts.payout',0)->assertJsonCount(0,'data.items');
+    $transfer->update(['status'=>'needs_review','history'=>[['status'=>'needs_review','at'=>$since]],'synced_at'=>now()]);
+    PayoutNotifications::changed($p);
+    $this->getJson($this->url.'feed')->assertJsonPath('data.actionCounts.transfer',1)->assertJsonCount(1,'data.items');
+    $this->getJson($this->url.'actions')->assertJsonPath('data.items.0.since',$since)->assertJsonPath('data.items.0.overdue',true);
+    $transfer->update(['resolved_at'=>now()]);
+    $this->getJson($this->url.'feed')->assertJsonPath('data.actionCounts.transfer',0)->assertJsonCount(0,'data.items');
+});
+
 it('limits review rows and dispatch to assigned businesses even after reassignment',function () {
     $b=Business::create(['name'=>'Assigned','username'=>'assignedqa','status'=>'active']);
     $this->venue->forceFill(['business_id'=>$b->id])->save();

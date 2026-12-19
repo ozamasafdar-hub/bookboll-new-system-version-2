@@ -105,7 +105,7 @@ async function submit(){
   <p v-if="!data&&busy" role="status">{{tr('Loading…','جارٍ التحميل…')}}</p>
   <template v-if="operations && data">
     <div class="signals">
-      <h3>{{tr('Needs attention','يتطلب إجراء')}}</h3>
+      <h3>{{tr('Delivery and payment checks','فحوصات الإرسال والدفع')}}</h3>
       <p v-if="!issues.length"><CheckCircle2/> {{tr('No open issues','لا توجد مشاكل حالياً')}}</p>
       <component v-for="[key,title,path] in issues" :key="key" :is="path==='history'?'button':'router-link'"
         :to="path==='history'?undefined:path" class="issueLink" @click="path==='history'&&emit('history',key)">
