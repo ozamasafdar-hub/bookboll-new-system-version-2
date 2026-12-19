@@ -21,6 +21,22 @@ const schedule=computed(()=>props.balances.payout_schedule)
 const localDate=(v,year=false)=>new Date(v+'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:year?'numeric':undefined})
 const frequency=v=>v==='twice_monthly'?'Twice monthly':'Monthly'
 const ready=computed(()=>props.bank.bank_last4 && props.bank.auto_payout!==false && !schedule.value?.paused)
+// Available already excludes pending requests. Add them back only for the opening line.
+const cleared=computed(()=>{
+  const b=props.balances
+  return b.available_minor==null ? null : b.available_minor+(b.awaiting_payout_minor||0)
+})
+const payoutNote=computed(()=>{
+  const b=props.balances
+  if(b.owed_minor) return 'Your next '+money(b.owed_minor)+' in cleared earnings will repay Bookboll automatically.'
+  if(b.available_minor<0) return 'A pending payout exceeds your cleared funds. Bookboll will review it.'
+  if(b.processing_costs_pending) return 'Payouts are on hold until processing fees are confirmed.'
+  if(!b.month_end_minor) return b.awaiting_payout_minor?'All cleared funds are reserved for existing payouts.':'Only cleared earnings count towards your payout.'
+  if(!props.bank.bank_last4) return 'Add a receiving bank account to enable payouts.'
+  if(!ready.value) return 'Automatic payout requests are paused.'
+  if(b.month_end_minor<schedule.value?.minimum_minor) return 'This balance carries forward until it reaches '+money(schedule.value.minimum_minor)+'.'
+  return 'Only cleared earnings are included. Refunds can reduce this amount.'
+})
 const cards=computed(()=>{
   const b=props.balances
 
@@ -79,15 +95,22 @@ function open(id){panel.value='';emit('entry',id)}
   </div>
   <p v-if="rate">Estimates use the recorded rate from {{date(rate.date)}}. Payouts settle in AUD.</p>
   <div v-if="panel==='calculation'" class="pw-calculation">
-    <h3>Cleared balance to date</h3>
-    <div v-for="(amount,label) in overview?.lines" :key="label"><span>{{label}}</span><b :class="{negative:amount<0}">{{money(amount)}}</b></div>
-    <div v-if="balances.available_minor<0" class="pw-shortfall"><span>{{balances.awaiting_payout_minor?'Balance after payout reservations':'Cleared balance after deductions'}}</span><b class="negative">{{money(balances.available_minor)}}</b></div>
-    <p v-if="balances.owed_minor">Future cleared earnings cover the {{money(balances.owed_minor)}} owed before a new payout.</p>
-    <p v-else-if="balances.available_minor<0">A pending payout exceeds cleared funds. Bookboll will review it.</p>
-    <div class="pw-total"><span>Available for the next request</span><b>{{money(balances.month_end_minor)}}</b></div>
-    <p>Cleared entries carry over between periods. Pending requests are deducted once.</p>
-    <p>{{bank.bank_last4?'Bank ending '+bank.bank_last4:'Add a receiving bank to enable payouts'}}.<template v-if="schedule"> Period closes {{localDate(schedule.period_end,true)}} ({{schedule.timezone}}).</template> New refunds or cleared sales may change this amount.</p>
-    <p v-if="balances.processing_costs_pending">Waiting for final processing costs before a payout can be requested.</p>
+    <p v-if="cleared===null" role="status">Payout details are unavailable.</p>
+    <template v-else>
+      <div><span>Cleared balance</span><b :class="{negative:cleared<0}">{{money(cleared)}}</b></div>
+      <div v-if="balances.awaiting_payout_minor"><span>Reserved for payouts</span><b class="negative">{{money(-balances.awaiting_payout_minor)}}</b></div>
+      <div class="pw-total"><span>Available for payout</span><b>{{money(balances.month_end_minor)}}</b></div>
+      <p class="pw-note">{{payoutNote}}</p>
+      <details v-if="overview && Object.keys(overview.lines||{}).length">
+        <summary>View full calculation <ChevronDown :size="16"/></summary>
+        <div v-for="(amount,label) in overview.lines" :key="label"><span>{{label}}</span><b :class="{negative:amount<0}">{{money(amount)}}</b></div>
+        <div class="pw-total"><span>Balance after deductions</span><b :class="{negative:balances.available_minor<0}">{{money(balances.available_minor)}}</b></div>
+        <p>Includes previous periods. Pending payouts are deducted once.</p>
+        <p v-if="schedule">Period closes {{localDate(schedule.period_end,true)}} ({{schedule.timezone}}).</p>
+        <p v-if="bank.bank_last4">Bank ending {{bank.bank_last4}}</p>
+        <p v-if="balances.processing_costs_pending">Processing fees are awaiting confirmation.</p>
+      </details>
+    </template>
   </div>
 </section>
 <WalletDrawer v-if="panel==='debt'" title="Owed to Bookboll" subtitle="Cleared wallet balance" @close="panel=''">
@@ -135,7 +158,12 @@ function open(id){panel.value='';emit('entry',id)}
 .pw-toolbar button,.pw-debts button{font-weight:600;min-height:35px}
 .pw-toolbar label{white-space:nowrap}.pw-toolbar select{width:auto;max-width:100%}
 .pw-toolbar select{background:var(--surface);color:var(--text);padding:6px;border-radius:6px;border:1px solid var(--border)}
-.pw-calculation div{margin:0 auto;padding:7px 0}.pw-calculation b{white-space:nowrap}
+.pw-calculation div{flex-wrap:wrap;gap:4px 12px;padding:7px 0}
+.pw-calculation b{margin-inline-start:auto;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.pw-calculation .pw-note{background:var(--info-bg);color:var(--info-ink);padding:10px 12px;border-radius:8px;margin:6px 0}
+.pw-calculation summary{display:flex;gap:6px;align-items:center;cursor:pointer;color:var(--info-ink);font-weight:600;min-height:44px}
+.pw-calculation summary::-webkit-details-marker{display:none}
+.pw-calculation details[open] summary svg{transform:rotate(180deg)}
 .pw-total,.pw-debts article{border-top:1px solid var(--border);padding-top:14px}
 .pw-summary button[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
 .pw-calculation{max-width:710px;margin:auto}

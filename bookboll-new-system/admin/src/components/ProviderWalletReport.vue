@@ -1,6 +1,6 @@
 <script setup>
 import {computed,ref,watch} from 'vue'
-import {ArrowUpRight,Download,ChevronLeft,ChevronRight,Landmark,Clock3,TriangleAlert} from 'lucide-vue-next'
+import {ArrowUpRight,ChevronDown,ListFilter,Wallet,Download,ChevronLeft,ChevronRight,Landmark,Clock3,TriangleAlert} from 'lucide-vue-next'
 import {walletMoney as money} from '../lib/walletDirectory.js'
 import {payoutLabel,payoutStage} from '../lib/payoutState.js'
 import {apiFetch,apiBaseUrl,getAdminToken} from '../lib/api.js'
@@ -12,6 +12,26 @@ const props=defineProps({wallet:Object,payout:Object})
 const emit=defineEmits(['close','entry','receipt'])
 const {can}=useCurrentUser()
 const report=ref(null),error=ref(''),downloading=ref(false),limit=ref(25)
+const search=ref('')
+watch(search,()=>{limit.value=25})
+const entries=computed(()=>{
+  const rows=report.value?.rows||[]
+  const term=search.value.trim().toLowerCase()
+  return term?rows.filter(row=>('#'+row.entry+' '+row.label+' '+row.date).toLowerCase().includes(term)):rows
+})
+// Only group display lines. Keep the server total and original lines for reconciliation.
+const summary=computed(()=>{
+  const groups={'Customer payments':0,'Refunds & reversals':0,'Credit sales after fees & returns':0,'Fees & adjustments':0,'Bank transfers':0}
+  for(const [label,amount] of Object.entries(report.value?.lines||{})){
+    let group='Fees & adjustments'
+    if(label==='Customer payments') group=label
+    else if(['Customer credit sales after fees','Customer credit returned'].includes(label)) group='Credit sales after fees & returns'
+    else if(['Refund','Refund failed','Processor reversal','Processor recovery'].includes(label)) group='Refunds & reversals'
+    else if(['Bank transfers','Bank transfers returned'].includes(label)) group='Bank transfers'
+    groups[group]+=amount
+  }
+  return Object.entries(groups).filter(([,amount])=>amount!==0)
+})
 const path='/admin/business-wallets/'+props.wallet.id+'/report'
 const now=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',timeZone:props.wallet.timezone}).formatToParts()
 const month=ref(now.find(x=>x.type==='year').value+'-'+now.find(x=>x.type==='month').value)
@@ -23,7 +43,7 @@ const params=computed(()=>props.payout?{payout_id:props.payout.id}:{month:month.
 watch(params,async(query,old,cleanup)=>{
   const controller=new AbortController()
   cleanup(()=>controller.abort())
-  report.value=null;error.value='';limit.value=25
+  report.value=null;error.value='';search.value='';limit.value=25
   if(!props.payout&&!/^\d{4}-\d{2}$/.test(month.value)){error.value='Choose a month.';return}
   try{
     const r=await apiFetch(path,{query,signal:controller.signal})
@@ -74,26 +94,36 @@ async function download(format){
     <p v-if="error" role="alert">{{error}}</p>
     <p v-else-if="!report" role="status">Loading statement…</p>
     <template v-if="report">
-      <div v-if="!payout" class="pr-month-net">
-        <span>Net wallet change</span>
-        <strong :class="{negative:report.total<0}">{{money(report.total)}}</strong>
-        <small>{{report.rows.length?'Includes funds still processing.':'No activity recorded for this month.'}}</small>
-      </div>
+      <section v-if="!payout" class="pr-month-net">
+        <h3><Wallet :size="17"/>Monthly wallet change</h3>
+        <strong :class="{negative:report.total<0}">{{report.total>0?'+':''}}{{money(report.total)}}</strong>
+        <small>{{report.rows.length?'Includes pending funds. Payouts use cleared funds only.':'No activity this month.'}}</small>
+        <div v-for="[label,amount] in summary" :key="label" class="pr-line">
+          <span>{{label}}</span><b :class="{negative:amount<0}">{{amount>0?'+':''}}{{money(amount)}}</b>
+        </div>
+        <details v-if="Object.keys(report.lines).length">
+          <summary>Full breakdown <ChevronDown :size="16"/></summary>
+          <div v-for="(amount,label) in report.lines" :key="label" class="pr-line"><span>{{label}}</span><b :class="{negative:amount<0}">{{money(amount)}}</b></div>
+        </details>
+      </section>
       <div v-if="can(CAP.EXPORT_PAYMENTS)" class="pr-download">
         <button v-for="format in ['csv','pdf']" :key="format" :disabled="downloading" @click="download(format)"><Download :size="16"/> {{format.toUpperCase()}}</button>
       </div>
       <p v-if="report.estimated" class="pr-note"><Clock3 :size="17"/>{{report.rows.length?'Reconstructed from past entries. Only the request total is confirmed.':'The original item list was not saved. Only the request total is confirmed.'}}</p>
-      <template v-if="report.rows.length||payout&&!report.estimated">
-        <h3>{{payout?'How the request was calculated':'Earnings and deductions'}}</h3>
+      <template v-if="payout && (report.rows.length||!report.estimated)">
+        <h3>How the request was calculated</h3>
         <div v-for="(amount,label) in report.lines" :key="label" class="pr-line"><span>{{label}}</span><b :class="{negative:amount<0}">{{money(amount)}}</b></div>
-        <div v-if="payout" class="pr-line pr-total"><span>Requested</span><b>{{money(report.total)}}</b></div>
+        <div class="pr-line pr-total"><span>Requested</span><b>{{money(report.total)}}</b></div>
       </template>
-      <h3 v-if="report.rows.length">Wallet entries · {{report.rows.length}}</h3>
-      <small v-if="report.rows.length">{{report.timezone}}</small>
-      <button class="pr-entry" v-for="row in report.rows.slice(0,limit)" :key="row.entry" @click="emit('entry',row.entry)">
-        <span>{{row.label}}<small>#{{row.entry}} · {{row.date}}</small></span><b :class="{negative:row.amount<0}">{{money(row.amount)}}</b><ArrowUpRight :size="15"/>
-      </button>
-      <button v-if="report.rows.length>limit" @click="limit+=25">Show more</button>
+      <details v-if="report.rows.length" class="pr-activity" :open="!!payout">
+        <summary><ListFilter :size="17"/>Transactions ({{report.rows.length}}) <ChevronDown :size="16"/></summary>
+        <input type="search" v-model="search" aria-label="Search transactions" placeholder="Search by entry #, type or date"/>
+        <small role="status">{{entries.length?Math.min(limit,entries.length)+' of '+entries.length:'No matching transactions'}} · {{report.timezone}}</small>
+        <button class="pr-entry" v-for="row in entries.slice(0,limit)" :key="row.entry" @click="emit('entry',row.entry)">
+          <span>{{row.label}}<small>#{{row.entry}} · {{row.date}}</small></span><b :class="{negative:row.amount<0}">{{money(row.amount)}}</b><ArrowUpRight :size="15"/>
+        </button>
+        <button v-if="entries.length>limit" @click="limit+=25">Show more</button>
+      </details>
     </template>
   </div>
 </WalletDrawer>
@@ -114,7 +144,20 @@ async function download(format){
 .pr-month button{width:44px;justify-content:center}
 .pr button:disabled{opacity:.6;cursor:default}
 .pr button:hover:not(:disabled){background:var(--info-bg)}
-.pr-month-net{margin:18px 0 12px;display:grid;gap:4px}
+.pr-month-net{margin:16px 0 12px;padding:16px 16px 6px;background:var(--bg);border-radius:12px;border:1px solid var(--border)}
+.pr-month-net h3{margin:0 0 4px;font-size:14px}
+.pr-month-net h3 svg,.pr summary{color:var(--info-ink)}
+.pr-month-net small{margin:0 0 10px}
+.pr-month-net .pr-line{flex-wrap:wrap;gap:3px 10px;padding:6px 0}
+.pr-month-net b{margin-inline-start:auto}
+.pr details{border-top:1px solid var(--border);margin-top:8px}
+.pr summary{display:flex;gap:8px;align-items:center;min-height:44px;font-weight:600;cursor:pointer}
+.pr summary::-webkit-details-marker{display:none}
+.pr summary svg:last-child{margin-inline-start:auto}
+.pr details[open] summary svg:last-child{transform:rotate(180deg)}
+.pr .pr-activity input{box-sizing:border-box;width:100%;min-height:44px;font:inherit}
+.pr-activity>small{margin:8px 0}
+@media(max-width:420px){.pr-month-net{padding:12px 10px 4px}.pr-month{gap:4px}.pr-month input{padding:6px}}
 .pr-month-net strong{font-size:25px;font-variant-numeric:tabular-nums;letter-spacing:-.5px}
 .pr-month-net strong:not(.negative){color:var(--text)}
 .pr-download{margin:12px 0 18px}.pr small{font-size:12px}
