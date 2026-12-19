@@ -95,7 +95,7 @@ function ago(ts) {
 .nb-btn { position: relative; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; border: 1.5px solid var(--border, #e2e8f0); background: var(--surface, #ffffff); color: var(--text-secondary, #334155); cursor: pointer; }
 .nb-btn:hover, .nb-btn.on { border-color: var(--brand-accent); color: var(--brand-ink, var(--brand)); }
 .nb-badge { position: absolute; top: -3px; right: -3px; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box; border-radius: 999px; background: #ef4444; color: #fff; font-size: 11px; font-weight: 800; display: flex; align-items: center; justify-content: center; border: 2px solid #fff; }
-.nb-panel { position: absolute; top: 50px; right: 0; width: 340px; max-width: 88vw; background: var(--surface, #ffffff); border: 1px solid var(--border, #e2e8f0); border-radius: 14px; box-shadow: 0 16px 40px rgba(0,0,0,.16); overflow: hidden; z-index: 200; }
+.nb-panel { position: absolute; top: 50px; inset-inline-end: 0; width: 340px; max-width: 88vw; background: var(--surface, #ffffff); border: 1px solid var(--border, #e2e8f0); border-radius: 14px; box-shadow: 0 16px 40px rgba(0,0,0,.16); overflow: hidden; z-index: 200; }
 .nb-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--border, #eef2f6); font-size: 14px; font-weight: 800; color: var(--text, #0f172a); }
 .nb-clear { background: none; border: none; color: var(--brand-ink, var(--brand)); font-weight: 700; font-size: 12.5px; cursor: pointer; }
 .nb-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 30px 20px; color: var(--text-light, #94a3b8); text-align: center; }
