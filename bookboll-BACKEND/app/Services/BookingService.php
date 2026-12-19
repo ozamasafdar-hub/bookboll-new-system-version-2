@@ -3390,12 +3390,9 @@ class BookingService
             'send_confirmation_email' => 'sometimes|boolean',
         ]);
 
-        $sendConfirmationEmail = $request->boolean('send_confirmation_email', true);
-
-        $booking = $this->bookingModel::with('user')->findOrFail($validated['booking_id']);
-
         try {
             DB::beginTransaction();
+            $booking = $this->bookingModel::with('user')->lockForUpdate()->findOrFail($validated['booking_id']);
 
             if ($booking->status !== BookingStatus::PENDING) {
                 DB::rollBack();
@@ -3420,25 +3417,31 @@ class BookingService
                 }
             }
 
-            $emailSent = false;
-            if ($sendConfirmationEmail && $booking->user) {
+            // The observer queues required customer notices. The in-app notice
+            // below cannot tell us whether a mail transport accepted anything.
+            $confirmationQuery = DB::table(NotificationOutbox::TABLE)->where([
+                'source'=>'booking', 'source_id'=>$booking->id, 'event'=>'booking_confirmation',
+                'audience'=>'client', 'recipient_id'=>$booking->user_id, 'channel'=>'email',
+            ]);
+            // Preserve explicit silent confirmations from older API clients.
+            if (!$request->boolean('send_confirmation_email', true)) {
+                (clone $confirmationQuery)->where('state','pending')->where('attempts',0)
+                    ->update(['state'=>'suppressed','reason'=>'silent_confirmation','updated_at'=>now()]);
+            }
+            $confirmation = $confirmationQuery->value('state');
+            $emailQueued = in_array($confirmation, ['pending','retry','checking'], true);
+            $emailSent = $confirmation === 'accepted';
+            if ($booking->user) {
                 try {
                     $booking->load('venue:id,name,maps_url');
                     $booking->user->notify(new BookingConfirmedUserNotification($booking));
-                    $emailSent = true;
                 } catch (Exception $e) {
                     Log::error("Booking confirmation notification failed: " . $e->getMessage(), ['booking_id' => $booking->id]);
                 }
             }
 
             $historyDescription = 'Booking confirmed by ' . auth()->user()->name;
-            if ($sendConfirmationEmail) {
-                $historyDescription .= $emailSent
-                    ? '. Confirmation email sent to customer.'
-                    : '. Confirmation email could not be sent.';
-            } else {
-                $historyDescription .= '. No confirmation email sent.';
-            }
+            if ($emailQueued) $historyDescription .= '. Confirmation email queued.';
 
             $booking->history()->create([
                 'user_id'     => auth()->id(),
@@ -3462,18 +3465,14 @@ class BookingService
             ]);
 
             $message = 'Booking confirmed successfully';
-            if ($sendConfirmationEmail) {
-                $message .= $emailSent
-                    ? ' and confirmation email sent.'
-                    : ' but confirmation email could not be sent.';
-            }
+            if ($emailQueued) $message .= '. Confirmation email queued.';
 
-            return sendSuccess($message, compact('booking', 'emailSent'));
+            return sendSuccess($message, compact('booking', 'emailSent', 'emailQueued'));
         } catch (Exception $e) {
             DB::rollBack();
-            Log::error("Failed to confirm booking #{$booking->id}: " . $e->getMessage(), [
+            Log::error("Failed to confirm booking #{$validated['booking_id']}: " . $e->getMessage(), [
                 'request'    => $request->all(),
-                'booking_id' => $booking->id,
+                'booking_id' => $validated['booking_id'],
                 'exception'  => $e,
             ]);
             return sendError('Failed to confirm booking: ' . $e->getMessage());

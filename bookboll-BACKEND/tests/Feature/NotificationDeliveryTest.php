@@ -174,3 +174,26 @@ it('deduplicates each channel and respects a later opt out',function () {
     expect(($this->rows)()->where('channel','whatsapp')->value('state'))->toBe('suppressed')
         ->and(($this->rows)()->where('channel','email')->value('state'))->toBe('preview');
 });
+
+it('reports a queued confirmation without claiming an email was sent', function () {
+    $this->actingAs($this->owner);
+    $request = \Illuminate\Http\Request::create('/api/admin/bookings/confirm','POST',['booking_id'=>$this->booking->id]);
+    $result = app(\App\Services\BookingService::class)->confirm($request)->getData(true);
+    expect($result['message'])->toContain('Confirmation email queued')->not->toContain('email sent')
+        ->and($result['data']['emailQueued'])->toBeTrue()
+        ->and($result['data']['emailSent'])->toBeFalse()
+        ->and(($this->rows)()->count())->toBe(1);
+    Mail::assertNothingSent();
+});
+
+it('keeps explicit silent confirmations from older clients silent on replay', function () {
+    $this->actingAs($this->owner);
+    $request = \Illuminate\Http\Request::create('/api/admin/bookings/confirm','POST',[
+        'booking_id'=>$this->booking->id,'send_confirmation_email'=>false,
+    ]);
+    $result = app(\App\Services\BookingService::class)->confirm($request)->getData(true);
+    $this->outbox->booking($this->booking->fresh(),'booking_confirmation');
+    $this->outbox->run();
+    expect($result['data']['emailQueued'])->toBeFalse()
+        ->and(($this->rows)()->value('state'))->toBe('suppressed');
+});

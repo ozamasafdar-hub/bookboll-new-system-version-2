@@ -70,6 +70,22 @@ final class VerifyNotificationDelivery extends Command
             $outbox->booking($b,'booking_changed');
             $check(!$rows('booking_changed')->exists(),'inactive account');
             User::whereKey($user->id)->update(['status'=>'active']);
+            // Deliver a real revision to a simulated transport that loses its
+            // acknowledgement. Repeated workers must leave it for review.
+            Booking::whereKey($b->id)->update(['notification_revision'=>$b->notification_revision]);
+            $outbox->booking($b,'booking_changed');
+            $change = $rows('booking_changed');
+            $lost = new class extends NotificationTransport {
+                public int $calls = 0;
+                public function send(object $row, array $context): string {
+                    $this->calls++;
+                    throw new \RuntimeException('Missing acknowledgement');
+                }
+            };
+            $worker = new NotificationOutbox(app(NotificationAudience::class),$lost);
+            $worker->attempt($change->value('id'));
+            $worker->attempt($change->value('id'));
+            $check($change->value('state')==='uncertain' && $lost->calls===1,'uncertain handoff');
             Booking::whereKey($b->id)->update(['status'=>'cancelled']);
             $reminder->update(['due_at'=>now()->timestamp]);
             $outbox->attempt($reminder->value('id'));
@@ -78,7 +94,7 @@ final class VerifyNotificationDelivery extends Command
             $cancel = $rows('booking_cancelled');
             $outbox->attempt($cancel->value('id'));
             $check($cancel->value('state')==='preview','preview transport');
-            $this->info('Notification delivery checks passed. Duplicate, schedule, retry, access, cancellation and outbound isolation verified.');
+            $this->info('Notification delivery checks passed. Duplicate, schedule, retry, uncertain handoff, access, cancellation and outbound isolation verified.');
             return self::SUCCESS;
         } finally {
             DB::rollBack($level);
