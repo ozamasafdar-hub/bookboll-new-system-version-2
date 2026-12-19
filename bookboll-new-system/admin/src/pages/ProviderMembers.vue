@@ -1,8 +1,12 @@
 <script setup>
+import ReportDrawer from '../components/ReportDrawer.vue'
+import { usePremium } from '../lib/premium.js'
+import { supportSession } from '../lib/businessSupport.js'
+import { tr } from '../lib/noticeLanguage.js'
 import MembershipWorkspaceNav from '../components/MembershipWorkspaceNav.vue'
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Plus, X, Search, RefreshCw, ArrowUpRight, CalendarDays, Wallet, ClipboardCheck, History, UserRound, Check, ChevronRight, CreditCard, ReceiptText, SlidersHorizontal, Link, Clock3, ShieldCheck, ArrowLeft, Banknote, Landmark } from 'lucide-vue-next'
+import { Download, Plus, X, Search, RefreshCw, ArrowUpRight, CalendarDays, Wallet, ClipboardCheck, History, UserRound, Check, ChevronRight, CreditCard, ReceiptText, SlidersHorizontal, Link, Clock3, ShieldCheck, ArrowLeft, Banknote, Landmark } from 'lucide-vue-next'
 import TransactionCustomer from '../components/TransactionCustomer.vue'
 import MemberReceiptLinks from '../components/MemberReceiptLinks.vue'
 import MemberAcceptPayment from '../components/MemberAcceptPayment.vue'
@@ -20,6 +24,17 @@ import { localDate as today, periodLabel, memberCountry, packageEndsOn, passEnds
 import { businessPhoneError } from '../lib/businessPhone.js'
 
 const { can, isProviderScoped } = useCurrentUser()
+const { isPremium, requirePremium } = usePremium()
+const canExport = computed(()=>can(CAP.EXPORT_SUBSCRIPTIONS) && !supportSession())
+const report = ref(null), applied = ref({})
+function openExport(){
+  if (!canExport.value || !requirePremium('exports')) return
+  const layouts = { members:'One row per member' }
+  if (can(CAP.VIEW_PAYMENTS) && can(CAP.EXPORT_PAYMENTS) && can(CAP.ACCEPT_PAYMENTS)) layouts.collections='One row per collection'
+  report.value = { layouts, filters:applied.value, rows:rows.value.map(m=>({
+    id:m.id,label:m.name || '#'+m.id,detail:[m.program_name,'#'+m.id].filter(Boolean).join(' · ')
+  })) }
+}
 const manage = computed(() => can(CAP.MANAGE_SUBSCRIPTIONS))
 const collect = computed(() => manage.value && can(CAP.ACCEPT_PAYMENTS))
 const catalog = computed(() => can(CAP.MANAGE_LISTINGS) || can(CAP.MANAGE_PLATFORM_CATALOG))
@@ -139,7 +154,8 @@ const timeline = computed(() => {
 let loadSequence=0, detailSequence=0
 async function load(reset=false) {
   if(reset) page.value=1; const sequence=++loadSequence; loading.value=true; error.value=''
-  try {const r=await apiFetch('/admin/provider-members',{query:{search:search.value,program_id:programme.value||undefined,status:status.value||undefined,payment_status:paymentStatus.value||undefined,page:page.value}});if(!r.success)throw Error(firstError(r)); if(sequence!==loadSequence)return; rows.value=r.data.members; programmes.value=r.data.programs; total.value=r.data.total;last.value=r.data.last_page}
+  const filters = {search:search.value,program_id:programme.value||undefined,status:status.value||undefined,payment_status:paymentStatus.value||undefined}
+  try {const r=await apiFetch('/admin/provider-members',{query:{...filters,page:page.value}});if(!r.success)throw Error(firstError(r)); if(sequence!==loadSequence)return; applied.value=filters; rows.value=r.data.members; programmes.value=r.data.programs; total.value=r.data.total;last.value=r.data.last_page}
   catch(e){if(sequence===loadSequence)error.value=e.message}finally{if(sequence===loadSequence)loading.value=false}
 }
 onMounted(load)
@@ -316,6 +332,7 @@ function activityNote(a) {
 </script>
 
 <template>
+  <ReportDrawer v-if="report && canExport" path="/admin/provider-members/export" title="Export members" v-bind="report" @close="report=null"/>
   <div class="page pm-page">
     <header class="pm-header">
       <div>
@@ -332,8 +349,13 @@ function activityNote(a) {
       <div class="pm-table-head">
           <h2>Member register <span>{{ total }}</span>
         </h2>
+        <div class="register-actions">
+          <button v-if="canExport" class="btn btn-primary btn-sm report-trigger" :disabled="loading || !!error" @click="openExport">
+            <Download :size="15"/>{{ tr('Export','تصدير') }}<small v-if="!isPremium">Premium</small>
+          </button>
         <button class="btn btn-secondary btn-sm" :disabled="loading" @click="load()">
           <RefreshCw :size="14"/>Refresh</button>
+        </div>
       </div>
       <form class="pm-filters" :class="{expanded:filtersOpen}" @submit.prevent="load(true)">
           <label class="pm-search">Search members<input v-model="search" type="search" placeholder="Name, phone or email…"/>
@@ -766,3 +788,10 @@ function activityNote(a) {
   </div>
 </template>
 <style scoped src="../styles/memberRegister.css"></style>
+
+<style scoped>
+.pm-table-head{flex-wrap:wrap}
+.register-actions{display:flex;align-items:center;gap:8px;margin-inline-start:auto}
+.register-actions .btn{margin:0;min-height:38px}
+@media(max-width:520px){.register-actions{width:100%}.register-actions .btn{flex:1;min-height:42px}}
+</style>

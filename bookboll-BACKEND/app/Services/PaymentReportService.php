@@ -58,8 +58,9 @@ final class PaymentReportService
         return $query;
     }
 
-    public function dashboard(Request $request, bool $selectionOnly = false, bool $analyticsOnly = false)
+    public function dashboard(Request $request, bool $selectionOnly = false, bool $analyticsOnly = false, ?\Closure $project = null)
     {
+        if ($request->boolean('reward_export')) app(PaymentExport::class)->authorize($request);
         if ($selectionOnly) abort_unless(\App\Support\PaymentBulkRules::allows($request->user()),403);
         $request->validate([
             'from_date' => 'nullable|date_format:Y-m-d',
@@ -88,7 +89,7 @@ final class PaymentReportService
         $hasAllocations = \Illuminate\Support\Facades\Schema::hasTable('payment_allocations');
         $sort = $request->input('sort', 'date');
         $dir = $request->input('sort_dir', 'desc');
-        $perPage = (int) $request->input('records_per_page', 25);
+        $perPage = $project ? PHP_INT_MAX : (int) $request->input('records_per_page', 25);
         $page = (int) $request->input('page', 1);
         $start = ($page - 1) * $perPage;
         $pageRows = new PaymentReportPage($start, $perPage, $sort, $dir);
@@ -105,7 +106,7 @@ final class PaymentReportService
         // and pagination no longer regroup every historical allocation. This is
         // a display projection only: writes invalidate it after commit and all
         // money actions continue to read their original receipts under locks.
-        if (!$selectionOnly && !$request->attributes->get('payment_report_building')) {
+        if (!$project && !$selectionOnly && !$request->attributes->get('payment_report_building')) {
             $criteria = $request->query();
             unset($criteria['refresh']);
             ksort($criteria);
@@ -229,7 +230,7 @@ final class PaymentReportService
             $totals->add($row);
             if ($analytics) $analytics->add($row);
             elseif ($grouped) $matching[] = $row;
-            else $pageRows->add($row);
+            else $pageRows->add($project ? $project($row) : $row);
             $matched++;
         }
         unset($row);
@@ -252,10 +253,10 @@ final class PaymentReportService
                     }
                     $totals->add($part);
                     if ($analytics) $analytics->add($part);
-                    elseif (!$grouped) $pageRows->add($part);
+                    elseif (!$grouped) $pageRows->add($project ? $project($part) : $part);
                     $matched++;
                 }
-                if ($grouped && !$selectionOnly) $pageRows->add($entry);
+                if ($grouped && !$selectionOnly) $pageRows->add($project ? $project($entry) : $entry);
                 $entryCount += $grouped ? 1 : count($parts);
             }
         } elseif ($providerView && !$selectionOnly) {
@@ -277,20 +278,21 @@ final class PaymentReportService
                     if ($analytics) $analytics->add($allocation);
                     $matched++;
                 }
-                if (!$analyticsOnly) $pageRows->add($entry);
+                if (!$analyticsOnly) $pageRows->add($project ? $project($entry) : $entry);
                 $entryCount++;
             }
         } elseif ($grouped) {
             $entryCount = 0;
             unset($rows, $receiptMatches);
             foreach ($groups->statementEntries($matching, $platform) as $entry) {
-                $pageRows->add($entry);
+                $pageRows->add($project ? $project($entry) : $entry);
                 $entryCount++;
             }
         }
         if ($selectionOnly) return sendSuccess('All filtered allocations selected', ['rows'=>$selection, 'allocation_count'=>count($selection)]);
         unset($rows, $matching, $entries, $groups);
         $visible = $pageRows->rows();
+        if ($project) return $visible;
         $documentRows = [];
         foreach ($visible as $entry) {
             if (isset($entry['allocations']) && isset($entry['bookings'])) array_push($documentRows, ...$entry['allocations']);

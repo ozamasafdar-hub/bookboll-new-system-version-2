@@ -9,7 +9,8 @@ import { fetchPaymentsDashboard, fetchPaymentBulkSelection } from '../lib/paymen
 import { useCurrentUser } from '../lib/currentUser.js'
 import { CAP } from '../lib/permissions.js'
 import { usePremium } from '../lib/premium.js'
-import { downloadCSV } from '../lib/useExport.js'
+import ReportDrawer from '../components/ReportDrawer.vue'
+import { tr } from '../lib/noticeLanguage.js'
 import { pushToast } from '../lib/toast.js'
 import PaymentLedgerEntry from '../components/PaymentLedgerEntry.vue'
 const PaymentBulkDialog = defineAsyncComponent(() => import('../components/PaymentBulkDialog.vue'))
@@ -30,7 +31,7 @@ import { supportSession } from '../lib/businessSupport.js'
 
 
 const { currentUser, can } = useCurrentUser()
-const { requirePremium } = usePremium()
+const { isPremium, requirePremium } = usePremium()
 const perspective = ref('')
 const platform = computed(() => perspective.value ? perspective.value === 'platform' : ['super_admin', 'admin', 'country_admin', 'platform_staff','platform_viewer','data_room'].includes(currentUser.value?.role))
 const canRefund = computed(() => can(CAP.REFUND_CREDIT))
@@ -88,7 +89,7 @@ const allocationTotal = ref(0)
 const rows = ref([]), summary = ref([]), options = ref({ currencies:[], venues:[], listings:[], programs:[], businesses:[] }), ready = ref(null), reviewCount = ref(0)
 const feeSplitCount = ref(0), feeSplitStatuses = ref({})
 const feeSplitStatusText = computed(() => Object.entries(feeSplitStatuses.value).map(([status,count]) => `${Number(count).toLocaleString()} ${labelFor(statusOptions,status).toLowerCase()}`).join(' · '))
-const loading = ref(false), error = ref(''), exporting = ref(false), selected = ref(null), bookingId = ref(null), collectId = ref(null)
+const loading = ref(false), error = ref(''), report = ref(null), applied = ref({}), selected = ref(null), bookingId = ref(null), collectId = ref(null)
 const invalid = computed(() => filterError(filters))
 const lastPage = computed(() => Math.max(1, Math.ceil(total.value / perPage.value)))
 const currencies = computed(() => (options.value.currencies || []).map(value => ({ value, label:value })))
@@ -127,10 +128,12 @@ async function load(refresh = false) {
   if (invalid.value) { loading.value = false; return }
   loading.value = true; error.value = ''
   try {
-    const result = await fetchPaymentsDashboard({ ...query(), page:page.value, records_per_page:perPage.value, group_by:'stripe', ...(refresh === true ? { refresh:1 } : {}) }, {signal:reportAbort.signal})
+    const snapshot = query()
+    const result = await fetchPaymentsDashboard({ ...snapshot, page:page.value, records_per_page:perPage.value, group_by:'stripe', ...(refresh === true ? { refresh:1 } : {}) }, {signal:reportAbort.signal})
     if (id !== requestId) return
     if (!result.success) throw new Error(result.message || 'Could not load payments.')
     const data = result.data || {}
+    applied.value = snapshot
     ready.value = data.report_version === 2
     perspective.value = data.perspective || ''
     bulkAllowed.value = data.can_bulk_edit === true
@@ -176,58 +179,19 @@ function goTo(next) { page.value = next; load() }
 function changeSort(key) { sortDir.value = sort.value === key && sortDir.value === 'desc' ? 'asc' : 'desc'; sort.value = key; page.value = 1; load() }
 const canCollect = p => p.can_collect && can(CAP.ACCEPT_PAYMENTS) && p.recipient_kind === (platform.value ? 'bookboll' : 'provider')
 function viewBooking(p, collect = false) { collectId.value = collect ? String(p.source_payment_id || p.id) : null; bookingId.value = String(p.booking_id) }
-async function exportRows(detail = 'payments') {
-  if (!can(CAP.EXPORT_PAYMENTS) || (!platform.value && !requirePremium('exports'))) return
-  exporting.value = true
-  const exportAllocations = platform.value && (props.feeRegister || detail === 'allocations')
-  const snapshot = { ...query(), group_by:exportAllocations ? 'allocation' : 'stripe' }, collected = [], ids = new Set()
-  try {
-    let expected
-    for (let n = 1; ; n++) {
-      const response = await fetchPaymentsDashboard({ ...snapshot, reward_export:1, page:n, records_per_page:250 })
-      if (!response.success || response.data?.report_version !== 2) throw new Error('The updated payment report is required to export records.')
-      const data = response.data.payments
-      if (expected !== undefined && expected !== data.total) throw new Error('Payments changed during export. Please try again.')
-      expected = data.total
-      for (const row of data.data) {
-        if (ids.has(row.id)) throw new Error('Payments changed during export. Please try again.')
-        ids.add(row.id); collected.push(row)
-      }
-      if (collected.length >= expected) break
-      if (!data.data.length) throw new Error('The export was incomplete. Please try again.')
-    }
-    if (!collected.length) { pushToast('No matching payments to export.', 'info'); return }
-    // Spreadsheet formulas must not execute when customer-supplied names are opened in Excel.
-    const safe = value => typeof value === 'string' && /^[=+\-@\t\r]/.test(value) ? "'" + value : value
-    const allocationColumns = [['display_reference','Payment reference'],['id','Allocation record'],['source_payment_id','Original payment record'],['allocation_id','Saved internal allocation'],['checkout_reference','Checkout'],['checkout_payment_reference','Checkout payment'],['payment_id','Original allocation reference'],['booking_ref','Booking'],['payment_date','Payment date'],['customer_name','Customer'],['venue_name','Venue'],['recipient_label','Recipient'],['category','Allocation'],['channel','Sales channel'],['created_by_name','Booking created by'],['method','Method'],['currency','Currency'],['amount','Amount'],['status','Status'],['fee_rate','Recorded percentage %'],['fee_type','Fee rule'],['fee_source','Fee source'],['review_reason','Review note']]
-    const statementColumns = [['display_reference','Payment reference'],['payment_date','Payment date'],['customer_name','Customer'],['venue_name','Venue'],['method','Payment method'],['currency','Currency'],['amount','Amount'],['bookboll_net_amount','Bookboll net earnings'],['bookboll_pending_amount','Bookboll pending earnings'],['status','Status'],['allocation_detail','Matching allocations'],['booking_refs','Bookings'],['partial','Part of payment']]
-    const columns = exportAllocations ? allocationColumns : platform.value ? statementColumns : [['display_reference','Payment reference'],['payment_id','Internal payment reference'],['payment_date','Payment date'],['customer_name','Customer'],['venue_name','Venue'],['title','Payment'],['method','Method'],['currency','Currency'],['amount','Customer payment'],['fee_amount','Bookboll fee'],['processing_amount','Confirmed gateway fee'],['processing_pending','Gateway fees awaiting confirmation'],['net_amount','Your net earnings'],['pending_amount','Your amount to collect'],['status','Status']]
-    columns.splice(1, 0, ['purpose_label','Payment for'], ['origin_label','Payment origin'], ['collection_label','Collection'], ['refund_origin_label','Refund origin'], ['listing_name','Listing'], ['membership_name','Membership'], ['member_id','Member ID'], ['context_label','Payment description'])
-    const saleFields = {reference:'Discounted sale reference', original:'Original price', promo:'Promotion',discount:'Provider rewards',added_tax:'Added tax',net:'Discounted total',credit:'Wallet contribution',card:'Card contribution',offline:'Offline contribution',returned:'Returned on sale'}
-    columns.push(...Object.entries(saleFields).map(([key,label])=>['sale_'+key,label+' (per sale)']))
-    if (!props.feeRegister) columns.push(['tax_base','Excluding tax'],['tax_collected','Provider tax collected'],['tax_returned','Provider tax refunded'],['tax_net','Net provider tax'])
-    const exportData = collected.map(row => {
-      const parts = row.allocations?.length ? row.allocations : entryAllocations(row)
-      const labels = (key, options) => [...new Set(parts.map(p => p[key]).filter(Boolean))].map(value => labelFor(options, value)).join(' / ')
-      const sales = [...new Map([row,row.anchor,...parts,...(row.bookings||[]).flatMap(b=>b.allocations||[])]
-        .flatMap(p=>p?.sale_contributions||[]).map(s=>[s.reference,s])).values()]
-      const contributions = Object.fromEntries(Object.keys(saleFields).map(key=>['sale_'+key,sales.map(s=>key==='reference'?s.reference:s.currency+' '+((s[key] || 0)/s.factor).toFixed(Math.log10(s.factor))).join(' / ')]))
-      const taxes = [...new Map([row,row.anchor,...parts,...(row.bookings||[]).flatMap(b=>b.allocations||[])]
-        .filter(p=>p?.tax && ['paid','refunded'].includes(p.status)).map(p=>[p.id,p.tax])).values()]
-      const totalTax = fn => taxes.length ? (taxes.reduce((sum,t)=>sum+fn(t),0)/taxes[0].factor).toFixed(Math.log10(taxes[0].factor)) : ''
-      return { ...row, ...contributions, tax_base: totalTax(t=>t.net_minor), tax_collected: totalTax(t=>t.tax_minor),
-        tax_returned: totalTax(t=>t.returned_minor), tax_net: totalTax(t=>t.tax_minor-t.returned_minor), method:row.fee_method === feeMethod.value ? feeMethod.label : labelFor(methodOptions,row.method),
-        status:row.fee_status ? labelFor([...statusOptions,...feeStatuses],row.fee_status) : row.status, purpose_label: paymentPurpose(row), context_label: paymentTitle(row),
-        collection_label: labels('collection_kind', choices.value.collection_kind), origin_label: labels('sales_origin', choices.value.sales_origin),
-        refund_origin_label: labels('refund_for', choices.value.refund_for),
-        allocation_detail: parts.map(r => [paymentTitle(r), money(r.amount, r.currency)].join(' · ')).join(' / '),
-        booking_refs: row.bookings?.map(b => b.reference).filter(Boolean).join(' / ') || row.booking_ref,
-      }
-    })
-    downloadCSV(exportData, columns.map(([key,label]) => ({ label, fn:r => safe(r[key]) })), props.feeRegister ? 'bookboll_fees' : exportAllocations ? 'payment_allocations' : platform.value ? 'payments' : 'your_payments')
-  } catch (e) { pushToast(e.message, 'error') }
-  finally { exporting.value = false }
+const canExport = computed(()=>can(CAP.EXPORT_PAYMENTS) && !supportSession())
+function openExport() {
+  if (!canExport.value || !requirePremium('exports')) return
+  const layouts = props.feeRegister ? {fees:'One row per fee'} : {payments:'One row per payment',refunds:'One row per refund'}
+  if (!props.feeRegister && platform.value && ['super_admin','admin','country_admin'].includes(currentUser.value?.role)) {
+    layouts.allocations='One row per allocation'
+  }
+  report.value = { layouts, filters:applied.value, rows:rows.value.map(r=>({
+    id:String(r.id),label:r.display_reference || r.anchor?.display_reference || r.payment_id || String(r.id),
+    detail:[r.payment_date,money(r.amount,r.currency)].filter(Boolean).join(' · ')
+  })) }
 }
+watch(registerPath,()=>{ report.value=null })
 const offlineReceipt = computed(() => !props.feeRegister && /^\d+$/.test(String(route.query.member || '')) && /^\d+$/.test(String(route.query.memberReceipt || '')))
 function applyDetailLink() {
   bookingId.value=null; collectId.value=null; selected.value=null
@@ -290,10 +254,11 @@ onBeforeUnmount(() => { mounted=false; ++requestId; reportAbort?.abort(); clearT
 </script>
 
 <template>
+  <ReportDrawer v-if="report && canExport" path="/admin/payments/export" :title="feeRegister ? 'Export fees' : 'Export payments'" v-bind="report" @close="report=null"/>
   <div class="page payments-page">
     <header class="page-header">
       <div><h1>{{ feeRegister ? 'Bookboll fees' : 'Transactions' }}</h1><p>{{ feeRegister ? 'Platform fees earned on bookings and memberships, including offline collections.' : platform ? 'Customer payments across Bookboll and provider businesses.' : 'Your payments, net earnings and amounts still to collect.' }}</p></div>
-      <div class="pay-actions"><button class="btn" :disabled="loading" @click="load(true)"><RefreshCw :size="15" /> Refresh</button><button v-if="can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="exporting || !ready || loading || !!invalid" @click="exportRows()"><Download :size="15" /> {{ exporting ? 'Exporting…' : 'Export CSV' }}</button><button v-if="platform && !feeRegister && can(CAP.EXPORT_PAYMENTS)" class="btn" :disabled="exporting || !ready || loading || !!invalid" @click="exportRows('allocations')">Export allocations</button></div>
+      <div class="pay-actions"><button class="btn" :disabled="loading" @click="load(true)"><RefreshCw :size="15" /> Refresh</button><button v-if="canExport" class="btn btn-primary report-trigger" :disabled="!ready || loading || !!invalid || !!error" @click="openExport"><Download :size="15"/> {{ tr('Export','تصدير') }}<small v-if="!isPremium">Premium</small></button></div>
     </header>
 
     <OfflineReceiptDetails v-if="offlineReceipt" :member-id="String(route.query.member)" :receipt-id="String(route.query.memberReceipt)"  :can-review="platform && ['admin','super_admin'].includes(currentUser?.role) && !supportSession()" @saved="load(true)" @close="closeOfflineReceipt"/>

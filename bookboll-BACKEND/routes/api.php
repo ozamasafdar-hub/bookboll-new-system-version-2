@@ -490,6 +490,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
             Route::get('membership-suite', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'index']);
             Route::get('membership-calendar', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'calendar']);
             Route::get('membership-classes/{id}/{date}', [\App\Http\Controllers\ProviderMembershipSuiteController::class, 'roster']);
+            Route::post('provider-members/export/{layout}/{step}', [\App\Http\Controllers\ReportController::class,'members'])
+                ->whereIn('layout',['members','collections'])->whereIn('step',['options','prepare','next','download'])
+                ->middleware('capability:export_subscriptions');
             Route::get('provider-members', [\App\Http\Controllers\ProviderMemberController::class, 'index']);
             Route::get('offline-membership-receipts', [\App\Http\Controllers\ProviderMemberController::class, 'offlineReceipts'])->middleware('capability:accept_payments');
             Route::get('provider-members/{id}', [\App\Http\Controllers\ProviderMemberController::class, 'show']);
@@ -873,7 +876,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
             Route::post('payments/{id}/refund', [\App\Http\Controllers\Admin\PaymentDetailController::class, 'refund'])->whereNumber('id')->middleware('throttle:10,1');
             Route::post('payments/{id}/refund-review', [\App\Http\Controllers\Admin\PaymentDetailController::class, 'refundReview'])->whereNumber('id')->middleware('throttle:10,1');
             Route::post('payments/{id}/refund-refresh', [\App\Http\Controllers\Admin\PaymentDetailController::class, 'refresh'])->whereNumber('id')->middleware('throttle:20,1');
-            Route::get('payments/export', [PaymentController::class, 'export'])->name('payments.export');
+            Route::post('payments/export/{layout}/{step}', [\App\Http\Controllers\ReportController::class,'payments'])
+                ->whereIn('layout',['payments','allocations','refunds','fees'])->whereIn('step',['options','prepare','next','download'])
+                ->middleware('capability:export_payments');
             Route::post('payments/{id}/mark-received', [PaymentController::class, 'markPaymentAsReceived'])->name('payments.mark-received');
             Route::get('payments/{id}/invoice', [PaymentController::class, 'downloadInvoice'])->name('payments.invoice');
             Route::post('payments/{id}/{kind}/document',[\App\Http\Controllers\CustomerDocumentController::class,'payment'])

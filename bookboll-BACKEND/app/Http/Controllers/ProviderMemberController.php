@@ -34,7 +34,7 @@ class ProviderMemberController extends Controller {
             'sessions_remaining'=>$limit ? max(0, $limit - $m->presentVisits()) : null,
             'venue_timezone'=>$m->program?->venue?->timezone_override ?: config('app.timezone'), 'program_name'=>$m->program?->name,'venue_name'=>$m->program?->venue?->name], $rates);
     }
-    public function index(Request $r) {
+    public function registerQuery(Request $r) {
         $d=$r->validate(['search'=>'nullable|string|max:150','program_id'=>'nullable|integer','status'=>'nullable|in:active,paused,cancelled,upcoming,expired,exhausted,awaiting_payment','payment_status'=>'nullable|in:due,overdue,paid','page'=>'nullable|integer|min:1']);
         $q=(!empty($d['payment_status'])?Finance::financeQuery($r->user()):Finance::readQuery($r->user()))->with(['program.venue','trialEnrollment:id,member_id,terms'])->withSum(['payments as received'=>fn($p)=>$p->whereNull('voided_at')],DB::raw('amount - reversed_amount'))->withCount('attendance');
         if (!empty($d['program_id'])) $q->where('program_id',$d['program_id']);
@@ -65,6 +65,10 @@ class ProviderMemberController extends Controller {
             if ($d['payment_status']==='paid') $q->whereDoesntHave('charges',$open);
             else $q->whereHas('charges',function($w)use($open,$d){$open($w);if($d['payment_status']==='overdue')$w->where('due_on','<',now()->toDateString());});
         }
+        return $q;
+    }
+    public function index(Request $r) {
+        $q=$this->registerQuery($r);
         $page=$q->latest('id')->paginate(30);
         return sendSuccess('Member register loaded',['members'=>$page->getCollection()->map(fn($m)=>$this->map($m)), 'total'=>$page->total(),'page'=>$page->currentPage(),'last_page'=>$page->lastPage(),
             'programs'=>$this->programs($r)->with('venue.country')->orderBy('name')->get()->map(fn($p)=>['id'=>$p->id,'name'=>$p->name,'venue_name'=>$p->venue?->name,'currency'=>$p->currency ?: 'QAR','country_iso'=>($p->venue?->country?->iso2 ?: $p->venue?->country?->iso_code)] +

@@ -20,7 +20,7 @@ class PlatformRoleAccess
             return $next($r);
         }
         $path=preg_replace('#^api/admin/?#','',$r->path());$read=in_array($r->method(),['GET','HEAD','OPTIONS'],true)
-            || ($r->isMethod('POST') && $r->is('api/admin/bookings/export/*'));
+            || ($r->isMethod('POST') && $r->is('api/admin/bookings/export/*','api/admin/provider-members/export/*','api/admin/payments/export/*'));
         if($role==='data_room') {
             abort_unless($read && $path==='data-room/analytics',403,'Data Room accounts can view analytics only.');
             return $next($r);

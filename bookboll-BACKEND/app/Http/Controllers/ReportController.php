@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Services\{BookingReport, ReportFile};
+use App\Services\{BookingReport, ReportFile, MemberReport, PaymentExport};
 use App\Support\AccountAdministration;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{Cache, Crypt};
@@ -21,6 +21,18 @@ final class ReportController extends Controller
         return $this->run($r,$report,'bookings',$step);
     }
 
+    public function members(Request $r, MemberReport $report, string $layout, string $step)
+    {
+        $report->layout = $layout;
+        return $this->run($r,$report,$layout,$step);
+    }
+
+    public function payments(Request $r, PaymentExport $report, string $layout, string $step)
+    {
+        $report->layout = $layout;
+        return $this->run($r,$report,$layout,$step);
+    }
+
     public function legacy(Request $r, BookingReport $report)
     {
         $report->authorize($r);
@@ -37,6 +49,7 @@ final class ReportController extends Controller
 
     private function ids($query): array
     {
+        if ($query instanceof \Illuminate\Support\Collection) return $query->keys()->all();
         return (clone $query)->select('bookings.id')->toBase()->pluck('id')->all();
     }
 
@@ -51,13 +64,15 @@ final class ReportController extends Controller
         $groups = $report->groups();
         $labels = array_merge(...array_values($groups));
         if ($step==='options' || $step==='prepare') {
-            $data = $r->validate(self::RULES+($step==='prepare' ? [
+            $rules = self::RULES;
+            if ($report instanceof PaymentExport) $rules['ids.*']='string|max:200|distinct';
+            $data = $r->validate($rules+($step==='prepare' ? [
                 'format'=>'required|in:csv,xlsx','columns'=>'required|array|min:1|max:100','columns.*'=>'string|distinct',
                 'expected'=>'required|integer|min:1',
             ] : ['columns'=>'prohibited']));
             $scope = $data['scope'];
             $filters = $scope==='all' ? [] : ($data['filters'] ?? []);
-            $selected = $scope==='selected' ? array_map('intval',$data['ids']) : [];
+            $selected = $scope==='selected' ? array_map($report instanceof PaymentExport ? 'strval' : 'intval',$data['ids']) : [];
             $query = $report->query($filters,$selected);
             $count = (clone $query)->count();
             abort_if($scope==='selected' && (!$selected || count($selected)!==$count),403,'Selection unavailable.');
@@ -65,7 +80,11 @@ final class ReportController extends Controller
                 $defaults = array_values(array_intersect($report::DEFAULTS,array_keys($labels)));
                 // A structural preview never sends unselected customer data to the browser.
                 $preview = [];
-                if ($count) {
+                $totals = [];
+                if ($report instanceof PaymentExport || $report instanceof MemberReport) {
+                    if ($count) $preview = array_fill_keys(array_keys($labels),'••••');
+                    $totals = $report->totals($query);
+                } elseif ($count) {
                     $id = (clone $query)->first()->id;
                     $values = $report->rows($query,[$id],array_keys($labels))[0];
                     foreach (array_keys($labels) as $i=>$field) {
@@ -73,12 +92,12 @@ final class ReportController extends Controller
                         $preview[$field] = $value==='' ? '—' : (in_array($field,['date','start','end','currency','status','payment_status','creator','channel']) ? $value : '••••');
                     }
                 }
-                return sendSuccess('Export options',compact('count','identity','groups','defaults','preview'),200,false);
+                return sendSuccess('Export options',compact('count','identity','groups','defaults','preview','totals'),200,false);
             }
             $columns = array_values($data['columns']);
             abort_if(array_diff($columns,array_keys($labels)),403,'One or more fields are unavailable.');
             $ids = $this->ids($query);
-            abort_if(count($ids)!==(int)$data['expected'],409,'The matching bookings changed. Refresh the export.');
+            abort_if(count($ids)!==(int)$data['expected'],409,'The matching records changed. Refresh the export.');
             $format = $data['format'];
             abort_if($format==='xlsx' && count($ids)>1048575,422,'Choose CSV or narrow the date range.');
             $token = bin2hex(random_bytes(24));
@@ -100,8 +119,9 @@ final class ReportController extends Controller
         abort_if($ttl<=0,410,'Export expired. Start again.');
         $columns = $job['columns'];
         abort_if(array_diff($columns,array_keys($labels)),403);
-        $query = $report->query($job['filters'],$job['selected']);
         $chunks = array_chunk($job['ids'],self::SIZE);
+        $wanted = count($chunks)===1 ? $chunks[0] : ($step==='next' ? ($chunks[$r->integer('batch')] ?? []) : []);
+        $query = $report->query($job['filters'],$job['selected'],$wanted);
         // The open drawer drives the queue one bounded batch at a time. Repeating a step is safe.
         if ($step==='next') {
             $index = $r->validate(['batch'=>'required|integer|min:0'])['batch'];
