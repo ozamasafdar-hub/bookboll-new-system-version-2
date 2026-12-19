@@ -11,6 +11,7 @@ class CustomerBookingCreditController extends Controller
     {
         $payer = $request->user();
         return sendSuccess('Booking credit', $credits->statement($payer) + [
+            'refund_update'=>\App\Services\RefundNotifications::detail($payer,$request->integer('refund')),
             'refund_requests'=>app(RefundDecisions::class)->pending($payer),
         ]);
     }

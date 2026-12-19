@@ -10,7 +10,7 @@ defineProps({ labeled: Boolean })
 const open = ref(false)
 const filter=ref('all')
 const visible=computed(()=>notifications.value.filter(n=>filter.value==='all'||(filter.value==='unread'?n.unread:
-  n.kind==='refund'||(n.kind==='host'&&n.status==='pending')||n.status==='due')))
+  (n.kind==='refund' && n.action!==false)||(n.kind==='host'&&n.status==='pending')||n.status==='due')))
 let timer = null
 
 async function refresh() { await loadNotifications(customer.value?.id) }

@@ -54,7 +54,7 @@ final class RefundDecisions
         $lots = Credit::where('user_id', $payer->id)->where('source_type', 'refund_credit')
             ->whereNotNull('refund_id')->where('metadata->decision_required', true)
             ->whereNull('blocked_at')->whereNull('revoked_at')
-            ->get(['refund_id','payment_id'])->groupBy('refund_id');
+            ->with(['payment.paymentRefund','refund'])->withCount(['uses','bankRefunds'])->get()->groupBy('refund_id');
         if ($lots->isEmpty()) return [];
         $ids = $lots->keys();
         return PaymentRefund::whereIn('id', $ids)->where('status', 'succeeded')
@@ -62,6 +62,11 @@ final class RefundDecisions
             ->where('credit_context->decision->state', 'awaiting_decision')
             ->latest('id')->get(['id','payment_ids','credit_context','currency','amount_minor'])
             ->filter(fn ($r) => ($r->credit_context['decision']['payer_id'] ?? null) === $payer->id
+                && $lots[$r->id]->sum('native_amount_minor')===(int)$r->amount_minor
+                && $lots[$r->id]->sum('amount_minor')===($r->credit_context['decision']['backing_minor']??null)
+                && $lots[$r->id]->every(fn ($lot) => !$lot->uses_count && !$lot->bank_refunds_count
+                    && CustomerCreditBankRefunds::originalPayment($lot)
+                    && empty($lot->payment->processor_adjustment['loss_minor']) && empty($lot->payment->processor_adjustment['dispute_id']))
                 && $lots[$r->id]->pluck('payment_id')->sort()->values()->all() === collect($r->payment_ids)->sort()->values()->all())
             ->map(fn ($r) => [
                 'id'=>$r->id, 'amount_minor'=>(int)$r->amount_minor, 'currency'=>$r->currency,

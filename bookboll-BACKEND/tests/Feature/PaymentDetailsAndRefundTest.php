@@ -1175,10 +1175,12 @@ it('delivers card choices once and restores the reserve on late failure before e
     };
     $webhook('succeeded');
     $webhook('succeeded');
+    expect(\App\Services\RefundNotifications::detail($this->customer,$lot->refund_id)['event'])->toBe('refund_sent');
     expect($first->fresh()->status)->toBe('succeeded')->and($pool()['protected_minor'])->toBe(0)
         ->and($pool()['unverified_reserves'])->toBe(0)->and($this->gateway->calls)->toBe(1);
     $webhook('failed');
     $webhook('failed');
+    expect(\App\Services\RefundNotifications::detail($this->customer,$lot->refund_id)['event'])->toBe('refund_reversed');
     $worker->run();
     expect($first->fresh()->status)->toBe('failed')->and($pool()['protected_minor'])->toBe(4000)
         ->and($pool()['unverified_reserves'])->toBe(0)->and($this->gateway->calls)->toBe(1);
@@ -1192,6 +1194,7 @@ it('delivers card choices once and restores the reserve on late failure before e
     $this->postJson($url,['amount_minor'=>9999]+$accept)->assertConflict();
     $this->postJson($url,$accept)->assertOk();
     $this->postJson($url,$accept)->assertOk();
+    expect(\App\Services\RefundNotifications::detail($this->customer,$lot->refund_id)['event'])->toBe('refund_recovered');
     $worker->run();
     expect($pool()['protected_minor'])->toBe(4000)->and($pool()['unverified_reserves'])->toBe(0)
         ->and($this->gateway->calls)->toBe(1)->and($lot->bankRefunds()->count())->toBe(1)
@@ -1534,6 +1537,9 @@ it('reserves custom portions once and reconciles original tax and card or credit
     expect($quoted['tax']['tax_minor'] + $second['tax']['tax_minor'])->toBe(476);
     $this->postJson($path.'/refund',$body + ['partial_minor'=>6667,'fingerprint'=>$second['fingerprint']])->assertOk();
     $decisions->choose($this->customer,\App\Models\CustomerBookingCredit::latest('id')->first()->refund_id,'credit');
+    $notice=\App\Services\RefundNotifications::detail($this->customer,$firstLot->refund_id);
+    expect($notice['amount_minor'])->toBe(3333)->and($notice['totals']['remaining_minor'])->toBe(6667)
+        ->and($notice['totals']['total_minor'])->toBe(10000);
     $this->postJson($path.'/refund/document',['action'=>'link','refund_id'=>$firstLot->refund_id])->assertOk();
     $this->postJson($path.'/refund/document',['action'=>'link','refund_id'=>99999999])->assertNotFound();
     $pool = app(\App\Services\CustomerBookingCredit::class)->protectedPool();
@@ -1557,4 +1563,42 @@ it('keeps only the commission portion paid by the provider across mixed refund f
     expect(array_map(fn($r)=>(int)$r['amount'],$parts))->toBe([4,4,2])
         ->and($parts[2]['retained_portion'])->toBeTrue()
         ->and($parts[1]['status'])->toBe('refunded');
+});
+
+it('rechecks the payer and suppresses a stale choice while delivering one wallet outcome',function(){
+    $this->customer->update(['email'=>'wallet-test@example.com']);
+    $lot=prepareCardDelivery($this,false);
+    config(['preview.enabled'=>true]);
+    $id=$lot->refund_id;
+    $out=app(\App\Services\NotificationOutbox::class);
+    $rows=fn($event)=>\Illuminate\Support\Facades\DB::table($out::TABLE)
+        ->where('source','refund_update')->where('source_id',$id)->where('event',$event);
+    \App\Services\RefundNotifications::prepare($id,'initial');
+    \App\Services\RefundNotifications::prepare($id,'initial');
+    $prompt=$rows('refund_choice')->sole();
+    $message=\App\Services\RefundNotifications::resolve($prompt);
+    expect($message['body'])->toContain('/my-credit-wallet?refund='.$id,'QAR 100.00')
+        ->and(\App\Services\RefundNotifications::detail($this->owner,$id))->toBeNull();
+    $choices=app(\App\Services\RefundDecisions::class);
+    $choices->choose($this->customer,$id,'credit');
+    $choices->choose($this->customer,$id,'credit');
+    $out->run();
+    $out->run();
+    expect($rows('refund_choice')->sole()->state)->toBe('suppressed')
+        ->and($rows('refund_credit')->sole()->state)->toBe('preview')
+        ->and(\App\Services\RefundNotifications::inbox($this->customer)[0]['event'])->toBe('refund_credit')
+        ->and(\App\Services\RefundNotifications::inbox($this->owner))->toBe([])
+        ->and($this->gateway->calls)->toBe(0);
+});
+
+it('keeps a delayed card request protected and routes only one overdue notice',function(){
+    $lot=prepareCardDelivery($this);
+    $this->travel(25)->hours();
+    $id=$lot->refund_id;
+    $before=app(\App\Services\CustomerBookingCredit::class)->protectedPool();
+    \App\Services\RefundNotifications::prepare($id,'delay-0');
+    \App\Services\RefundNotifications::prepare($id,'delay-0');
+    expect(DB::table('notification_deliveries')->where('event','refund_delayed')->where('source_id',$id)->count())->toBe(1)
+        ->and(app(\App\Services\CustomerBookingCredit::class)->protectedPool())->toBe($before)
+        ->and($this->gateway->calls)->toBe(0);
 });

@@ -457,6 +457,7 @@ class CustomerGameService
         return sendSuccess('Notification feed', [
             'eventReminders'=>(bool)($user->notification_preferences['event_reminders'] ?? true),
             'hostReminders'=>(bool)($user->notification_preferences['host_reminders'] ?? true),
+            'walletUpdates' => RefundNotifications::inbox($user),
             'refundRequests' => app(RefundDecisions::class)->pending($user),
             'dueMatches'   => $this->dueTournamentMatches($user)->getData(true)['data']['due'] ?? [],
             'hostedGames'  => $hosted->map(fn ($g) => $this->mapNotificationGame($g))->values()->all(),

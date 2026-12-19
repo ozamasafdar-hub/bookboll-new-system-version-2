@@ -50,11 +50,22 @@ export async function loadNotifications(customerId) {
   // the host when Bookboll has taken one of their events down.
   const feed = await loadNotificationFeed(customerId)
   for (const refund of feed?.refundRequests || []) {
+    if (refund.deadline_passed) continue
     const id = 'refund_' + refund.id
     items.push({
       id, reqId:id, kind:'refund', status:'awaiting_decision', ts:refund.opened_at,
       text:'Choose how to receive your ' + walletMoney(refund.amount_minor,refund.currency) + ' refund.',
       link:'/my-credit-wallet?refund=' + refund.id, unread:seen[id] !== 'awaiting_decision',
+    })
+  }
+  for (const update of feed?.walletUpdates || []) {
+    const id = (update.restored ? 'restored_' : 'refund_') + update.id
+    if (items.some(n => n.id === id)) continue
+    items.push({
+      id, reqId:id, kind:'refund', status:update.event, ts:update.at, action:update.action,
+      text:update.title + ' · ' + walletMoney(update.amount_minor,update.currency),
+      link:'/my-credit-wallet' + (update.restored ? '' : '?refund=' + update.id),
+      unread:seen[id] !== update.event,
     })
   }
   const mine = { error: !feed, data: feed?.hostedGames || [] }

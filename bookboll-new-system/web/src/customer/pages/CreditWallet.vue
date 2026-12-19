@@ -5,6 +5,7 @@ import {
   CalendarCheck, Ticket, Dumbbell, CircleHelp, CircleAlert, ArrowUpRight,
   RotateCcw, Trophy, CreditCard, Check, Copy, ShieldCheck
 } from 'lucide-vue-next'
+import { useRoute } from 'vue-router'
 import PersonalPage from '../components/PersonalPage.vue'
 import WalletRefundRequests from '../components/WalletRefundRequests.vue'
 import { isWhiteLabel } from '../../lib/brand.js'
@@ -17,7 +18,19 @@ import { isHost, movements, paymentRef, walletFilters, walletMoney, walletRows }
 
 useSeo({ title: 'My wallet', path: '/my-credit-wallet', noindex: true })
 const balances = ref([]), entries = ref([]), loading = ref(false), error = ref('')
+const route = useRoute()
 const requests = ref([])
+const update = ref(null)
+const target = computed(() => /^\d+$/.test(String(route.query.refund)) ? String(route.query.refund) : '')
+const totals = computed(() => {
+  const t = update.value?.totals
+  if (t?.remaining_minor == null || t.card_minor == null) return []
+  return [
+    ['Returned to card', t.card_minor],
+    ['Credit left', t.remaining_minor],
+    ['Total refunded', t.total_minor],
+  ].map(([label, amount]) => [label, walletMoney(amount, t.currency, t.factor)])
+})
 const currency = ref(''), filter = ref('all'), limit = ref(15)
 const copyResult = ref(null)
 let request = 0, copyTimer
@@ -80,11 +93,13 @@ async function load() {
   if (!isCustomer.value) { loading.value = false; return }
   loading.value = true
   try {
-    const result = await apiFetch('/customer/booking-credits')
+    const result = await apiFetch('/customer/booking-credits' + (target.value ? '?refund=' + target.value : ''))
     if (current !== request) return
     if (!result.success) throw new Error(result.message || 'Unable to load your wallet.')
     balances.value = result.data.balances
     entries.value = result.data.entries
+    update.value = result.data.refund_update || null
+    if (update.value && balances.value.some(b => b.currency === update.value.currency)) currency.value = update.value.currency
     requests.value = result.data.refund_requests || []
     if (!balances.value.some(b => b.currency === currency.value)) {
       const initial = balances.value.find(b => b.decision_minor > 0) || balances.value.find(b => b.available_minor > 0) || balances.value[0]
@@ -117,7 +132,8 @@ function choiceSaved(result) {
   load()
   loadNotifications(customer.value?.id)
 }
-watch(() => customer.value?.id, () => {
+watch([() => customer.value?.id,target], () => {
+  update.value = null
   requests.value = []
   balances.value = []; entries.value = []; currency.value = ''; filter.value = 'all'; copyResult.value = null
   load()
@@ -141,6 +157,21 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
     <div v-else class="mw" :aria-busy="loading">
       <WalletRefundRequests :key="customer.id" :requests="requests" :loading="loading" :target="String($route.query.refund || '')"
         @saved="choiceSaved" @reload="load"/>
+      <section v-if="update && update.event !== 'refund_choice'" class="refund-update" aria-live="polite">
+        <header>
+          <CircleAlert v-if="update.action" :size="20" class="attention"/>
+          <CreditCard v-else-if="['refund_sent','refund_requested'].includes(update.event)" :size="20"/>
+          <Clock3 v-else-if="['refund_delayed','refund_check'].includes(update.event)" :size="20"/>
+          <Wallet v-else :size="20"/>
+          <h2>{{ update.title }}</h2>
+          <strong>{{ walletMoney(update.amount_minor, update.currency) }}</strong>
+        </header>
+        <p>{{ update.message }}</p>
+        <dl v-if="totals.length" aria-label="All refunds for this payment">
+          <div v-for="[label,amount] in totals" :key="label"><dt>{{ label }}</dt><dd>{{ amount }}</dd></div>
+        </dl>
+        <small v-if="update.partial">Totals include all refunds for this payment.</small>
+      </section>
       <router-link v-if="!isWhiteLabel" class="wallet-rewards" to="/my-wallet/rewards">
         <Trophy :size="21" aria-hidden="true" /><span>My rewards<small>Points and discounts by business</small></span><ChevronRight :size="18" />
       </router-link>
@@ -266,6 +297,17 @@ onBeforeUnmount(() => { request++; clearTimeout(copyTimer) })
 </template>
 
 <style scoped>
+.refund-update { padding:16px; margin-bottom:14px; border-radius:14px; border:1px solid var(--border); background:var(--surface); overflow-wrap:anywhere }
+.refund-update header { display:flex; align-items:center; flex-wrap:wrap; gap:8px; color:var(--brand-ink) }
+.refund-update header .attention { color:var(--warning-ink) }
+.refund-update h2 { font-size:16px; margin:0; flex:1 1 145px; color:var(--text) }
+.refund-update p,.refund-update small,.refund-update dt { color:var(--text-muted); font-size:13px }
+.refund-update p { margin:6px 0 0 }
+.refund-update dl { display:flex; flex-wrap:wrap; gap:10px 16px; border-top:1px solid var(--border); margin:12px 0 0; padding-top:12px }
+.refund-update dl div { flex:1 1 150px; min-width:0 }
+.refund-update dd { margin:2px 0 0; font-weight:700 }
+.refund-update small { display:block; margin-top:8px }
+@media(max-width:600px){.refund-update dl div { flex-basis:100%; display:flex; justify-content:space-between; align-items:baseline; gap:10px }}
 .wallet-rewards { display:flex; align-items:center; gap:12px; padding:14px 16px; border:1px solid var(--border); border-radius:14px; background:color-mix(in srgb,#f59e0b 8%,transparent); color:inherit; font-weight:700; margin-bottom:14px; }
 .wallet-rewards span { flex:1 }
 .wallet-rewards > svg:first-child { color:var(--warning-ink,var(--text)); }

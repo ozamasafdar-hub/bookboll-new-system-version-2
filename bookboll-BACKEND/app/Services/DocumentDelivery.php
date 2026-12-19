@@ -66,6 +66,9 @@ final class DocumentDelivery
             $payment = Payment::find($refund->source_payment_id);
             if (!$payment) return;
             $doc = $this->documents->payment($payment,$refund);
+            RefundNotifications::prepare($refund->id,'initial');
+            // The wallet message replaces the generic email. The receipt remains in My documents.
+            if (isset($refund->credit_context['decision'])) return;
         } else {
             $payment = Payment::find($id);
             if (!$payment || $payment->status!=='paid' || !$this->documents->eligible($payment)) return;

@@ -55,6 +55,25 @@ class AppServiceProvider extends ServiceProvider
         \App\Models\PaymentRefund::saved(function ($refund) {
             if ($refund->status==='succeeded' && ($refund->wasRecentlyCreated || $refund->wasChanged('status'))) {
                 app(\App\Services\DocumentDelivery::class)->capture('refund',$refund->id);
+            } elseif ($refund->status==='succeeded' && $refund->wasChanged('credit_context')
+                && isset($refund->credit_context['decision'])) {
+                $version=hash('sha256',json_encode($refund->credit_context['decision']));
+                app(\App\Services\NotificationOutbox::class)->refundUpdate($refund->id,$version);
+            }
+        });
+        \App\Models\CustomerCreditBankRefund::saved(function ($row) {
+            if (!$row->isDirty('status') && !$row->wasChanged('status')) return;
+            $credit=$row->credit;
+            if (empty($credit?->metadata['decision_required']) || !$credit->refund_id) return;
+            $state=$row->getRawOriginal('status')==='succeeded' && in_array($row->status,['failed','canceled'],true)
+                ? 'reversed' : $row->status;
+            app(\App\Services\NotificationOutbox::class)->refundUpdate($credit->refund_id,$state.'-'.$row->id);
+        });
+        \App\Models\CustomerBookingCreditUse::updated(function ($use) {
+            if ($use->state==='returned' && $use->wasChanged('state')
+                && in_array($use->getRawOriginal('state'),['spent','refund_pending'],true) && $use->credit?->user_id) {
+                app(\App\Services\NotificationOutbox::class)->service('credit_restored','credit_return',
+                    $use->payment_id,'1',$use->credit->user_id,null);
             }
         });
         \App\Models\ProviderMemberPayment::created(fn($row)=>app(\App\Services\DocumentDelivery::class)->capture('member',$row->id));
