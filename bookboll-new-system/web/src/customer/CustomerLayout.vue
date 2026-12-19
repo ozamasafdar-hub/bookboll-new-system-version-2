@@ -80,10 +80,15 @@ const bookbollCityUrl = computed(() => marketplaceUrl(selectedCity.value ? `/ven
 // a city picker over the text helps nobody (and app-store reviewers open the
 // privacy policy cold). A booking claim also already has its venue; no city selection is needed.
 const LOCATION_PROMPT_EXCLUDED_PATHS = ['/terms', '/privacy-policy', '/claim-booking', '/pay-booking','/pay-membership']
+const props = defineProps({waitForAgreement:Boolean})
 const skipLocationPrompt = computed(() => LOCATION_PROMPT_EXCLUDED_PATHS.includes(route.path.replace(/^\/ar(?=\/|$)/, '')))
 onMounted(() => router.isReady().then(() => {
   const editorPreview = window.parent !== window && route.query.preview === '1' && route.query.editor === '1'
-  if (!editorPreview && !isWhiteLabel.value && !locationPrompted.value && !skipLocationPrompt.value) showGate.value = true
+  if (editorPreview || isWhiteLabel.value || locationPrompted.value || skipLocationPrompt.value) return
+  if (!props.waitForAgreement) showGate.value = true
+  else watch(() => props.waitForAgreement, waiting => {
+    if (!waiting && !skipLocationPrompt.value && !locationPrompted.value) showGate.value = true
+  }, { once:true })
 }))
 
 // Unread DM badge — poll lightly while signed in on the apex marketplace (social = apex only).

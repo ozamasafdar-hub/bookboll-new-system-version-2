@@ -9,7 +9,7 @@ const props = defineProps({
   identity: [String,Number],
   quiet: Boolean,
 })
-const emit = defineEmits(['signout'])
+const emit = defineEmits(['signout','checked'])
 const modal=ref(null), panel=ref(null), state=ref(null), view=ref('review'), reading=ref(null)
 const language=ref('en'), busy=ref(false), error=ref(''), blocked=ref(false)
 const provider=computed(()=>props.surface==='dashboard')
@@ -38,9 +38,10 @@ async function display(page){
 async function load(kind='login'){
   if(!props.identity || busy.value || (kind==='login' && props.quiet))return
   const id=++generation
-  language.value=props.locale==='ar'?'ar':'en'
   const result=await props.api(path.value)
   if(id!==generation)return
+  language.value=props.locale==='ar'?'ar':'en'
+  if(kind==='login') emit('checked',Boolean(result.data?.pending))
   error.value=''
   blocked.value=kind==='required'
   if(!result.success){
@@ -102,6 +103,7 @@ function required(event){
   if(event.detail===(provider.value?'provider':'customer'))load('required')
 }
 function history(){ load('history') }
+watch(()=>props.locale,lang=>{ language.value=lang==='ar'?'ar':'en' })
 watch(()=>props.identity,reset)
 watch(()=>props.quiet,value=>{if(!value && !modal.value?.open)load()})
 onMounted(()=>{
@@ -162,7 +164,7 @@ onUnmounted(()=>{
           <button class="row terms" :disabled="busy" @click="read(release.version)">
             <FileText :size="19"/><span>{{t('Read full terms','اقرأ الشروط كاملة')}}<small>{{name}} · {{t('Version','الإصدار')}} {{release.version}} · {{date(release.effective_at)}}</small></span><ChevronRight :size="17"/>
           </button>
-          <p class="hint">{{t('You can still view past records and manage refunds.','يمكنك الاطلاع على السجلات السابقة وإدارة المبالغ المستردة.')}}</p>
+          <p class="hint">{{provider?t('You can still view your existing records.','يمكنك الاطلاع على سجلاتك السابقة.'):t('You can still view past records and manage refunds.','يمكنك الاطلاع على السجلات السابقة وإدارة المبالغ المستردة.')}}</p>
         </template>
         <p v-else-if="view==='done'">{{t('You can now retry your last action.','يمكنك الآن إعادة المحاولة.')}}</p>
         <p v-if="error" role="alert">{{error}}</p>
@@ -192,7 +194,8 @@ header,footer{padding:18px 24px 12px}
 .seal{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:color-mix(in srgb,var(--link) 11%,transparent);color:var(--link);margin-inline-end:auto}
 main{overflow:auto;overscroll-behavior:contain;padding:2px 24px}
 h2,h3,p{margin:0;color:inherit}
-h2{font-size:22px;line-height:1.3;outline:none;font-weight:750}
+h2{font-size:22px;line-height:1.3;font-weight:750}
+.agreement h2[tabindex="-1"]:focus{outline:none!important}
 h3{font-size:15px;margin:18px 0 5px}
 p,small{color:var(--text-muted,#52627a)}
 p{margin:8px 0}
@@ -201,7 +204,7 @@ button,a{font:inherit;background:none;border:none;color:var(--link);cursor:point
 button:hover,a:hover,.changes{background:color-mix(in srgb,var(--link) 7%,transparent)}
 button:disabled{opacity:.65;cursor:wait}
 svg{flex-shrink:0}
-[dir=rtl] .row svg:last-child,[dir=rtl] .back svg{transform:scaleX(-1)}
+.agreement[dir=rtl] .row svg:last-child,.agreement[dir=rtl] .back svg{transform:scaleX(-1)}
 .icon,.language,.more button,.more a{color:var(--text-muted,#52627a);font-size:13px}
 .changes{border-radius:12px;padding:14px 16px;margin:16px 0 5px}
 .changes h3{margin-top:0;color:var(--link)}

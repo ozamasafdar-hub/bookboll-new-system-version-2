@@ -1,6 +1,6 @@
 <script setup>
 const railwayWorkspace = import.meta.env.VITE_BOOKBOLL_WORKSPACE === 'true'
-import { onMounted } from 'vue'
+import { onMounted, ref } from 'vue'
 import PolicyAgreement from '../../shared/PolicyAgreement.vue'
 import { customer, customerSignOut } from './lib/customerSession.js'
 import { apiFetch, getCustomerToken } from './lib/api.js'
@@ -11,6 +11,9 @@ import ToastHost from './components/ToastHost.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import InputDialog from './components/InputDialog.vue'
 
+// A first visit should show a single prompt. The city selector stays available in the header.
+const waitForAgreement = ref(!!customer.value?.id && !!getCustomerToken())
+
 onMounted(() => {
   document.documentElement.classList.remove('adm-shell')
 })
@@ -18,10 +21,10 @@ onMounted(() => {
 
 <template>
   <div v-if="railwayWorkspace" class="railway-workspace-notice" role="status">Railway workspace · Shared database copy · Real payments and messages disabled</div>
-  <CustomerLayout />
+  <CustomerLayout :wait-for-agreement="waitForAgreement" />
   <PolicyAgreement v-if="customer?.id && getCustomerToken()" :identity="customer.id"
     :surface="isWhiteLabel?'provider_site':'marketplace'" :api="apiFetch" :locale="appLang"
-    :quiet="/\/(terms|privacy-policy)\/?$/.test($route.path)" @signout="customerSignOut" />
+    :quiet="/\/(terms|privacy-policy)\/?$/.test($route.path)" @signout="customerSignOut" @checked="waitForAgreement = $event" />
   <ToastHost />
   <ConfirmDialog />
   <InputDialog />
