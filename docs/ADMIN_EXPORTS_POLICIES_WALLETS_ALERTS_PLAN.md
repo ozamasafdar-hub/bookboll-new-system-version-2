@@ -6,7 +6,7 @@
 
 | Batch | Work | Status |
 |---|---|---|
-| 1 | Wallet summaries and adjustment records | Implementation and preview verification in progress |
+| 1 | Wallet summaries and adjustment records | Verified on Railway preview at `429d17cb` |
 | 2 | Payout bank drawer for both wallets | Planned |
 | 3 | Platform staff alerts and action queues | Planned |
 | 4 | Shared export controls and Bookings | Planned |
@@ -15,7 +15,18 @@
 | 7 | Versioned agreements at sign-in | Planned |
 | 8 | Complete preview checks and release evidence | Planned |
 
-## What preview shows
+## Batch 1 results · 19 December 2026
+
+Railway preview deployed `429d17cb0a6005f90d71341e7fd5ec4a369bd1a3`. Production was untouched. Continue with **Batch 2** when requested.
+
+- The [provider wallet](https://bookboll-admin-preview.up.railway.app/payment-setup?payouts=1&business=25&wallet=2) shows four matching cards, the next request date and any bank requirement. Open **Payout calculation → View cleared entries** for the cleared ledger. The duplicate period strip is gone.
+- In [Bookboll balance](https://bookboll-admin-preview.up.railway.app/bookboll-balance), **Transactions → Adjusted payments** opens individual records. The normal statement still groups each checkout. The share reversed is already reflected in the net share. Adding the two figures as separate deductions would count it twice.
+- The preview API returned 43 individual payments, 36 grouped rows and AUD 153.81 of reversed Bookboll share in both views. The difference was AUD 0.00. All nine open debt records were credit refund advances totaling AUD 41.90. Outstanding offline fees and missing Stripe evidence both counted zero.
+- The two membership payments without a refund label had recorded processor dispute status `lost`. The Bookboll share reversed was AUD 4.17 for #24188 and AUD 41.66 for #24199. Verify the recorded status per payment when investigating future records. These amounts represent Bookboll’s share of each reversal.
+- Local verification passed 484 admin tests, 397 wallet and accounting tests and 106 membership tests. The admin build passed. The zero-fee booking and membership checks used an isolated test database. No new financial transactions were submitted to preview for this display change.
+- Chrome checks on preview covered the Bookboll balance, the administrator’s provider wallet and a provider account at 1474 and 390 pixels in light and dark themes. Payment search, individual details, pagination, reason filters, CSV export, recovery drawers, cleared and pending entries and payout history links passed. Existing balances and payout rules were left in place.
+
+## Original investigation before Batch 1
 
 - **Bookboll balance** counts individual payments where some of Bookboll’s share has been reversed. The statement groups payments from one checkout. On preview, 43 affected payment records appeared in 36 statement rows. Four rows combined multiple payments. This is a historical count, so the number alone gives no indication that staff action is needed.
 - **Offline fee warning** uses a separate count of nine uncollected debt records. The query includes several debt types, including advances for credit refunds. The current commission policy sets the offline sale rate to zero. The banner cannot establish that any of those nine items are old fees. Verify each debt type before deciding its display.
@@ -30,7 +41,7 @@
 | Event | 5 | 0 | 0 | 5 |
 | **Total** | **29** | **12** | **2** | **43** |
 
-Membership payments #24188 and #24199 show a reversal without a refund status. Verify the underlying processor records per allocation before labelling either as a lost dispute. The preview figures are a reference point and will change with activity.
+The two initially unlabelled reversals were resolved in the Batch 1 investigation above. The preview figures are a reference point and will change with activity.
 
 ## Batch 1 · Clear wallet summaries
 
