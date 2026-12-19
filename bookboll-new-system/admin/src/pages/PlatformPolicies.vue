@@ -34,7 +34,20 @@ function resolved(text,language=lang.value){
     return (typeof rule==='object' ? rule?.[language] : rule) ?? tag
   })
 }
-const pending = computed(()=>entries.value.filter(([,s])=>!/[a-z]/i.test(s.en.replace(/\[\[\w+\]\]/g,'')) || !/[\u0621-\u064a]/.test(s.ar) || tokens(s.en).sort().join()!==tokens(s.ar).sort().join()))
+const field = ref(null)
+const required = computed(()=>state.value.tokens[topic.value] || [])
+function insert(token){
+  const el = field.value
+  if(!el || readonly.value || el.value.includes(token))return
+  el.setRangeText(token,el.selectionStart,el.selectionEnd,'end')
+  section.value[lang.value]=el.value
+  el.focus()
+  edit()
+}
+function correctTokens(id,text){
+  return tokens(text).sort().join()===state.value.tokens[id].slice().sort().join()
+}
+const pending = computed(()=>entries.value.filter(([id,s])=>!/[a-z]/i.test(s.en.replace(/\[\[\w+\]\]/g,'')) || !/[\u0621-\u064a]/.test(s.ar) || !correctTokens(id,s.en) || !correctTokens(id,s.ar)))
 const changed = computed(()=>entries.value.filter(([k,s])=>['en','ar'].some(l=>resolved(s[l],l).trim()!==latest.value?.sections[k]?.[l])))
 const readonly = computed(()=>busy.value || state.value?.scheduled)
 const canRelease = computed(()=> !readonly.value && !dirty.value && !state.value.rules_changed && changed.value.length && !pending.value.length && draft.value.summary.trim() && reviewed.value && confirmed.value)
@@ -153,16 +166,20 @@ onUnmounted(()=>clearTimeout(timer))
         </aside>
         <div class="write" :dir="lang==='ar'?'rtl':'ltr'">
           <h2><label for="policy-text">{{title(section)}}</label></h2>
-          <textarea id="policy-text" :lang="lang" :readonly="readonly" v-model="section[lang]" @input="edit" maxlength="15000" :placeholder="lang==='ar'?'أضف النص العربي للمراجعة':'Enter the English text for review'"></textarea>
-          <p v-if="tokens(section.en).length" class="rules">{{tr('Keep these checkout values in both languages','احتفظ بقيم الدفع هذه باللغتين')}}
-            <code v-for="token in tokens(section.en)" :key="token" dir="ltr">{{token}}</code>
-          </p>
+          <textarea ref="field" id="policy-text" :lang="lang" :readonly="readonly" v-model="section[lang]" @input="edit" maxlength="15000" :placeholder="lang==='ar'?'أضف النص العربي للمراجعة':'Enter the English text for review'"></textarea>
+          <div v-if="required.length" class="rules">
+            <p>{{tr('Checkout values · Select a missing value to insert it.','قيم الدفع · اضغط لإدراج القيمة الناقصة.')}}</p>
+            <button v-for="token in required" :key="token" :disabled="readonly || section[lang].includes(token)" @click="insert(token)">
+              <Check v-if="section[lang].includes(token)" :size="14"/><span v-else>+</span>
+              <code dir="ltr">{{token}}</code>
+            </button>
+          </div>
         </div>
       </div>
       <div v-else-if="mode==='review'" class="read review">
         <h2>{{tr('Review changes','مراجعة التغييرات')}}</h2>
         <p>{{active[4]}}</p>
-        <details v-if="pending.length"><summary>{{tr('Topics needing both languages','مواضيع تتطلب اللغتين')}} · {{pending.length}}</summary>
+        <details v-if="pending.length"><summary>{{tr('Topics to review in both languages','مواضيع للمراجعة باللغتين')}} · {{pending.length}}</summary>
           <button v-for="[key,s] in pending" :key="key" @click="openTopic(key)">{{title(s)}}</button>
         </details>
         <label>{{tr('Change summary','ملخص التغييرات')}}<textarea maxlength="500" rows="2" :readonly="readonly" v-model="draft.summary" @input="edit" /></label>
@@ -243,7 +260,9 @@ aside{border-inline-end:1px solid var(--border);padding:16px 10px;min-width:0}
 textarea,input[type=datetime-local],select{display:block;margin:14px 0 0;padding:13px;width:100%;border-radius:9px;font:inherit;font-weight:400;resize:vertical;line-height:1.65}
 textarea{font-size:15px}
 .write textarea{height:385px;min-height:180px}
-.rules code{display:inline-block;color:var(--primary-ink);margin-inline-start:6px;overflow-wrap:anywhere}
+.rules button{display:inline-flex;max-width:100%;padding:6px 8px;margin:5px 5px 0 0;min-height:38px;font-size:13px;background:var(--tint)}
+.rules button:disabled{opacity:1;background:transparent;color:var(--text-muted)}
+.rules code{overflow-wrap:anywhere}
 .read{overflow-wrap:anywhere}
 .read section{padding:20px 0;line-height:1.7;font-size:15px;white-space:pre-line}
 .read section+section,details{border-top:1px solid var(--border)}
@@ -276,7 +295,10 @@ aside{border:0;padding:12px 14px 0}
 .search,select{margin:0 0 8px}
 select{padding:8px}
 .write,.read{padding:14px}
-.write textarea{height:35dvh}
+.write h2{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
+.write{padding-top:4px}
+.write textarea{height:35dvh;margin-top:0}
+.write:has(.rules) textarea{height:26dvh}
 textarea,.search input{font-size:16px}
 h1{font-size:22px}
 h2{font-size:17px}

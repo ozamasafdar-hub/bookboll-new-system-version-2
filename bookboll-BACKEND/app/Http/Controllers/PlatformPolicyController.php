@@ -59,6 +59,10 @@ class PlatformPolicyController extends Controller
         return $this->reply([
             'revision'=>$draft->revision ?? 0, 'draft'=>$content,
             'can_publish'=>RoleGrantGuard::primaryTeamRole($request->user()) === 'super_admin',
+            'tokens'=>array_map(function ($section) {
+                preg_match_all('/\[\[(\w+)\]\]/', $section['en'], $matches);
+                return $matches[0];
+            }, Policy::seed($document)),
             'rules'=>$rules, 'rule_id'=>hash('sha256',json_encode($rules)),
             'rules_changed'=>isset($content['rules']) && $content['rules'] != $rules,
             'scheduled'=>$latest && $latest->effective_at > $now,
