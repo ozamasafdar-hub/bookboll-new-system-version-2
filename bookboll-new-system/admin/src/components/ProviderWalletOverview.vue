@@ -26,7 +26,8 @@ const cards=computed(()=>{
 
   return [
     {label:'Available for payout',icon:Wallet,amount:b.month_end_minor,action:'calculation',
-      hint:!props.bank.bank_last4?'Bank details required':!ready.value?'Automatic requests paused':schedule.value?'Next request · '+localDate(schedule.value.request_date):'Cleared funds'},
+      requestDate:schedule.value?.request_date,
+      hint:!props.bank.bank_last4?'Bank details required':!ready.value?'Automatic requests paused':schedule.value?.request_date?'':'Cleared funds'},
     {label:'Under process',icon:Clock3,amount:b.under_process_minor,action:'processing',
       hint:'View pending entries'},
     {label:props.needsAttention || b.available_minor<0 && b.awaiting_payout_minor>0?'Payout on hold':'In transfer',icon:Landmark,amount:b.awaiting_payout_minor,action:'pending',
@@ -49,7 +50,11 @@ function open(id){panel.value='';emit('entry',id)}
       <span><component :is="card.icon" :size="17"/>{{card.label}}<ChevronDown v-if="card.action==='calculation'" :size="14"/><ArrowUpRight v-else :size="14"/></span>
       <strong :class="{negative:card.action==='debt'&&card.amount}">{{money(card.amount)}}</strong>
       <small v-if="rate">≈ {{estimate(card.amount||0)}}</small>
-      <small>{{card.hint}}</small>
+      <small v-if="card.requestDate" class="pw-next-request">
+        Next payout request
+        <time :datetime="card.requestDate">{{localDate(card.requestDate,true)}}</time>
+      </small>
+      <small v-if="card.hint" :class="{'pw-blocker':card.requestDate}">{{card.hint}}</small>
     </button>
   </div>
   <div v-if="reviewable" class="pw-review">
@@ -59,8 +64,7 @@ function open(id){panel.value='';emit('entry',id)}
     <CalendarClock :size="19" aria-hidden="true"/>
     <div>
       <b>Next payout period · {{Number(schedule.period_start.slice(-2))}}–{{localDate(schedule.period_end,true)}}</b>
-      <small v-if="ready">{{frequency(schedule.frequency)}} · Request on {{localDate(schedule.request_date,true)}}</small>
-      <small v-else>{{bank.bank_last4?'Automatic requests paused':'Add a receiving bank to enable payouts'}}</small>
+      <small>{{frequency(schedule.frequency)}} · {{schedule.frequency==='twice_monthly'?'Requests on the 1st and 16th':'Requests on the 1st'}}</small>
       <small v-if="schedule.minimum_minor">Balances below {{money(schedule.minimum_minor)}} carry forward.</small>
     </div>
     <button class="pw-included" v-if="wallet.id!=='unsettled'" @click="emit('available')">View cleared entries <ArrowUpRight :size="15"/></button>
@@ -121,6 +125,9 @@ function open(id){panel.value='';emit('entry',id)}
 .pw-cards strong,.pw-outstanding strong{font-size:clamp(17px,1.5vw,24px);font-variant-numeric:tabular-nums;letter-spacing:-.5px}
 .negative{color:var(--danger-ink,#c33737)}
 .pw-summary small,.pw-summary p,.pw-debts p,.pw-debts small{color:var(--text-muted);font-size:12px;line-height:1.55}
+.pw-next-request{display:flex;flex-wrap:wrap;gap:0 6px;align-items:baseline}
+.pw-next-request time{font-weight:650;color:var(--info-ink);white-space:nowrap}
+.pw-summary .pw-blocker{color:var(--warning-ink);font-weight:600}
 .pw-summary>p{padding:0 18px 12px;margin:0}
 .pw-toolbar,.pw-toolbar label,.pw-calculation div{display:flex;align-items:center;gap:10px;justify-content:space-between}
 .pw-toolbar,.pw-calculation{border-top:1px solid var(--border);padding:12px 18px;font-size:13px}

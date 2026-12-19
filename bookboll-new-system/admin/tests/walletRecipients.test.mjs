@@ -62,3 +62,28 @@ test('held requests are distinguished from transfers in progress', t=>{
   t.after(stop)
   assert.equal(state.cards.value[2].label,'Payout on hold')
 })
+
+test('the next payout request follows the wallet schedule independently of bank setup and pauses', t=>{
+  const prior=globalThis.localStorage
+  globalThis.localStorage={getItem:()=>null}
+  t.after(()=>{globalThis.localStorage=prior})
+  const {state,props,stop}=setupComponent('ProviderWalletOverview',{
+    bank:{},wallet:{id:1},balances:{month_end_minor:0,payout_schedule:{
+      frequency:'monthly',next_frequency:'twice_monthly',request_date:'2027-01-01'
+    }}
+  })
+  t.after(stop)
+  const card=()=>state.cards.value[0]
+  assert.equal(card().hint,'Bank details required')
+  assert.equal(state.localDate(card().requestDate,true),'1 Jan 2027')
+  props.bank.bank_last4='1234'
+  props.balances.payout_schedule={frequency:'twice_monthly',request_date:'2027-01-16',paused:true}
+  assert.equal(card().hint,'Automatic requests paused')
+  assert.equal(state.localDate(card().requestDate,true),'16 Jan 2027')
+  props.balances.payout_schedule.paused=false
+  assert.equal(card().hint,'')
+  assert.equal(card().requestDate,'2027-01-16')
+  props.balances.payout_schedule=null
+  assert.equal(card().requestDate,undefined)
+  assert.equal(card().hint,'Cleared funds')
+})
