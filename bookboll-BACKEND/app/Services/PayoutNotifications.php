@@ -42,7 +42,7 @@ final class PayoutNotifications
 
     public static function schedule(BusinessWallet $w, array $balances): array
     {
-        $s = $balances['payout_schedule'];
+        $s = $balances['payout_schedule'] ?? app(ProviderPayoutSchedule::class)->periods($w,\Carbon\CarbonImmutable::now());
         $amount = $balances['available_minor'];
         $reason = match (true) {
             !$w->bank_details => 'Add a receiving bank account.',

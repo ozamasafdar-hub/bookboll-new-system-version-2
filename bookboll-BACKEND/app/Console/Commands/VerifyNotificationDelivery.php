@@ -116,6 +116,21 @@ final class VerifyNotificationDelivery extends Command
         $w->update(['bank_details'=>$bank,'auto_payout'=>true]);
         $gateway=new class extends \App\Services\WiseProviderGateway {
             public string $state='processing';
+            public int $created=0;
+            public function guard(\App\Models\ProviderWiseTransfer $t): void
+            {
+                if (!$t->payout->sandbox_only) throw new \LogicException('Unexpected real payout');
+            }
+            protected function request(string $method,string $path,array $body=[],bool $pdf=false,bool $setup=false,bool $empty=false)
+            {
+                if ($method==='POST' && $path==='accounts') {
+                    $this->created++;
+                    return ['id'=>912345678];
+                }
+                if ($method!=='GET' || $path!=='accounts/912345678') throw new \LogicException('Unexpected Wise request');
+                return ['id'=>912345678,'profileId'=>1,'currency'=>'AUD','active'=>true,'isInternal'=>false,
+                    'details'=>['accountNumber'=>'12345678','bsbCode'=>'062000'],'name'=>['fullName'=>'QA Notification']];
+            }
             public function configured():bool {return true;}
             public function providerStatus(\App\Models\ProviderWiseTransfer $t):array {return ['status'=>$this->state];}
             public function returnEvidence(\App\Models\ProviderWiseTransfer $t):array {
@@ -137,6 +152,7 @@ final class VerifyNotificationDelivery extends Command
             $t=$p->wiseTransfer()->create(['profile_id'=>1,'balance_id'=>1,'request_key'=>Str::uuid(),
                 'debit_minor'=>10000,'fee_minor'=>200,'target_minor'=>9800,'bank_snapshot'=>$bank,
                 'status'=>'processing','submitted_at'=>now(),'created_by'=>$owner->id]);
+            $check($gateway->recipient($t)===912345678 && $gateway->created===1,'new and reused Wise recipients');
             \App\Services\PayoutNotifications::changed($p);
             $delivery=fn($event)=>DB::table(NotificationOutbox::TABLE)->where('source','payout')
                 ->where('source_id',$p->id)->where('event','payout_'.$event)->where('recipient_id',$owner->id);
@@ -153,6 +169,6 @@ final class VerifyNotificationDelivery extends Command
             $check($delivery('approved')->value('state')==='suppressed','stale payout email');
         }
         $check((int)$w->entries()->where('type','payout_return')->sum('amount_minor')===9800,'single return');
-        $this->info('Payout notification rehearsal passed. Both periods, cancellation, sent, bounce, partial return and duplicate status checks with simulated responses.');
+        $this->info('Payout notification rehearsal passed. Both periods, new/reused recipients, cancellation, sent, bounce, partial return and duplicate status checks with simulated responses.');
     }
 }

@@ -55,6 +55,7 @@ class ProviderWalletReport
                 'Bank transfers','Bank transfers returned'=>'Bank transfers',
                 'Reserved for payouts','Other pending payouts'=>'Reserved for payouts',
                 'Earlier cleared balance'=>'Earlier cleared balance',
+                'Opening'=>'Opening balance',
                 default=>'Other adjustments',
             };
             $groups[$group] = ($groups[$group] ?? 0) + $amount;
@@ -202,7 +203,12 @@ class ProviderWalletReport
         $t = $p->wiseTransfer;
         $report['transfer'] = $t?->submitted_at ? ['reference'=>$t->external_id,'fee'=>$t->fee_minor,'target'=>$t->target_minor,
             'status'=>$t->status,'returned'=>(int)$w->entries()->where('payout_id',$p->id)->where('type','payout_return')->sum('amount_minor')] : null;
-        $report['title'] .= ' · #'.$p->id.' · '.ucfirst($p->status);
+        $status = $t?->submitted_at ? match ($t->status) {
+            'sent'=>'Sent by Wise', 'processing'=>'Processing', 'awaiting_funding'=>'Awaiting funding',
+            'return_pending'=>'Checking return', 'cancellation_pending'=>'Cancellation requested',
+            'cancelled'=>'Cancelled', 'returned'=>'Returned', default=>'Under review',
+        } : ucfirst($p->status);
+        $report['title'] = 'Payout #'.$p->id.' · '.$p->period_label.' · '.$status;
         return $report;
     }
 

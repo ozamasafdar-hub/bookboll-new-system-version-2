@@ -1,7 +1,7 @@
 <!doctype html>
 <html><head><meta charset="utf-8">
 <style>
-body{font:12px DejaVu Sans;color:#142938;margin:26px}
+body{font-family:Helvetica, sans-serif;font-size:12px;color:#142938;margin:26px}
 h1{font-size:21px;margin:9px 0 3px}p{color:#526579;line-height:1.6}
 .brand{color:#175fc2;font-size:16px;font-weight:bold}
 table{border-collapse:collapse;width:100%;margin-top:24px}
@@ -12,6 +12,9 @@ th{background:#eff4f8}td:last-child,th:last-child{text-align:right}
 .detail tr{page-break-inside:avoid}thead{display:table-header-group}
 @if(!isset($monthly))
 body{margin:12px;font-size:11px}table{margin-top:12px}td,th{padding:7px}
+.brand{border-top:4px solid #175fc2;padding-top:14px}
+.detail{page-break-before:{{ count($rows)+count($adjustments)>6?'always':'auto' }};margin-top:28px}
+.detail h1{font-size:15px}.total th{background:#e7f1ff;color:#123f7d}
 @endif
 </style></head>
 <body>
@@ -29,7 +32,7 @@ body{margin:12px;font-size:11px}table{margin-top:12px}td,th{padding:7px}
 </table>
 @if(isset($monthly) && count($rows))<p>Includes pending funds. Only cleared funds count towards a payout.</p>@endif
 @if(!empty($transfer))
-<p>Wise #{{ $transfer['reference'] ?: 'pending' }} · {{ ucfirst(str_replace('_',' ',$transfer['status'])) }}<br>
+<p>Wise #{{ $transfer['reference'] ?: 'pending' }}<br>
 Transfer fee {{ $currency }} {{ number_format($transfer['fee']/100,2) }} · Bank amount {{ $currency }} {{ number_format($transfer['target']/100,2) }}
 @if($transfer['returned'])<br>Returned to wallet {{ $currency }} {{ number_format($transfer['returned']/100,2) }}@endif</p>
 @endif

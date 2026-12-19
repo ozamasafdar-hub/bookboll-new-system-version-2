@@ -211,7 +211,7 @@ const muted=k=>k==='payout_pdf' ? prefs.value.payout_updates===false : prefs.val
 .nc header,.nc nav,.tools,.line,.note,.savebar,.who,.picks,.person,.nc h2,.segment,.find,.nc button,.tag,.sample>b{display:flex;align-items:center;gap:10px}
 .nc header,.tools,.line,.who{justify-content:space-between}
 .nc h1{font-size:26px;letter-spacing:-.7px;margin:0}
-.finance-copy{margin:0 16px 12px;font-size:13px;color:var(--text-muted)}
+.nc p.finance-copy{padding:0 16px;margin:0 0 12px;font-size:13px;color:var(--text-muted)}
 .nc h2{margin:0;padding:16px 20px;font-size:16px}
 .nc svg{width:17px;height:17px;flex:none}
 .nc button,summary{cursor:pointer;font:inherit;color:inherit;background:none;border:0}
