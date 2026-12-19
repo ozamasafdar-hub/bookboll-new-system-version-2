@@ -842,7 +842,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
             Route::get('bookings/calendar-dashboard', [BookingController::class, 'calendarDashboard'])->name('bookings.calendar-dashboard');
             Route::post('bookings/cancel', [BookingController::class, 'cancel'])->name('bookings.cancel');
             Route::get('bookings/due/{customer_id?}', [BookingController::class, 'customerDueBookings'])->name('bookings.due');
-            Route::get('bookings/export', [BookingController::class, 'export'])->name('bookings.export');
+            Route::get('bookings/export', [\App\Http\Controllers\ReportController::class, 'legacy'])->name('bookings.export');
+            Route::post('bookings/export/{step}', [\App\Http\Controllers\ReportController::class, 'bookings'])
+                ->whereIn('step', ['options', 'prepare', 'next', 'download']);
             Route::apiResource('bookings', BookingController::class);
         });
 

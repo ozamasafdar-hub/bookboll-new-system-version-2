@@ -4477,7 +4477,7 @@ class BookingService
      * filters on, so the page no longer needs the lookup arrays to render a row —
      * which is what made the customer list necessary in the first place.
      */
-    public function dashboard(Request $request)
+    public function validatedDashboardFilters(Request $request): array
     {
         $request->validate([
             'date_from'=>'nullable|date_format:Y-m-d', 'date_to'=>'nullable|date_format:Y-m-d'.($request->filled('date_from') ? '|after_or_equal:date_from' : ''),
@@ -4495,8 +4495,16 @@ class BookingService
             'venue_id.*'=>'integer|min:1','listing_id.*'=>'integer|min:1','country_id.*'=>'integer|min:1','city_id.*'=>'integer|min:1',
             'sort'=>'in:created_at,booking_date,total,booking_status,payment_status,customer,listing',
         ])->validate();
-        if ($request->boolean('export') && !$request->user()->hasCapability(Capabilities::EXPORT_BOOKINGS)) {
-            return sendError('You do not have permission to export bookings.',[],403);
+        return $filters;
+    }
+
+    public function dashboard(Request $request)
+    {
+        $filters = $this->validatedDashboardFilters($request);
+        if ($request->boolean('export')) {
+            $report = app(BookingReport::class);
+            $report->authorize($request);
+            abort_if($request->has('columns'), 422, 'Use the custom export for selected fields.');
         }
 
         // The drawer and the detail modal want the pickers, not the table.
@@ -4535,7 +4543,7 @@ class BookingService
             $rows = $query->limit(1000)->get();
 
             return sendSuccess('Bookings fetched', [
-                'bookings'  => $this->mapDashboardBookings($rows),
+                'bookings'  => $report->legacyRows($this->mapDashboardBookings($rows)),
                 'next_after_id' => $rows->count() === 1000 ? (int)$rows->last()->id : null,
                 'through_id'=>$through,
                 'truncated' => false,

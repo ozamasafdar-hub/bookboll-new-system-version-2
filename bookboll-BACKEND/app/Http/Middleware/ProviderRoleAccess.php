@@ -15,7 +15,8 @@ class ProviderRoleAccess
         if (!$u || !AccessScope::isProviderScoped($u)) return $next($r);
         abort_unless($u->status===User::ACTIVE,403,'Your account is inactive.');
         abort_if($u->businessMemberships()->exists() && !$u->businessMemberships()->where('status','active')->exists(),403,'Your business access has ended.');
-        $read=in_array($r->method(),['GET','HEAD','OPTIONS'],true);
+        $read=in_array($r->method(),['GET','HEAD','OPTIONS'],true)
+            || ($r->isMethod('POST') && $r->is('api/admin/bookings/export/*'));
         $role=RoleGrantGuard::primaryTeamRole($u);
         if (!$r->is('api/admin/*') && !$r->is('api/business/*')) return $next($r);
         // All dashboard members can read their own inbox and adjust personal alerts.

@@ -1,5 +1,6 @@
 <script setup>
-import ExportDialog from '../components/ExportDialog.vue'
+import ReportDrawer from '../components/ReportDrawer.vue'
+import { reportFilters } from '../lib/reportExport.js'
 import AdminAppDownloadButton from '../components/AdminAppDownloadButton.vue'
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -10,7 +11,7 @@ import { periods, periodDates, purposes, dateError, statusLabel, activityChannel
 import { money } from '../lib/paymentReport.js'
 import { bookingRefLabel } from '../lib/bookingRef.js'
 import {
-  fetchBookingsDashboard, fetchBookingsForExport, cancelDashboardBooking, firstError,
+  fetchBookingsDashboard, cancelDashboardBooking, firstError,
 } from '../lib/bookings.js'
 import { pushToast } from '../lib/toast.js'
 import { Search, Plus, Download, Eye, Pencil, X, TriangleAlert as AlertTriangle, SlidersHorizontal, ChevronUp, ChevronDown, ChevronsUpDown, ChevronLeft, ChevronRight, FileDown, ListFilter as Filter, RotateCcw, BookOpen, Loader, History, CalendarDays } from 'lucide-vue-next'
@@ -18,10 +19,9 @@ import EmptyState from '../components/EmptyState.vue'
 import { openCustomer } from '../lib/customerModal.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { useJurisdiction } from '../lib/jurisdiction.js'
-import { downloadCSV } from '../lib/useExport.js'
 import { usePremium } from '../lib/premium.js'
 import { CAP } from '../lib/permissions.js'
-import { kindOptions, channelOptions, matchKind, matchChannel, kindLabel, channelLabel, bookingCreatorLabel } from '../lib/bookingMeta.js'
+import { kindOptions, channelOptions, matchKind, matchChannel, kindLabel, channelLabel } from '../lib/bookingMeta.js'
 import BookingDetailModal from '../components/BookingDetailModal.vue'
 import NewBookingDrawer from '../components/NewBookingDrawer.vue'
 import MultiSelect from '../components/MultiSelect.vue'
@@ -76,8 +76,6 @@ const page      = ref(1)
 const perPage   = ref(25)
 const total     = ref(0)
 const lastPage  = ref(1)
-// Everything in scope ignoring filters — the export dialog offers both counts.
-const scopeTotal = ref(0)
 // Currencies present across the caller's WHOLE scope, not just this page — a
 // per-page list would change as you page through.
 const currencyOpts = ref([])
@@ -298,7 +296,6 @@ async function load() {
   bookings.value  = d.bookings || []
   total.value     = d.pagination?.total ?? bookings.value.length
   lastPage.value  = d.pagination?.last_page ?? 1
-  scopeTotal.value = d.scope_total ?? total.value
   listings.value  = d.listings || []
   locations.value = d.locations || []
   countries.value = d.countries || []
@@ -466,51 +463,19 @@ async function doCancel() {
   load()
 }
 
-// ── Export ────────────────────────────────────────────────────────────────────
-// Export covers EVERY matching row, not just the page on screen — so it fetches
-// them first rather than exporting the 25 rows the table happens to hold.
-const exporting = ref(false)
-async function exportCSV(useFilters) {
-  if (!canExport.value) return
-  if (!requirePremium('exports')) { showExportModal.value = false; return }
-  if (exporting.value) return
-  exporting.value = true
-  // "All bookings" = the caller's whole scope, so send no filters.
-  const params = useFilters ? queryParams() : {}
-  const res = await fetchBookingsForExport(params)
-  exporting.value = false
-  if (!res.success) { pushToast(res.message || 'Could not prepare the export.', 'error'); return }
-  const rows = res.data?.bookings || []
-  downloadCSV(rows, [
-    { label: 'ID',             key: 'id' },
-    { label: 'Booking reference', fn:bookingRefLabel },
-    { label: 'Record purpose', key:'record_purpose' },
-    { label: 'Record Date',    fn: r => r.created_at?.slice(0,10) },
-    { label: 'Booking Date',   key: 'booking_date' },
-    { label: 'Customer',       fn: r => customerName(r) },
-    { label: 'Listing',        fn: r => listingName(r) },
-    { label: 'Venue',          fn: r => locationName(r) },
-    { label: 'Start Time',     key: 'start_time' },
-    { label: 'End Time',       key: 'end_time' },
-    { label: 'Players',        key: 'players' },
-    { label: 'Total',          key: 'total' },
-    { label: 'Currency',       fn: b => currencyOf(b) },
-    { label: 'Booking Status', key: 'booking_status' },
-    { label: 'Payment Status', fn: bookingPaymentLabel },
-    { label: 'Payment Method', key: 'payment_method' },
-    { label: 'Type',           fn: b => kindLabel(b) },
-    { label: 'Booked via',     fn: b => activityChannelLabel(b.report_channel) },
-    { label: 'Created by',     fn:bookingCreatorLabel },
-    { label: 'Recorded receipts',fn:b=>b.recorded_payment_summary?.paid ?? '' },
-    { label: 'Notes',          key: 'notes' },
-  ], 'bookings')
-  showExportModal.value = false
+const report = ref(null)
+function openExport() {
+  if (!canExport.value || !requirePremium('exports')) return
+  report.value = {
+    filters: reportFilters(queryParams()),
+    rows: paginated.value.map(b=>({ id: b.id, label: bookingRefLabel(b), detail: b.booking_date }))
+  }
+  showExportModal.value = true
 }
-
 </script>
 
 <template>
-  <ExportDialog :open="showExportModal" title="Export bookings" noun="bookings" :filtered-count="total" :all-count="scopeTotal" :busy="exporting" @close="showExportModal = false" @export="exportCSV" />
+  <ReportDrawer v-if="showExportModal && canExport" path="/admin/bookings/export" title="Export bookings" v-bind="report" @close="showExportModal = false" />
   <div :class="['booking-workspace',{'page':!analytics}]">
     <div v-if="!analytics" class="page-header">
       <div>
@@ -519,7 +484,7 @@ async function exportCSV(useFilters) {
       </div>
       <div class="bk-head-actions">
         <AdminAppDownloadButton />
-        <button v-if="canExport" class="btn btn-secondary" :disabled="loading || !!invalidDates || !!loadError" @click="showExportModal = true"><Download :size="16" />Export<span v-if="!isPremium" class="prem-lock">Premium</span></button>
+        <button v-if="canExport" class="btn btn-primary report-trigger" :disabled="loading || !!invalidDates || !!loadError" @click="openExport"><Download :size="16" />Export<span v-if="!isPremium" class="prem-lock">Premium</span></button>
         <button v-if="can(CAP.MANAGE_BOOKINGS)" class="btn btn-primary" @click="showNewBooking = true"><Plus :size="16" />New Booking</button>
       </div>
     </div>

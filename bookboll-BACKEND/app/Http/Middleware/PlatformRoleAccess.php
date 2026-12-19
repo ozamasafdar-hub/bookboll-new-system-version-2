@@ -19,7 +19,8 @@ class PlatformRoleAccess
             abort_unless($role!=='data_room' && $role!=='platform_viewer' && !str_starts_with($r->path(),'api/business/'),403,'This action is not included in your role.');
             return $next($r);
         }
-        $path=preg_replace('#^api/admin/?#','',$r->path());$read=in_array($r->method(),['GET','HEAD','OPTIONS'],true);
+        $path=preg_replace('#^api/admin/?#','',$r->path());$read=in_array($r->method(),['GET','HEAD','OPTIONS'],true)
+            || ($r->isMethod('POST') && $r->is('api/admin/bookings/export/*'));
         if($role==='data_room') {
             abort_unless($read && $path==='data-room/analytics',403,'Data Room accounts can view analytics only.');
             return $next($r);
