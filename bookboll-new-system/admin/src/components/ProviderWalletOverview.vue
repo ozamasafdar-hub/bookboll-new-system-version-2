@@ -101,10 +101,10 @@ function open(id){panel.value='';emit('entry',id)}
       <div v-if="balances.awaiting_payout_minor"><span>Reserved for payouts</span><b class="negative">{{money(-balances.awaiting_payout_minor)}}</b></div>
       <div class="pw-total"><span>Available for payout</span><b>{{money(balances.month_end_minor)}}</b></div>
       <p class="pw-note">{{payoutNote}}</p>
-      <details v-if="overview && Object.keys(overview.lines||{}).length">
-        <summary>View full calculation <ChevronDown :size="16"/></summary>
-        <div v-for="(amount,label) in overview.lines" :key="label"><span>{{label}}</span><b :class="{negative:amount<0}">{{money(amount)}}</b></div>
-        <div class="pw-total"><span>Balance after deductions</span><b :class="{negative:balances.available_minor<0}">{{money(balances.available_minor)}}</b></div>
+      <details v-if="overview && Object.keys(overview.summary||overview.lines||{}).length">
+        <summary>How your balance adds up <ChevronDown :size="16"/></summary>
+        <div v-for="(amount,label) in (overview.summary||overview.lines)" :key="label"><span>{{label}}</span><b :class="{negative:amount<0}">{{money(amount)}}</b></div>
+        <div v-if="balances.available_minor<0 && balances.awaiting_payout_minor" class="pw-total"><span>After reservations</span><b :class="{negative:balances.available_minor<0}">{{money(balances.available_minor)}}</b></div>
         <p>Includes previous periods. Pending payouts are deducted once.</p>
         <p v-if="schedule">Period closes {{localDate(schedule.period_end,true)}} ({{schedule.timezone}}).</p>
         <p v-if="bank.bank_last4">Bank ending {{bank.bank_last4}}</p>

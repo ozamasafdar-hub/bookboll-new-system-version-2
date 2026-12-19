@@ -119,20 +119,12 @@ function monthlyReport(t,data){
   return state
 }
 
-test('monthly summary nets offsetting lines while preserving every cent and the original breakdown',async t=>{
-  const lines={'Customer payments':417354,'Bookboll fees':-41037,'Processing fees':-24910,
-    Refund:-191626,'Fees returned':16004,'Offline sale fees':-837,'Processor reversal':-3749,
-    'Dispute fee':-5000,'Stripe fx adjustment':-2,'Customer credit sales after fees':42891,
-    'Customer credit returned':-42891,'Fees kept on cancellation':-1518,'Covered by Bookboll':7031,
-    'Advance owed to Bookboll':-7031}
-  const state=monthlyReport(t,{lines,rows:[],total:164679})
+test('monthly statement uses the same provider summary as the PDF without duplicating fee lines',async t=>{
+  const summary={'Total paid by customers':10000,'Bookboll fees':-500,'Fees kept on refunds':-100,'Payment gateway exchange adjustment':-1}
+  const state=monthlyReport(t,{lines:{'Bookboll fees':-700,'Fees returned':200},summary,rows:[]})
   await vue.nextTick()
-  assert.deepEqual(state.summary.value,[['Customer payments',417354],['Refunds & reversals',-195375],['Fees & adjustments',-57300]])
-  assert.equal(state.summary.value.reduce((n,[,amount])=>n+amount,0),state.report.value.total)
-  assert.equal(Object.keys(state.report.value.lines).length,14)
-  state.report.value.lines={'Bank transfers':-550,'Bank transfers returned':50,'Customer credit sales after fees':100,'Customer credit returned':-40,'New adjustment':-1,'Refund failed':15}
-  assert.deepEqual(state.summary.value,[['Refunds & reversals',15],['Credit sales after fees & returns',60],['Fees & adjustments',-1],['Bank transfers',-500]])
-  state.report.value.lines=[]
+  assert.deepEqual(state.summary.value,Object.entries(summary))
+  state.report.value={summary:[],lines:{'Fees returned':100}}
   assert.deepEqual(state.summary.value,[])
 })
 

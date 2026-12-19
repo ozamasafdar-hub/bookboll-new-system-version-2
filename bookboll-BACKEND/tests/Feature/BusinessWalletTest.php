@@ -675,3 +675,55 @@ it('sorts the entire provider statement before pagination using record dates and
     expect(array_column($page2,'id'))->toBe([$ids[1],$ids[0]])->and($page2[1]['balance_after_minor'])->toBe($firstBalance);
     $this->getJson($path.'&sort=invalid')->assertStatus(422);
 });
+
+it('summarises provider charges once and reconciles both monthly activity and cleared funds', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-12-10 12:00:00', 'UTC'));
+    $wallet = $this->ledger->wallet($this->business->id, 'AUD');
+    $entries = ['online_payment'=>417354,'platform_fee'=>-41037,'processing_fee'=>-24910,
+        'refund'=>-191626,'fee_reversal'=>16004,'offline_fee'=>-837,'processor_reversal'=>-3749,
+        'dispute_fee'=>-5000,'stripe_fx_adjustment'=>-2,'retained_fee'=>-1518,
+        'credit_refund_advance'=>7031,'advance_repayment'=>-7031];
+    foreach ($entries as $type=>$amount) {
+        $this->ledger->entry($wallet, 'example:'.$type, $type, $amount, now()->subDay());
+    }
+    $reports = app(\App\Services\ProviderWalletReport::class);
+    $report = $reports->month($wallet,'2026-12');
+    expect($report['summary'])->toBe([
+        'Total paid by customers'=>417354,'Refunds and reversals'=>-195375,
+        'Bookboll fees'=>-25033,'Payment processing'=>-24910,'Fees kept on refunds'=>-1518,
+        'Dispute charges'=>-5000,'Payment gateway exchange adjustment'=>-2,'Other adjustments'=>-837,
+    ])->and(array_sum($report['summary']))->toBe(164679)->and($report['total'])->toBe(164679);
+    $overview = $reports->overview($wallet,['awaiting_payout_minor'=>5000,'available_minor'=>159679]);
+    expect($overview['summary']['Reserved for payouts'])->toBe(-5000)
+        ->and(array_sum($overview['summary']))->toBe(159679);
+    $pdf = view('pdfs.provider-wallet',$report+['currency'=>'AUD','wallet'=>$wallet->id,'timezone'=>'Asia/Qatar'])->render();
+    expect($pdf)->toContain('1,646.79','Payment gateway exchange adjustment','Fees kept on refunds')
+        ->not->toContain('Offline sale fees','Fees returned','Wallet entries');
+    expect($reports->month($wallet,'2025-01')['summary'])->toBe([]);
+});
+
+it('splits net credit purchases and partial refund charges without changing the recorded wallet total',function(){
+    $this->travelTo(CarbonImmutable::parse('2026-12-10 12:00:00','UTC'));
+    $wallet = $this->ledger->wallet($this->business->id,'AUD');
+    $b = walletBooking($this);
+    $p = walletReceipt($b);
+    $use = \App\Models\CustomerBookingCreditUse::create(['credit_id'=>1,'booking_id'=>$b->id,'payment_id'=>$p->id,
+        'amount_minor'=>2000,'fee_minor'=>200,'settlement_minor'=>2000,'settlement_fee_minor'=>200,'state'=>'spent']);
+    $meta = ['metadata'=>['credit_use_id'=>$use->id,'credit_payment_id'=>$p->id]];
+    $this->ledger->entry($wallet,'credit-test','booking_credit_payment',1800,now(),$meta);
+    $reports = app(\App\Services\ProviderWalletReport::class);
+    $month = fn()=>$reports->month($wallet,'2026-12');
+    expect($month()['summary'])->toBe(['Total paid by customers'=>2000,'Bookboll fees'=>-200]);
+    $this->ledger->entry($wallet,'credit-back','booking_credit_return',-1800,now(),$meta);
+    expect($month()['summary'])->toBe(['Total paid by customers'=>2000,'Refunds and reversals'=>-2000]);
+    $refund = PaymentRefund::create(['source_payment_id'=>$p->id,'charge_id'=>$p->charge_id,'amount_minor'=>500,'currency'=>'AUD',
+        'requested_by'=>$this->owner->id,'requested_for'=>'provider','status'=>'succeeded','policy_version'=>5,
+        'payment_ids'=>[$p->id],'idempotency_key'=>'partial-summary','reason'=>'requested_by_customer','before'=>[],
+        'credit_context'=>['retain_platform_fee'=>true,'rows'=>[['payment_id'=>$p->id,'aud_minor'=>500,'provider_debit_minor'=>520,'platform_fee_minor'=>50]]]]);
+    $this->ledger->entry($wallet,'partial-refund:'.$refund->id,'refund',-520,now(),[
+        'payment_id'=>$p->id,'metadata'=>['refund_id'=>$refund->id]]);
+    $report = $month();
+    expect($report['summary'])->toBe(['Total paid by customers'=>2000,'Refunds and reversals'=>-2500,'Bookboll fees'=>50,
+        'Payment processing'=>-20,'Fees kept on refunds'=>-50])
+        ->and(array_sum($report['summary']))->toBe($report['total']);
+});

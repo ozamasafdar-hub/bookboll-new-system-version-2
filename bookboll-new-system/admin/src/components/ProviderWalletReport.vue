@@ -19,19 +19,7 @@ const entries=computed(()=>{
   const term=search.value.trim().toLowerCase()
   return term?rows.filter(row=>('#'+row.entry+' '+row.label+' '+row.date).toLowerCase().includes(term)):rows
 })
-// Only group display lines. Keep the server total and original lines for reconciliation.
-const summary=computed(()=>{
-  const groups={'Customer payments':0,'Refunds & reversals':0,'Credit sales after fees & returns':0,'Fees & adjustments':0,'Bank transfers':0}
-  for(const [label,amount] of Object.entries(report.value?.lines||{})){
-    let group='Fees & adjustments'
-    if(label==='Customer payments') group=label
-    else if(['Customer credit sales after fees','Customer credit returned'].includes(label)) group='Credit sales after fees & returns'
-    else if(['Refund','Refund failed','Processor reversal','Processor recovery'].includes(label)) group='Refunds & reversals'
-    else if(['Bank transfers','Bank transfers returned'].includes(label)) group='Bank transfers'
-    groups[group]+=amount
-  }
-  return Object.entries(groups).filter(([,amount])=>amount!==0)
-})
+const summary=computed(()=>Object.entries(report.value?.summary ?? report.value?.lines ?? {}))
 const path='/admin/business-wallets/'+props.wallet.id+'/report'
 const now=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',timeZone:props.wallet.timezone}).formatToParts()
 const month=ref(now.find(x=>x.type==='year').value+'-'+now.find(x=>x.type==='month').value)
@@ -97,22 +85,18 @@ async function download(format){
       <section v-if="!payout" class="pr-month-net">
         <h3><Wallet :size="17"/>Monthly wallet change</h3>
         <strong :class="{negative:report.total<0}">{{report.total>0?'+':''}}{{money(report.total)}}</strong>
-        <small>{{report.rows.length?'Includes pending funds. Payouts use cleared funds only.':'No activity this month.'}}</small>
+        <small>{{report.rows.length?'Includes pending funds. Only cleared funds count towards a payout.':'No activity this month.'}}</small>
         <div v-for="[label,amount] in summary" :key="label" class="pr-line">
           <span>{{label}}</span><b :class="{negative:amount<0}">{{amount>0?'+':''}}{{money(amount)}}</b>
         </div>
-        <details v-if="Object.keys(report.lines).length">
-          <summary>Full breakdown <ChevronDown :size="16"/></summary>
-          <div v-for="(amount,label) in report.lines" :key="label" class="pr-line"><span>{{label}}</span><b :class="{negative:amount<0}">{{money(amount)}}</b></div>
-        </details>
       </section>
       <div v-if="can(CAP.EXPORT_PAYMENTS)" class="pr-download">
-        <button v-for="format in ['csv','pdf']" :key="format" :disabled="downloading" @click="download(format)"><Download :size="16"/> {{format.toUpperCase()}}</button>
+        <button v-for="format in ['csv','pdf']" :key="format" :disabled="downloading" @click="download(format)"><Download :size="16"/> {{format==='pdf'?'PDF summary':'CSV entries'}}</button>
       </div>
       <p v-if="report.estimated" class="pr-note"><Clock3 :size="17"/>{{report.rows.length?'Reconstructed from past entries. Only the request total is confirmed.':'The original item list was not saved. Only the request total is confirmed.'}}</p>
       <template v-if="payout && (report.rows.length||!report.estimated)">
         <h3>How the request was calculated</h3>
-        <div v-for="(amount,label) in report.lines" :key="label" class="pr-line"><span>{{label}}</span><b :class="{negative:amount<0}">{{money(amount)}}</b></div>
+        <div v-for="[label,amount] in summary" :key="label" class="pr-line"><span>{{label}}</span><b :class="{negative:amount<0}">{{money(amount)}}</b></div>
         <div class="pr-line pr-total"><span>Requested</span><b>{{money(report.total)}}</b></div>
       </template>
       <details v-if="report.rows.length" class="pr-activity" :open="!!payout">
@@ -137,7 +121,7 @@ async function download(format){
 .pr-total,.pr .pr-entry{border-top:1px solid var(--border);padding:14px 0}.pr-total{font-weight:700}
 .pr button{background:transparent;border:0;font:inherit;font-weight:600;color:var(--info-ink);cursor:pointer;min-height:42px}
 .pr .pr-entry{text-align:start;width:100%;color:var(--text);border-radius:0}.pr-entry b{margin-inline-start:auto}.pr-entry:hover span{color:var(--info-ink)}
-.pr-download button{border:1px solid var(--border);border-radius:8px;justify-content:center;flex:1}
+.pr-download button{padding:5px;gap:5px;border:1px solid var(--border);border-radius:8px;justify-content:center;flex:1}
 .pr .negative,.pr [role=alert]{color:var(--danger-ink,#c33737)}.pr .pr-note{color:var(--warning-ink);background:var(--warning-bg);border-radius:8px;padding:12px}.pr svg{flex:none}
 .pr-month input{flex:1;margin:0;min-height:44px;font:inherit;font-weight:600}
 .pr-month button,.pr-download button{background:var(--info-bg);min-height:44px;border:0;border-radius:8px}

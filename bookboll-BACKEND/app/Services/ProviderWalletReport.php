@@ -20,18 +20,92 @@ class ProviderWalletReport
             'booking_credit_return' => 'Customer credit returned',
             'credit_refund_advance' => 'Covered by Bookboll',
             'advance_repayment' => 'Advance owed to Bookboll',
-            'offline_fee' => 'Offline sale fees',
-            'fee_reversal' => 'Fees returned',
-            'retained_fee' => 'Fees kept on cancellation',
+            'offline_fee' => 'Historical adjustment',
+            'stripe_fx_adjustment' => 'Payment gateway exchange adjustment',
+            'retained_fee' => 'Fees kept on refunds',
+            'fee_reversal' => 'Bookboll fee credit',
             'payout' => 'Bank transfers',
             'payout_return' => 'Bank transfers returned',
             default => ucfirst(str_replace('_',' ',$type)),
         };
     }
 
+    // Display only. Never calculate a payout from these groups. Frozen payout snapshots
+    // can still contain the older labels, and must reconcile without rewriting history.
+    private function summary(array $lines, $query = null): array
+    {
+        $groups = [
+            'Total paid by customers'=>0, 'Refunds and reversals'=>0, 'Bookboll fees'=>0,
+            'Payment processing'=>0, 'Fees kept on refunds'=>0, 'Dispute charges'=>0,
+            'Payment gateway exchange adjustment'=>0, 'Credit sales after fees'=>0,
+            'Bookboll advances and repayments'=>0, 'Bank transfers'=>0,
+            'Reserved for payouts'=>0, 'Other adjustments'=>0,
+        ];
+        foreach ($lines as $label=>$amount) {
+            $group = match ($label) {
+                'Customer payments'=>'Total paid by customers',
+                'Refund','Refund failed','Processor reversal','Processor recovery','Customer credit returned'=>'Refunds and reversals',
+                'Bookboll fees','Fees returned','Bookboll fee credit'=>'Bookboll fees',
+                'Processing fees'=>'Payment processing',
+                'Fees kept on cancellation','Fees kept on refunds'=>'Fees kept on refunds',
+                'Dispute fee'=>'Dispute charges',
+                'Stripe fx adjustment','Payment gateway exchange adjustment'=>'Payment gateway exchange adjustment',
+                'Customer credit sales after fees'=>'Credit sales after fees',
+                'Covered by Bookboll','Advance owed to Bookboll'=>'Bookboll advances and repayments',
+                'Bank transfers','Bank transfers returned'=>'Bank transfers',
+                'Reserved for payouts','Other pending payouts'=>'Reserved for payouts',
+                'Earlier cleared balance'=>'Earlier cleared balance',
+                default=>'Other adjustments',
+            };
+            $groups[$group] = ($groups[$group] ?? 0) + $amount;
+        }
+
+        if ($query) {
+            // Credit entries are posted net. Only split a verified original allocation.
+            $credits = (clone $query)->whereIn('type',['booking_credit_payment','booking_credit_return'])
+                ->get(['amount_minor','type','metadata']);
+            $uses = $credits->isEmpty() ? collect() : \App\Models\CustomerBookingCreditUse::whereIn('id',
+                $credits->pluck('metadata.credit_use_id')->filter()->unique()
+            )->get(['id','payment_id','settlement_minor','settlement_fee_minor'])->keyBy('id');
+            foreach ($credits as $entry) {
+                $use = $uses->get($entry->metadata['credit_use_id'] ?? null);
+                if (!$use || $use->payment_id != ($entry->metadata['credit_payment_id'] ?? null)
+                    || $use->settlement_minor - $use->settlement_fee_minor !== abs($entry->amount_minor)) continue;
+                if ($entry->type === 'booking_credit_payment' && $entry->amount_minor > 0) {
+                    $groups['Credit sales after fees'] -= $entry->amount_minor;
+                    $groups['Total paid by customers'] += $use->settlement_minor;
+                    $groups['Bookboll fees'] -= $use->settlement_fee_minor;
+                } elseif ($entry->type === 'booking_credit_return' && $entry->amount_minor < 0) {
+                    $groups['Refunds and reversals'] -= $use->settlement_fee_minor;
+                    $groups['Bookboll fees'] += $use->settlement_fee_minor;
+                }
+            }
+
+            // A custom partial refund posts one provider debit, including any fee changes.
+            $partial = (clone $query)->where('type','refund')->where('event_key','like','partial-refund:%')
+                ->get(['payment_id','amount_minor','metadata']);
+            $refunds = $partial->isEmpty() ? collect() : \App\Models\PaymentRefund::whereIn('id',
+                $partial->pluck('metadata.refund_id')->filter()
+            )->get(['id','credit_context'])->keyBy('id');
+            foreach ($partial as $entry) {
+                $refund = $refunds->get($entry->metadata['refund_id'] ?? null);
+                $row = $refund->credit_context['rows'][0] ?? null;
+                if (!$row || $row['payment_id'] != $entry->payment_id || $row['provider_debit_minor'] !== -$entry->amount_minor) continue;
+                $fee = (int)$row['platform_fee_minor'];
+                $kept = $refund->retainsBookbollFee() ? $fee : 0;
+                $groups['Refunds and reversals'] += $row['provider_debit_minor'] - $row['aud_minor'];
+                $groups['Bookboll fees'] += $fee;
+                $groups['Fees kept on refunds'] -= $kept;
+                $groups['Payment processing'] += $row['aud_minor'] - $row['provider_debit_minor'] - $fee + $kept;
+            }
+        }
+        return array_filter($groups);
+    }
+
     public function overview(BusinessWallet $w, array $balances): array
     {
-        $lines = $w->entries()->releasedBy(now())->selectRaw('type, SUM(amount_minor) AS total')
+        $released = $w->entries()->releasedBy(now());
+        $lines = (clone $released)->selectRaw('type, SUM(amount_minor) AS total')
             ->groupBy('type')->orderBy('type')->get()
             ->mapWithKeys(fn ($row) => [$this->label($row->type)=>(int)$row->total])->all();
         $lines['Reserved for payouts'] = -$balances['awaiting_payout_minor'];
@@ -55,7 +129,7 @@ class ProviderWalletReport
                 $rates[$quote['currency']] ??= $quote + ['date'=>$sample->created_at];
             }
         }
-        return ['lines'=>array_filter($lines),'debts'=>$debts,'rates'=>array_values($rates)];
+        return ['lines'=>array_filter($lines),'summary'=>$this->summary($lines,$released),'debts'=>$debts,'rates'=>array_values($rates)];
     }
 
     private function rows($query, BusinessWallet $w): array
@@ -83,7 +157,10 @@ class ProviderWalletReport
         $zone = config('app.timezone');
         $query = $w->entries()->where('created_at','>=',$start->setTimezone($zone))
             ->where('created_at','<',$start->addMonth()->setTimezone($zone));
-        return $this->statement('Wallet activity · '.$month, $this->rows($query,$w));
+        $report = $this->statement('Wallet activity · '.$month, $this->rows(clone $query,$w));
+        $report['monthly'] = true;
+        $report['summary'] = $this->summary($report['lines'],$query);
+        return $report;
     }
 
     // A payout is a balance calculation. Include prior carry, individual movements
@@ -112,6 +189,7 @@ class ProviderWalletReport
         $report = $p->statement_snapshot ?? $this->snapshot($w,
             $p->period_end ? CarbonImmutable::parse($p->period_end,$w->timezone)->endOfDay()
                 : CarbonImmutable::parse($p->cycle.'-01',$w->timezone)->endOfMonth(),$p->amount_minor,$p,$p->period_start);
+        $report['summary'] = $this->summary($report['lines']);
         $report['title'] .= ' · #'.$p->id.' · '.ucfirst($p->status);
         return $report;
     }
