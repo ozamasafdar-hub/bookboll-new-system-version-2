@@ -74,3 +74,35 @@ it('pauses a single category, rejects stale control changes and releases queued 
     app(NotificationOutbox::class)->run();
     expect($this->q->value('state'))->toBe('preview')->and($this->q->value('attempts'))->toBe(1);
 });
+
+it('checks active and revoked invitations and current approval recipients at handoff',function(){
+    \App\Console\Commands\VerifyNotificationDelivery::requestChecks($this->biz,$this->owner,
+        fn($ok,$reason)=>$this->assertTrue($ok,$reason));
+});
+
+it('uses the submission date for overdue reviews even after unrelated edits',function(){
+    $old=now()->subDays(4);
+    foreach ([null,$old,now()] as $date) {
+        \App\Models\Venue::withoutEvents(fn()=>\App\Models\Venue::forceCreate(['name'=>'Queue QA','status'=>'active',
+            'approval_status'=>'pending','business_id'=>$this->biz->id,'submitted_at'=>$date,'created_at'=>$old,'updated_at'=>now()]));
+    }
+    expect(DeliveryOperations::issues($this->actor)['approvals'])->toBe(2);
+});
+
+it('rehearses enabling only one outbound category at a time',function(){
+    \App\Console\Commands\VerifyNotificationDelivery::rolloutChecks(fn($ok,$reason)=>$this->assertTrue($ok,$reason));
+});
+
+it('honours the manual retry limit and category pauses in the worker command',function(){
+    $id=$this->q->value('id');
+    $controls=DB::table('notification_controls')->where('category','team');
+    $controls->update(['paused'=>true]);
+    $this->artisan('notifications:deliver',['--retry-failed'=>$id])->assertFailed();
+    $controls->update(['paused'=>false]);
+    $this->q->update(['recoveries'=>3]);
+    $this->artisan('notifications:deliver',['--retry-failed'=>(string)$id])->assertFailed();
+    expect($this->q->value('state'))->toBe('failed');
+    $this->q->update(['recoveries'=>2]);
+    $this->artisan('notifications:deliver',['--retry-failed'=>$id])->assertSuccessful();
+    expect($this->q->value('recoveries'))->toBe(3);
+});

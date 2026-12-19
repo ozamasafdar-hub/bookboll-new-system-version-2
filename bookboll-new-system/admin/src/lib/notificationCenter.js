@@ -35,12 +35,13 @@ export function groupNotices(items, digest) {
   return Array.from(groups, ([key,rows]) => ({key,rows,day:key})).sort((a,b)=>Number(!b.day)-Number(!a.day))
 }
 
-export function deliveryCsv(rows) {
+export function deliveryCsv(rows, locale = null) {
   const columns = ['id','reference','label','recipient','channel','state','at','attempts','recoveries']
   function cell(value) {
     const text = String(value ?? '')
     const safe = /^[\s]*[=+@-]/.test(text) ? "'" + text : text
     return '"' + safe.replaceAll('"','""') + '"'
   }
-  return [columns.join(','),...rows.map(row=>columns.map(k=>cell(row[k])).join(','))].join('\r\n')
+  const records = locale ? rows.map(locale.format) : rows
+  return [(locale?.headers || columns).join(','),...records.map(row=>columns.map(k=>cell(row[k])).join(','))].join('\r\n')
 }

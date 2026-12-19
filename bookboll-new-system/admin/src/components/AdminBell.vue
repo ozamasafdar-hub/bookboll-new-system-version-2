@@ -1,4 +1,6 @@
 <script setup>
+import { appLang } from '../lib/autoTranslate.js'
+import { local, tr } from '../lib/noticeLanguage.js'
 /**
  * AdminBell — the dashboard header's notification bell (providers + staff).
  * Notifications are stored server-side and written when things happen; unread
@@ -114,6 +116,7 @@ function iconFor(n) { return n.tone === 'warn' ? AlertTriangle : (ICONS[n.kind] 
 
 function ago(ts) {
   const s = Math.max(0, (Date.now() - new Date(ts).getTime()) / 1000)
+  if (appLang.value==='ar') return s<60?'الآن':new Intl.RelativeTimeFormat('ar').format(-Math.floor(s/(s<3600?60:s<86400?3600:86400)),s<3600?'minute':s<86400?'hour':'day')
   if (s < 60) return 'just now'
   if (s < 3600) return `${Math.floor(s / 60)}m ago`
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`
@@ -122,43 +125,43 @@ function ago(ts) {
 </script>
 
 <template>
-  <div ref="rootEl" class="ab">
-    <button class="icon-btn ab-btn" :class="{ on: open }" title="Notifications" aria-label="Notifications" :aria-expanded="open" @click="toggle">
+  <div ref="rootEl" class="ab" :data-no-translate="appLang==='ar'?'':null">
+    <button class="icon-btn ab-btn" :class="{ on: open }" :title="local('Notifications')" :aria-label="local('Notifications')" :aria-expanded="open" @click="toggle">
       <Bell :size="18" />
       <span v-if="unreadCount" class="ab-badge">{{ unreadCount > 9 ? '9+' : unreadCount }}</span>
     </button>
 
     <div v-if="open" class="ab-panel">
       <div class="ab-head">
-        <span>Notifications</span>
-        <button v-if="unread && !support" class="ab-clear" @click="markAllSeen">Mark all read</button>
+        <span>{{local("Notifications")}}</span>
+        <button v-if="unread && !support" class="ab-clear" @click="markAllSeen">{{local("Mark all read")}}</button>
       </div>
 
-      <div class="ab-tabs" aria-label="Inbox filters">
-        <button v-for="(label,k) in {all:'All',unread:'Unread',action:'Action needed'}" :key="k" :aria-pressed="filter===k" @click="filter=k">{{ label }}</button>
+      <div class="ab-tabs" :aria-label="local('Inbox filters')">
+        <button v-for="(label,k) in {all:'All',unread:'Unread',action:'Action needed'}" :key="k" :aria-pressed="filter===k" @click="filter=k">{{local(label)}}</button>
       </div>
-      <router-link v-if="operations" class="ab-settings" to="/notifications?tab=operations" @click="open=false"><AlertTriangle :size="16"/>Delivery issues ({{operations}})</router-link>
+      <router-link v-if="operations" class="ab-settings" to="/notifications?tab=operations" @click="open=false"><AlertTriangle :size="16"/>{{local('Delivery issues')}} ({{operations}})</router-link>
       <div v-if="!visible.length" class="ab-empty">
         <Inbox :size="26" />
-        <span>You're all caught up</span>
-        <small>Bookings, members, approvals and payout updates show up here.</small>
+        <span>{{local("You're all caught up")}}</span>
+        <small>{{local("Bookings, members, approvals and payout updates show up here.")}}</small>
       </div>
 
       <div v-else class="ab-list">
         <component v-for="group in groups" :key="group.key" :is="group.day?'details':'div'">
-          <summary v-if="group.day">{{new Date(group.rows[0].ts).toLocaleDateString()}} · {{ group.rows.length }} routine updates</summary>
+          <summary v-if="group.day">{{new Date(group.rows[0].ts).toLocaleDateString(appLang)}} · {{ group.rows.length }} {{tr('routine updates','تحديثات عادية')}}</summary>
         <router-link v-for="n in group.rows" :key="n.id" :to="n.to" class="ab-item" :class="{ unread: isUnread(n) }" @click="openItem(n)">
           <span class="ab-ico" :class="n.tone"><component :is="iconFor(n)" :size="15" /></span>
           <span class="ab-body">
-            <span class="ab-title">{{ n.title }}</span>
-            <span v-if="n.sub" class="ab-sub">{{ n.sub }}</span>
+            <span class="ab-title">{{ local(n.title) }}</span>
+            <span v-if="n.sub" class="ab-sub">{{ local(n.sub) }}</span>
             <span class="ab-time">{{ ago(n.ts) }}</span>
           </span>
           <span v-if="isUnread(n)" class="ab-dot"></span>
         </router-link>
         </component>
       </div>
-      <router-link class="ab-settings" to="/notifications" @click="open=false"><Settings2 :size="16"/>Notification settings</router-link>
+      <router-link class="ab-settings" to="/notifications" @click="open=false"><Settings2 :size="16"/>{{local("Notification settings")}}</router-link>
     </div>
   </div>
 </template>

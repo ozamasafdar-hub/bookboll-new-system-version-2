@@ -14,10 +14,14 @@ class DeliverNotifications extends Command
     public function handle(NotificationOutbox $outbox): int
     {
         if (($retry = $this->option('retry-failed')) !== null) {
-            if (!ctype_digit($retry) || !DB::table(NotificationOutbox::TABLE)->where('id',$retry)
-                ->where('state','failed')->update(['state'=>'retry','due_at'=>now()->timestamp,
-                    'attempts'=>0,'reason'=>'operator_retry','updated_at'=>now()])) {
-                $this->error('Only a failed delivery can be retried. Verify uncertain outcomes separately.');
+            // Artisan callers may supply a numeric ID directly. ctype_digit treats small integers as ASCII.
+            if (!ctype_digit((string)$retry) || !DB::table(NotificationOutbox::TABLE)->where('id',$retry)
+                ->where('state','failed')->where('recoveries','<',3)
+                ->where(fn($q)=>$q->where('channel','prepare')->orWhereNotIn('event',
+                    \App\Services\DeliveryOperations::events(\App\Services\DeliveryOperations::paused())))
+                ->update(['state'=>'retry','due_at'=>now()->timestamp,
+                    'attempts'=>0,'recoveries'=>DB::raw('recoveries + 1'),'reason'=>'operator_retry','updated_at'=>now()])) {
+                $this->error('Verify the failure, category and retry limit. Verify uncertain outcomes separately.');
                 return self::FAILURE;
             }
             $outbox->attempt((int)$retry);

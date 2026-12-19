@@ -1,4 +1,6 @@
 <script setup>
+import { appLang } from '../lib/autoTranslate.js'
+import { local, tr } from '../lib/noticeLanguage.js'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Landmark, FileText, Bell, Users, History, Mail, SlidersHorizontal, LockKeyhole, ChevronDown, CalendarCheck,
@@ -38,15 +40,15 @@ const audienceName=computed(()=>audience.value==='client'?'Customers':'Team')
 const active=computed(()=>settings.value.events?.[expanded.value]?.[audience.value]?.[channel.value])
 const baseline=computed(()=>defaults.value.events?.[expanded.value]?.[audience.value]?.[channel.value])
 const locked=(key)=>audience.value==='client' && channel.value==='email' && key!=='booking_reminder'
-const matches=text=>text.toLowerCase().includes(query.value.trim().toLowerCase())
+const matches=(...parts)=>parts.some(text=>[text,local(text)].some(value=>value.toLowerCase().includes(query.value.trim().toLowerCase())))
 const guides=[
   {key:'membership',label:'Memberships',icon:GraduationCap,desc:'Enrolment, trial and renewal reminders, payments and cancellations',
     lines:[['Joining','Confirmation and a receipt when paid.'],['Renewals','The next automatic charge date or instructions for manual payment.'],['Payment issues','Failed payment and restored access.'],['Access','Pauses, scheduled cancellations and end dates.']]},
   {key:'requests',label:'Requests and payment links',icon:CalendarClock,desc:'Pending bookings, payment deadlines and balance due',
     lines:[['Booking requests','Customers see when a booking is still awaiting confirmation.'],['Payment links','Customers with an email on file get the link and any deadline.'],['Receipts','Payment at confirmation includes the receipt. Later payments get a separate receipt.']]}
 ]
-const visibleGuides=computed(()=>tab.value==='messages'&&audience.value==='client' ? guides.filter(g=>matches([g.label,g.desc,...g.lines.flat()].join(' '))):[])
-const shown=computed(()=>events.filter(e=>matches(e.label+' '+e.desc)))
+const visibleGuides=computed(()=>tab.value==='messages'&&audience.value==='client' ? guides.filter(g=>matches(g.label,g.desc,...g.lines.flat())):[])
+const shown=computed(()=>events.filter(e=>matches(e.label,e.desc)))
 const roleList=computed(()=>[...new Set(data.value.people.map(p=>p.role))])
 const availableKeys=['customer_name','customer_first_name','business_name','venue','venue_address','listing','date','start_time','end_time','booking_code','players','amount','currency','deposit_amount','balance_due','payment_method','booking_link','cancel_link']
 const tokens=TEMPLATE_VARS.flatMap(g=>g.vars).filter(v=>availableKeys.includes(v.code.slice(1,-1)))
@@ -100,7 +102,7 @@ async function save(){
       {version:data.value.version,...(tab.value==='mine'?{preferences:prefs.value}:{routes:Object.fromEntries(changed.map(e=>[e.key,routes.value[e.key]]))})}
     const res=await apiFetch(templates?path.value:endpoint,{method:'PUT',body})
     if(!res.success)throw Error(res.message||'Could not save. Try again.')
-    pushToast('Notification settings saved','success')
+    pushToast(local('Notification settings saved'),'success')
     await load()
   } catch(e){error.value=e.message}
   finally{busy.value=false}
@@ -109,7 +111,7 @@ async function sample(){
   busy.value=true
   try {
     const res=await apiFetch('/admin/notifications/sample',{method:'POST',body:{event:expanded.value}})
-    pushToast(res.message||(res.success?'Test accepted':'Could not send test.'),res.success?'success':'error')
+    pushToast(local(res.message||(res.success?'Test accepted':'Could not send test.')),res.success?'success':'error')
   } finally {busy.value=false}
 }
 const waiting=e=>data.value.channels[e] || !['booking_reminder','booking_changed'].includes(e)
@@ -117,15 +119,15 @@ const muted=k=>k==='payout_pdf' ? prefs.value.payout_updates===false : prefs.val
 </script>
 
 <template>
-<div class="page nc">
-  <header><h1>Notifications</h1><span v-if="data?.readOnly" class="tag"><LockKeyhole/> View only in support mode</span></header>
-  <p v-if="loading" role="status">Loading notifications…</p>
-  <div v-else-if="!data" role="alert">{{ error }} <button class="link" @click="load(true)">Try again</button></div>
+<div class="page nc" :data-no-translate="appLang==='ar'?'':null">
+  <header><h1>{{local("Notifications")}}</h1><span v-if="data?.readOnly" class="tag"><LockKeyhole/> {{local("View only in support mode")}}</span></header>
+  <p v-if="loading" role="status">{{local("Loading notifications…")}}</p>
+  <div v-else-if="!data" role="alert">{{local(error)}} <button class="link" @click="load(true)">{{local("Try again")}}</button></div>
   <template v-else>
-    <nav aria-label="Notification settings">
-      <button v-for="[id,label,icon] of tabs" :key="id" :aria-pressed="id===tab" @click="switchTab(id)"><component :is="icon"/>{{label}}</button>
+    <nav :aria-label="local('Notification settings')">
+      <button v-for="[id,label,icon] of tabs" :key="id" :aria-pressed="id===tab" @click="switchTab(id)"><component :is="icon"/>{{local(label)}}</button>
     </nav>
-    <p v-if="error" class="bad" role="alert">{{error}}</p>
+    <p v-if="error" class="bad" role="alert">{{local(error)}}</p>
     <DeliveryHistory v-if="tab==='history'" :attention="attention" :preview="data.preview" :key="'history'" />
     <section v-else-if="tab==='operations'">
       <DeliveryHistory operations :preview="data.preview" :key="'operations'" @history="key=>{switchTab('history');attention=key==='messages'}"/>
@@ -133,93 +135,93 @@ const muted=k=>k==='payout_pdf' ? prefs.value.payout_updates===false : prefs.val
     </section>
     <template v-else>
       <div class="tools">
-        <label class="find"><Search/><input v-model="query" type="search" aria-label="Search notifications" placeholder="Search notifications" /></label>
-        <div class="segment" v-if="tab==='messages'"><button v-for="(label,k) in {client:'Customers',provider:'Team'}" :key="k" :aria-pressed="audience===k" @click="audience=k;channel='email'">{{label}}</button></div>
+        <label class="find"><Search/><input v-model="query" type="search" :aria-label="local('Search notifications')" :placeholder="local('Search notifications')" /></label>
+        <div class="segment" v-if="tab==='messages'"><button v-for="(label,k) in {client:'Customers',provider:'Team'}" :key="k" :aria-pressed="audience===k" @click="audience=k;channel='email'">{{local(label)}}</button></div>
       </div>
       <fieldset :disabled="busy||data.readOnly" v-if="tab==='mine'">
         <section class="panel" v-for="[title,rows,icon] in groups" :key="title">
-          <h2><component :is="icon"/>{{ title }}</h2>
-          <p v-if="title==='Payouts'" class="finance-copy">{{data.finance.payout_updates?'Get updates in your inbox and by email.':'Owners always receive transfer updates.'}} Reports open securely in your wallet.</p>
+          <h2><component :is="icon"/>{{local(title)}}</h2>
+          <p v-if="title==='Payouts'" class="finance-copy">{{data.finance.payout_updates?local('Get updates in your inbox and by email.'):local('Owners always receive transfer updates.')}} {{local('Reports open securely in your wallet.')}}</p>
           <label class="line pref" v-for="[key,label] in rows" :key="key">
             <span class="glyph"><component :is="icons[key]||Mail"/></span>
-            <span class="grow">{{label}}<small v-if="muted(key)">{{key==='payout_pdf'?'Turn on payout updates first.':'Turn on this inbox alert to receive email.'}}</small></span>
-            <input type="checkbox" role="switch" :aria-label="title+' · '+label" v-model="prefs[key]" :disabled="muted(key)">
+            <span class="grow">{{local(label)}}<small v-if="muted(key)">{{key==='payout_pdf'?local('Turn on payout updates first.'):local('Turn on this inbox alert to receive email.')}}</small></span>
+            <input type="checkbox" role="switch" :aria-label="local(title)+' · '+local(label)" v-model="prefs[key]" :disabled="muted(key)">
           </label>
         </section>
-        <p v-if="!groups.length&&query" class="empty">No matching alerts</p>
-        <div v-if="!query" class="note"><LockKeyhole/><div><b>Always sent</b><small>Account security and required updates for your role.</small></div></div>
+        <p v-if="!groups.length&&query" class="empty">{{local("No matching alerts")}}</p>
+        <div v-if="!query" class="note"><LockKeyhole/><div><b>{{local("Always sent")}}</b><small>{{local("Account security and required updates for your role.")}}</small></div></div>
       </fieldset>
       <template v-else>
-        <p v-if="tab==='team'">Choose roles or people. Each person receives alerts only for their assigned records.</p>
-        <p v-else-if="audience==='provider'">Set email delivery for the team. WhatsApp goes to the owner only.</p>
-        <p v-else>Bookboll sends required emails. Open a message to preview it or adjust optional alerts.</p>
+        <p v-if="tab==='team'">{{local("Choose roles or people. Each person receives alerts only for their assigned records.")}}</p>
+        <p v-else-if="audience==='provider'">{{local("Set email delivery for the team. WhatsApp goes to the owner only.")}}</p>
+        <p v-else>{{local("Bookboll sends required emails. Open a message to preview it or adjust optional alerts.")}}</p>
         <div class="panel list">
-          <div v-if="!shown.length&&!visibleGuides.length" class="empty">No matching notifications</div>
+          <div v-if="!shown.length&&!visibleGuides.length" class="empty">{{local("No matching notifications")}}</div>
           <article v-for="g in visibleGuides" :key="g.key" class="service-guide">
             <button class="line trigger" :aria-expanded="expanded===g.key" @click="expanded=expanded===g.key?'':g.key">
               <span class="glyph" :class="g.key"><component :is="g.icon"/></span>
-              <span class="grow"><b>{{g.label}}</b><small>{{g.desc}}</small></span>
-              <span class="tag"><Mail/>Email</span><ChevronDown class="chev"/>
+              <span class="grow"><b>{{local(g.label)}}</b><small>{{local(g.desc)}}</small></span>
+              <span class="tag"><Mail/>{{local("Email")}}</span><ChevronDown class="chev"/>
             </button>
             <div class="expanded" v-if="expanded===g.key">
-              <label v-if="g.key==='membership'" class="line timing">Trial and renewal reminders
+              <label v-if="g.key==='membership'" class="line timing">{{local("Trial and renewal reminders")}}
                 <select v-model.number="settings.membership_notice_days" :disabled="busy||data.readOnly">
-                  <option v-for="n in [1,3,7]" :key="n" :value="n">{{n}} day{{n===1?'':'s'}} before</option>
+                  <option v-for="n in [1,3,7]" :key="n" :value="n">{{tr(n+' day'+(n===1?'':'s')+' before',n===1?'قبل يوم واحد':'قبل '+n+' أيام')}}</option>
                 </select>
               </label>
-              <small v-if="g.key==='membership'">9 am local time. Customers can turn off reminders in My account.</small>
-              <div v-for="[title,description] in g.lines" :key="title" class="guide-item"><b>{{title}}</b><small>{{description}}</small></div>
+              <small v-if="g.key==='membership'">{{local("9 am local time. Customers can turn off reminders in My account.")}}</small>
+              <div v-for="[title,description] in g.lines" :key="title" class="guide-item"><b>{{local(title)}}</b><small>{{local(description)}}</small></div>
             </div>
           </article>
           <article v-for="ev in shown" :key="ev.key">
             <button class="line trigger" :aria-expanded="expanded===ev.key" @click="expanded=expanded===ev.key?'':ev.key;channel='email'">
               <span class="glyph" :class="ev.key"><component :is="icons[ev.icon]"/></span>
-              <span class="grow"><b>{{ev.label}}</b><small>{{ev.desc}}</small></span>
-              <span class="tag" v-if="tab==='team'">{{preview(ev.key).recipients.length}} eligible</span>
-              <span class="tag" v-else-if="audience==='client'&&ev.key!=='booking_reminder'"><LockKeyhole/>Always sent</span>
-              <span v-else class="tag" :class="{yes:settings.events[ev.key][audience].email.on}">Email {{settings.events[ev.key][audience].email.on?'on':'off'}}</span>
+              <span class="grow"><b>{{local(ev.label)}}</b><small>{{local(ev.desc)}}</small></span>
+              <span class="tag" v-if="tab==='team'">{{preview(ev.key).recipients.length}} {{tr('eligible','مؤهلون')}}</span>
+              <span class="tag" v-else-if="audience==='client'&&ev.key!=='booking_reminder'"><LockKeyhole/>{{local("Always sent")}}</span>
+              <span v-else class="tag" :class="{yes:settings.events[ev.key][audience].email.on}">{{settings.events[ev.key][audience].email.on?tr('Email on','البريد مفعّل'):tr('Email off','البريد متوقف')}}</span>
               <ChevronDown class="chev"/>
             </button>
             <div class="expanded" v-if="expanded===ev.key">
               <template v-if="tab==='team'">
                 <fieldset :disabled="data.readOnly||busy">
-                  <legend>Include roles</legend>
-                  <div class="picks"><label v-for="r in roleList" :key="r"><input type="checkbox" v-model="routes[ev.key].roles" :value="r">{{roles[r]||r.replaceAll('_',' ')}}</label></div>
-                  <details><summary>Add specific people</summary>
-                    <label class="person" v-for="p of data.people" :key="p.id"><input type="checkbox" :value="p.id" v-model="routes[ev.key].people">{{p.name}} · {{roles[p.role]||p.role}}</label>
+                  <legend>{{local("Include roles")}}</legend>
+                  <div class="picks"><label v-for="r in roleList" :key="r"><input type="checkbox" v-model="routes[ev.key].roles" :value="r">{{local(roles[r]||r.replaceAll('_',' '))}}</label></div>
+                  <details><summary>{{local("Add specific people")}}</summary>
+                    <label class="person" v-for="p of data.people" :key="p.id"><input type="checkbox" :value="p.id" v-model="routes[ev.key].people">{{p.name}} · {{local(roles[p.role]||p.role)}}</label>
                   </details>
                 </fieldset>
                 <section class="sample" aria-live="polite">
-                  <b><Users/> Who can receive this</b>
-                  <p v-if="!waiting(ev.key)">Email is off. Enable it under Customer messages → Team.</p>
-                  <p v-else-if="!preview(ev.key).recipients.length">No eligible recipients selected.</p>
+                  <b><Users/> {{local("Who can receive this")}}</b>
+                  <p v-if="!waiting(ev.key)">{{local("Email is off. Enable it under Customer messages → Team.")}}</p>
+                  <p v-else-if="!preview(ev.key).recipients.length">{{local("No eligible recipients selected.")}}</p>
                   <div class="who" v-for="p of preview(ev.key).recipients" :key="p.id">
-                    <div>{{p.name}}<small v-if="p.venues.length||p.listings.length||p.programs.length">Assigned records only</small></div>
-                    <small>{{!['booking_reminder','booking_changed'].includes(ev.key)?'Inbox':''}} {{data.channels[ev.key]&&p.email.includes(ev.key)?'Email':''}}</small>
+                    <div>{{p.name}}<small v-if="p.venues.length||p.listings.length||p.programs.length">{{local("Assigned records only")}}</small></div>
+                    <small>{{!['booking_reminder','booking_changed'].includes(ev.key)?local('Inbox'):''}} {{data.channels[ev.key]&&p.email.includes(ev.key)?local('Email'):''}}</small>
                   </div>
-                  <small v-if="preview(ev.key).excluded">{{preview(ev.key).excluded}} excluded by permissions or personal preferences.</small>
+                  <small v-if="preview(ev.key).excluded">{{preview(ev.key).excluded}} {{local('excluded by permissions or personal preferences.')}}</small>
                 </section>
               </template>
               <template v-else>
-                <div class="segment"><button v-for="(label,k) in {email:'Email',whatsapp:'WhatsApp'}" :key="k" :aria-pressed="channel===k" @click="channel=k">{{label}}</button></div>
-                <div v-if="locked(ev.key)" class="note"><LockKeyhole/>Bookboll manages the payment details and secure links.</div>
+                <div class="segment"><button v-for="(label,k) in {email:'Email',whatsapp:'WhatsApp'}" :key="k" :aria-pressed="channel===k" @click="channel=k">{{local(label)}}</button></div>
+                <div v-if="locked(ev.key)" class="note"><LockKeyhole/>{{local("Bookboll manages the payment details and secure links.")}}</div>
                 <fieldset v-else :disabled="data.readOnly||busy">
-                  <label class="line">{{audienceName}} · {{channel==='email'?'Email':'WhatsApp'}}<input type="checkbox" role="switch" v-model="active.on"></label>
-                  <label v-if="ev.remind" class="line">Send before the booking<select v-model.number="settings.remind_before_days"><option v-for="h of [3,12,24,48,72]" :key="h" :value="h/24">{{h}} hours</option></select></label>
-                  <label>Message<textarea rows="5" maxlength="4000" v-model="active.body"></textarea></label>
-                  <details><summary>Insert a detail</summary><div class="picks"><button v-for="v of tokens" :key="v.code" @click="active.body+=' '+v.code">{{v.label}}</button></div></details>
-                  <div class="line"><small>{{ overrides(active,baseline)?'Custom message':data.platform?'Default message':'Inherited default' }}</small><button class="link" @click="reset"><RotateCcw/>Reset to default</button></div>
+                  <label class="line">{{local(audienceName)}} · {{channel==='email'?local('Email'):local('WhatsApp')}}<input type="checkbox" role="switch" v-model="active.on"></label>
+                  <label v-if="ev.remind" class="line">{{local("Send before the booking")}}<select v-model.number="settings.remind_before_days"><option v-for="h of [3,12,24,48,72]" :key="h" :value="h/24">{{h}} {{tr('hours',h===3?'ساعات':'ساعة')}}</option></select></label>
+                  <label>{{local("Message")}}<textarea dir="auto" rows="5" maxlength="4000" v-model="active.body"></textarea></label>
+                  <details><summary>{{local("Insert a detail")}}</summary><div class="picks"><button v-for="v of tokens" :key="v.code" @click="active.body+=' '+v.code">{{local(v.label)}}</button></div></details>
+                  <div class="line"><small>{{ overrides(active,baseline)?local('Custom message'):data.platform?local('Default message'):local('Inherited default') }}</small><button class="link" @click="reset"><RotateCcw/>{{local("Reset to default")}}</button></div>
                 </fieldset>
-                <section class="sample"><b><Mail/> Sample preview</b><div class="body">{{renderPreview(active.body)}}</div>
-                  <button v-if="channel==='email'&&data.canTest" class="link" :disabled="busy" @click="sample"><Send/>{{data.preview?'Simulate test email':'Send test to my email'}}</button>
-                  <small v-else-if="channel==='email'&&!data.readOnly">Verify your account email to send a test.</small>
+                <section class="sample"><b><Mail/> {{local("Sample preview")}}</b><div class="body" data-no-translate dir="auto">{{renderPreview(active.body)}}</div>
+                  <button v-if="channel==='email'&&data.canTest" class="link" :disabled="busy" @click="sample"><Send/>{{data.preview?local('Simulate test email'):local('Send test to my email')}}</button>
+                  <small v-else-if="channel==='email'&&!data.readOnly">{{local("Verify your account email to send a test.")}}</small>
                 </section>
               </template>
             </div>
           </article>
         </div>
       </template>
-      <div class="savebar" v-if="dirty"><span>Unsaved changes</span><button class="link" :disabled="busy" @click="load()">Discard</button><button class="btn btn-primary" :disabled="busy" @click="save"><Check/>{{busy?'Saving…':'Save changes'}}</button></div>
+      <div class="savebar" v-if="dirty"><span>{{local("Unsaved changes")}}</span><button class="link" :disabled="busy" @click="load()">{{local("Discard")}}</button><button class="btn btn-primary" :disabled="busy" @click="save"><Check/>{{busy?local('Saving…'):local('Save changes')}}</button></div>
     </template>
   </template>
 </div>

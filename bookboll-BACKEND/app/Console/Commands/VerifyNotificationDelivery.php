@@ -107,14 +107,126 @@ final class VerifyNotificationDelivery extends Command
             $outbox->attempt($cancel->value('id'));
             $check($cancel->value('state')==='preview','preview transport');
             $this->serviceChecks($b,$user,$v,$check);
+            self::requestChecks($business,$user,$check);
             self::eventChecks($check);
+            $this->info('Team permission changes, approval decisions and elapsed host credit release passed.');
             $this->info('Delivery controls and isolated email capture passed. Event notices passed. Private invitations, decisions, waitlist, reminder changes and cancellation verified.');
             $this->payoutChecks($business,$user,$check);
+            self::rolloutChecks($check);
+            $this->info('Six category rollout and rollback checks passed.');
             $this->info('Notification delivery checks passed. Duplicate, schedule, retry, uncertain handoff, access, cancellation and outbound isolation verified.');
             return self::SUCCESS;
         } finally {
             DB::rollBack($level);
         }
+    }
+
+    public static function rolloutChecks(callable $check): void
+    {
+        $controls=DB::table('notification_controls');
+        $events=['bookings'=>'booking_reminder','memberships'=>'member_started','events'=>'event_confirmed',
+            'refunds'=>'refund_sent','team'=>'team_invite','payouts'=>'payout_ready'];
+        $out=app(NotificationOutbox::class);
+        $key=Str::random(20);
+        foreach ($events as $category=>$event) {
+            $out->service($event,'gate_check',0,$key,null,null);
+            $check(\App\Services\DeliveryOperations::category($event)===$category,'routing for '.$category);
+        }
+        $rows=DB::table(NotificationOutbox::TABLE)->where(['source'=>'gate_check','revision'=>$key]);
+        $check($rows->count()===count($events),'one probe per category');
+        // Within the surrounding rollback only. Never run the worker on the shared queue.
+        $controls->update(['paused'=>true]);
+        foreach ($events as $category=>$enabled) {
+            $control=(clone $controls)->where('category',$category);
+            $control->update(['paused'=>false]);
+            $check(array_values(array_diff(array_keys($events),\App\Services\DeliveryOperations::paused()))===[$category],
+                'only '.$category.' enabled');
+            foreach ((clone $rows)->where('event','!=',$enabled)->pluck('id') as $id) $out->attempt($id);
+            $control->update(['paused'=>true]);
+        }
+        $check($rows->where(['state'=>'pending','attempts'=>0,'reason'=>'category_paused'])->count()===count($events),
+            'all paused messages held without handoff');
+    }
+
+    public static function requestChecks(Business $business, User $owner, callable $check): void
+    {
+        $outbox=app(NotificationOutbox::class);
+        $staff=User::withoutEvents(fn()=>User::forceCreate(['name'=>'Invite QA','email'=>'qa-'.Str::uuid().'@example.com',
+            'password'=>bcrypt(Str::random(40)),'status'=>'active']));
+        $membership=\App\Models\BusinessMembership::create(['business_id'=>$business->id,'user_id'=>$staff->id,
+            'role'=>'staff','scope'=>'all','status'=>'active','version'=>1,'created_by'=>$owner->id]);
+        $row=fn($event,$id)=>DB::table(NotificationOutbox::TABLE)->where('business_id',$business->id)
+            ->where('event',$event)->where('source_id',$id);
+        $invite=fn($revision)=>$outbox->service('team_invite','team_access',$staff->id,$revision,$staff->id,$business->id);
+        $invite('1');
+        $invite('1');
+        $q=$row('team_invite',$staff->id);
+        $message=\App\Services\RequestNotices::resolve($q->sole());
+        $check($message['to']===$staff->email && str_ends_with($message['body'],'/login'),'team invitation destination');
+        $outbox->attempt($q->value('id'));
+        $check($q->value('state')==='preview','one invitation');
+        $invite('2');
+        $membership->update(['status'=>'revoked','revoked_at'=>now()]);
+        $again=$q->where('revision','2');
+        $outbox->attempt($again->value('id'));
+        $check($again->value('state')==='suppressed','revoked invitation');
+
+        $decision=function($status) use($business,$owner){
+            $id=DB::table('approval_decisions')->insertGetId(['business_id'=>$business->id,'entity_type'=>'business',
+                'entity_id'=>$business->id,'review_version'=>hash('sha256',Str::random(32)),'decision'=>$status,
+                'reason'=>'QA review','actor_id'=>$owner->id,'reviewed'=>'{}','created_at'=>now()]);
+            \App\Services\RequestNotices::decision($id);
+            return $id;
+        };
+        $first=$row('review_changes',$decision('changes_requested'));
+        $latest=$row('review_approved',$decision('approved'));
+        $outbox->attempt($first->value('id'));
+        $check($first->value('state')==='suppressed','superseded decision');
+        $message=\App\Services\RequestNotices::resolve($latest->sole());
+        $check($message['to']===$owner->email && str_ends_with($message['body'],'/settings'),'current approval destination');
+        $outbox->attempt($latest->value('id'));
+        $check($latest->value('state')==='preview','approval to current owner');
+        $stale=$row('review_changes',$decision('changes_requested'));
+        $business->forceFill(['owner_id'=>null])->saveQuietly();
+        $outbox->attempt($stale->value('id'));
+        $check($stale->value('state')==='suppressed','previous owner excluded');
+        $business->forceFill(['owner_id'=>$owner->id])->saveQuietly();
+    }
+
+    // A synthetic settlement with a short real wait tests the clock without changing preview time.
+    private static function hostReleaseCheck($host,$player,$game,$join,callable $check): void
+    {
+        $key='qa'.Str::lower(Str::random(12));
+        $p=\App\Models\Payment::withoutEvents(fn()=>\App\Models\Payment::forceCreate([
+            'payment_id'=>$key,'user_id'=>$player->id,'type'=>'full','method'=>'online','status'=>'paid','amount'=>10,
+            'currency'=>'AUD','paid_at'=>now()->subDays(5),'charge_id'=>'ch_'.$key,
+            'processing_cost'=>['status'=>'confirmed','settlement_currency'=>'AUD','balance_transaction_id'=>'txn_'.$key]]));
+        $account=app(\App\Services\BookbollTreasury::class)->account('wise_sandbox');
+        DB::table('stripe_wallet_payouts')->insert(['payout_id'=>$key,'automatic'=>true,'currency'=>'AUD','status'=>'paid',
+            'reconciliation_status'=>'completed','transactions_synced_at'=>now(),'payout_created_at'=>now()->subDay(),'checked_at'=>now()]);
+        DB::table('stripe_wallet_payout_items')->insert(['payout_id'=>$key,'balance_transaction_id'=>'txn_'.$key,'charge_id'=>'ch_'.$key,'currency'=>'AUD']);
+        DB::table('bookboll_wise_deposits')->insert(['account_id'=>$account->id,'wise_reference'=>$key,'stripe_payout'=>$key,
+            'wise_balance'=>'qa','received_minor'=>1000,'company_minor'=>100,'received_at'=>now()->subMinute()]);
+        $past=$game->replicate();
+        $past->forceFill(['uuid'=>(string)Str::uuid(),'game_date'=>now()->subDays(4)->toDateString()])->saveQuietly();
+        $seat=$join->replicate();
+        $seat->forceFill(['uuid'=>(string)Str::uuid(),'game_id'=>$past->id,'payment_status'=>'paid'])->saveQuietly();
+        $credit=\App\Models\CustomerBookingCredit::create(['user_id'=>$host->id,'payment_id'=>$p->id,'game_id'=>$past->id,
+            'request_id'=>$seat->id,'source_type'=>'event_earnings','currency'=>'AUD','amount_minor'=>900,'available_at'=>now()->addSeconds(2)]);
+        \App\Services\EventNotices::earned($credit);
+        \App\Services\EventNotices::earned($credit);
+        $row=DB::table(NotificationOutbox::TABLE)->where('source','event_credit')->where('source_id',$credit->id);
+        $id=$row->sole()->id;
+        $outbox=app(NotificationOutbox::class);
+        $outbox->attempt($id);
+        $visible=fn()=>collect(\App\Services\EventNotices::inbox($host))->where('event','event_earnings')->count();
+        $check($row->value('state')==='pending' && !$visible(),'no premature host credit');
+        sleep(2);
+        $outbox->attempt($id);
+        $outbox->attempt($id);
+        $message=\App\Services\EventNotices::resolve($row->sole());
+        $check($row->value('state')==='preview' && $row->value('attempts')==1 && $visible()===1
+            && $message['to']===$host->email && str_ends_with($message['body'],'/my-credit-wallet'),'one cleared host credit alert');
     }
 
     public static function eventChecks(callable $check): void
@@ -155,6 +267,7 @@ final class VerifyNotificationDelivery extends Command
             && !str_contains($sent->getTextBody(),$token),'isolated email capture');
         app(NotificationOutbox::class)->attempt($delivery->id);
         $check($row($player,'event_confirmed')->value('state')==='preview','confirmation isolated');
+        self::hostReleaseCheck($host,$player,$g,$request,$check);
         $links->settings($host,$g->uuid,['auto_approve'=>true]);
         $links->join($second,$g->uuid,$token,true);
         $check($inbox($second)->has('event_confirmed') && $inbox($host)->has('event_joined'),'auto acceptance');

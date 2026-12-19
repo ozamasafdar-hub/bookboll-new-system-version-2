@@ -118,13 +118,16 @@ final class DeliveryOperations
     public static function issues(User $actor): array
     {
         abort_unless(self::operator($actor),403);
-        $counts=Cache::remember('delivery-ops:v1:'.$actor->id,300,function() use($actor) {
+        $counts=Cache::remember('delivery-ops:v2:'.$actor->id,300,function() use($actor) {
             $late=now()->subHours(48);
-            $pending=Venue::where('approval_status','pending')->where('updated_at','<=',$late)->count()
-                + Business::where('status',Business::STATUS_PENDING)->where('updated_at','<=',$late)->get()
+            // Match the review queue. A routine edit must not restart the submission clock.
+            $pending=Venue::where('approval_status','pending')
+                ->whereRaw('COALESCE(submitted_at, created_at, updated_at) <= ?',[$late])->count()
+                + Business::where('status',Business::STATUS_PENDING)->whereRaw('COALESCE(created_at, updated_at) <= ?',[$late])->get()
                     ->filter(fn($biz)=>RequestNotices::pending($actor,'business',$biz->id))->count();
             foreach ([Listing::class,ClassProgram::class] as $model) {
-                $pending+=$model::where('updated_at','<=',$late)->where(fn($q)=>$q->where('approval_status','pending')
+                $pending+=$model::whereRaw("COALESCE(submitted_at, CASE WHEN approval_status='pending' THEN created_at ELSE updated_at END, created_at) <= ?",[$late])
+                    ->where(fn($q)=>$q->where('approval_status','pending')
                     ->orWhereJsonLength('pending_content','>',0))->count();
             }
             $pool=null;

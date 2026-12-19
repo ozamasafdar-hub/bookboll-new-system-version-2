@@ -1,4 +1,7 @@
 <script setup>
+import { appLang } from '../../lib/autoTranslate.js'
+const tr = (en,ar) => appLang.value==='ar' ? ar : en
+const heading = () => tr('Notifications','الإشعارات')
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { customer, isCustomer } from '../../lib/customerSession.js'
@@ -37,6 +40,7 @@ watch(() => customer.value?.id, refresh)
 function ago(ts) {
   if (!ts) return ''
   const s = Math.max(0, (Date.now() - new Date(ts).getTime()) / 1000)
+  if (appLang.value==='ar') return s<60?'الآن':new Intl.RelativeTimeFormat('ar').format(-Math.floor(s/(s<3600?60:s<86400?3600:86400)),s<3600?'minute':s<86400?'hour':'day')
   if (s < 60) return 'just now'
   if (s < 3600) return `${Math.floor(s / 60)}m ago`
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`
@@ -46,25 +50,25 @@ function ago(ts) {
 
 <template>
   <div ref="rootEl" class="nb" :class="{ 'nb-labeled': labeled }">
-    <button type="button" class="nb-btn" :class="{ on: open }" @click="toggle" title="Notifications" aria-label="Notifications" :aria-expanded="open" @keydown.esc="close">
+    <button type="button" class="nb-btn" :class="{ on: open }" @click="toggle" :title="heading()" :aria-label="heading()" :aria-expanded="open" @keydown.esc="close">
       <Bell :size="20" />
-      <span v-if="labeled" class="nb-label">Notifications</span>
+      <span v-if="labeled" class="nb-label">{{heading()}}</span>
       <span v-if="unreadCount" class="nb-badge">{{ unreadCount > 9 ? '9+' : unreadCount }}</span>
     </button>
 
     <div v-if="open" class="nb-panel">
       <div class="nb-head">
-        <span>Notifications</span>
-        <button v-if="unreadCount" class="nb-clear" @click="markAllSeen">Mark all read</button>
+        <span>{{heading()}}</span>
+        <button v-if="unreadCount" class="nb-clear" @click="markAllSeen">{{tr('Mark all read','تمييز الكل كمقروء')}}</button>
       </div>
 
-      <nav class="nb-tabs" aria-label="Inbox filters">
-        <button v-for="(label,key) in {all:'All',unread:'Unread',action:'Action needed'}" :key="key" :aria-pressed="filter===key" @click="filter=key">{{label}}</button>
+      <nav class="nb-tabs" :aria-label="tr('Inbox filters','تصفية الإشعارات')">
+        <button v-for="(label,key) in {all:tr('All','الكل'),unread:tr('Unread','غير مقروء'),action:tr('Action needed','يتطلب إجراء')}" :key="key" :aria-pressed="filter===key" @click="filter=key">{{label}}</button>
       </nav>
       <div v-if="!visible.length" class="nb-empty">
         <Inbox :size="26" />
-        <span>{{filter==='all'?'No notifications yet':'You’re all caught up'}}</span>
-        <small>Join requests and updates will show up here.</small>
+        <span>{{filter==='all'?tr('No notifications yet','لا توجد إشعارات بعد'):tr('You’re all caught up','لا توجد إشعارات جديدة')}}</span>
+        <small>{{tr('Join requests and updates will show up here.','تظهر هنا طلبات الانضمام والتحديثات.')}}</small>
       </div>
 
       <router-link v-for="n in visible" :key="n.id" :to="n.link" class="nb-item" :class="{ unread: n.unread }" @click="markNoticeSeen(n); close()">
@@ -85,7 +89,7 @@ function ago(ts) {
         </span>
         <span v-if="n.unread" class="nb-dot"></span>
       </router-link>
-      <router-link class="nb-config" to="/account#preferences-section" @click="close"><Settings2 :size="16"/>Notification settings</router-link>
+      <router-link class="nb-config" to="/account#preferences-section" @click="close"><Settings2 :size="16"/>{{tr('Notification settings','إعدادات الإشعارات')}}</router-link>
     </div>
   </div>
 </template>

@@ -3,11 +3,11 @@ import { ref, computed, onMounted, nextTick } from 'vue'
 import { AlertTriangle, CheckCircle2, ChevronDown, Clock, Download, History, Inbox, Mail, MessageCircle, Pause, Play, RefreshCw, Search, ShieldCheck, X } from 'lucide-vue-next'
 import { apiFetch } from '../lib/api.js'
 import { deliveryCsv } from '../lib/notificationCenter.js'
-import { currentLocale } from '../lib/i18n.js'
+import { appLang } from '../lib/autoTranslate.js'
+import { tr, local, reference, searchTerm } from '../lib/noticeLanguage.js'
 
 const props=defineProps({ operations:Boolean, preview:Boolean, attention:Boolean })
 const emit=defineEmits(['history'])
-const tr=(en,ar)=>currentLocale()==='ar'?ar:en
 const root='/admin/notifications/'
 const data=ref(null), busy=ref(false), error=ref(''), success=ref(''), history=ref([])
 const current=ref(null), modal=ref(null), proof=ref(''), confirmed=ref(false)
@@ -34,7 +34,7 @@ const issues=computed(()=>[
 ].filter(([key])=>data.value.issues[key]!==0))
 const state=row=>row.paused?'paused':row.state==='pending' && row.due*1000<=Date.now()?'waiting':row.state
 const tone=row=>['failed','bounced','uncertain'].includes(row.state)?'issue':row.state==='delivered'?'good':''
-const date=v=>new Date(v).toLocaleString(currentLocale(),{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})
+const date=v=>new Date(v).toLocaleString(appLang.value,{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})
 const hint=row=>({
   failed:'Check the sender settings and recipient before retrying.',
   accepted:'The sender accepted the message. Delivery is unconfirmed.',
@@ -53,7 +53,7 @@ async function load(cursors=[]){
     const params=new URLSearchParams()
     if(filter.value)params.set('filter',filter.value)
     if(category.value)params.set('category',category.value)
-    if(q.value.trim())params.set('q',q.value.trim())
+    if(q.value.trim())params.set('q',searchTerm(q.value))
     if(cursors.length)params.set('before',cursors.at(-1))
     const result=await apiFetch(root+(props.operations?'operations':'deliveries?'+params))
     if(id!==sequence)return
@@ -68,7 +68,7 @@ function reset(){
   filter.value='';category.value='';q.value='';load()
 }
 function download(){
-  const url=URL.createObjectURL(new Blob(['\ufeff',deliveryCsv(data.value.rows)],{type:'text/csv;charset=utf-8'}))
+  const url=URL.createObjectURL(new Blob(['\ufeff',deliveryCsv(data.value.rows, appLang.value==='ar' ? {headers:['معرّف الإرسال','المرجع','الرسالة','المستلم','القناة','الحالة','الوقت','المحاولات','المحاولات اليدوية'], format:row=>({...row,label:local(row.label),reference:reference(row.reference),recipient:reference(row.recipient),channel:local(row.channel==='email'?'Email':'WhatsApp'),state:labels.value[state(row)]||row.state})} : null)],{type:'text/csv;charset=utf-8'}))
   const a=document.createElement('a');a.href=url;a.download='bookboll-deliveries.csv';a.click()
   setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
@@ -95,15 +95,15 @@ async function submit(){
 </script>
 
 <template>
-<section class="delivery" :aria-busy="busy">
+<section class="delivery" :data-no-translate="appLang==='ar'?'':null" :aria-busy="busy">
   <div class="bar">
     <h2><ShieldCheck v-if="operations"/><History v-else/>{{ operations?tr('Service operations','متابعة الخدمات'):tr('Delivery history','سجل الإرسال') }}</h2>
-    <button :disabled="busy" @click="load(history)" aria-label="Refresh"><RefreshCw/></button>
+    <button :disabled="busy" @click="load(history)" :aria-label="local('Refresh')"><RefreshCw/></button>
     <button v-if="data?.export" :disabled="busy||!data.rows.length" @click="download"><Download/>{{tr('Export page','تصدير الصفحة')}}</button>
   </div>
   <p v-if="preview" class="note">{{tr('Preview records attempts without sending messages.','تُسجّل المحاولات دون إرسال رسائل في المعاينة.')}}</p>
-  <p role="alert" v-if="error">{{error}}</p>
-  <p role="status" v-if="success">{{success}}</p>
+  <p role="alert" v-if="error">{{local(error)}}</p>
+  <p role="status" v-if="success">{{local(success)}}</p>
   <p v-if="!data&&busy" role="status">{{tr('Loading…','جارٍ التحميل…')}}</p>
   <template v-if="operations && data">
     <div class="signals">
@@ -119,16 +119,16 @@ async function submit(){
       <summary>{{tr('Delivery controls','ضوابط الإرسال')}} <span>{{data.controls.filter(c=>c.paused).length}} {{tr('paused','متوقفة')}}</span></summary>
       <p>{{tr('Control queued email and WhatsApp by category. Inbox updates stay on.','تحكم برسائل البريد وواتساب حسب الفئة. يظل صندوق الوارد نشطاً.')}}</p>
       <div v-for="c in data.controls" :key="c.category" class="control">
-        <strong>{{c.label}}</strong><small>{{c.paused?labels.paused:tr('Active','نشط')}}</small>
+        <strong>{{local(c.label)}}</strong><small>{{c.paused?labels.paused:tr('Active','نشط')}}</small>
         <button :disabled="busy" @click="ask(c,c.paused?'resume':'pause')"><Play v-if="c.paused"/><Pause v-else/>{{c.paused?choices.resume:choices.pause}}</button>
       </div>
     </details>
   </template>
   <template v-else-if="!operations && data">
     <form class="filters" @submit.prevent="load()">
-      <label><Search/><input v-model="q" type="search" maxlength="80" :placeholder="tr('Message or reference','الرسالة أو المرجع')" aria-label="Message or reference"/></label>
-      <select v-model="category" aria-label="Category" @change="load()"><option value="">{{tr('All categories','كل الفئات')}}</option><option v-for="(v,k) in data.categories" :key="k" :value="k">{{v}}</option></select>
-      <select v-model="filter" aria-label="Status" @change="load()"><option value="">{{tr('All statuses','كل الحالات')}}</option><option v-for="k in ['attention','waiting','failed','uncertain','accepted','delivered','bounced','suppressed','preview']" :key="k" :value="k">{{labels[k]}}{{ k==='attention'?' ('+data.attention+')':'' }}</option></select>
+      <label><Search/><input v-model="q" type="search" maxlength="80" :placeholder="tr('Message or reference','الرسالة أو المرجع')" :aria-label="local('Message or reference')"/></label>
+      <select v-model="category" :aria-label="local('Category')" @change="load()"><option value="">{{tr('All categories','كل الفئات')}}</option><option v-for="(v,k) in data.categories" :key="k" :value="k">{{local(v)}}</option></select>
+      <select v-model="filter" :aria-label="local('Status')" @change="load()"><option value="">{{tr('All statuses','كل الحالات')}}</option><option v-for="k in ['attention','waiting','failed','uncertain','accepted','delivered','bounced','suppressed','preview']" :key="k" :value="k">{{labels[k]}}{{ k==='attention'?' ('+data.attention+')':'' }}</option></select>
       <button type="submit" class="primary" :disabled="busy">{{tr('Search','بحث')}}</button>
     </form>
     <div class="count"><span>{{tr('Page','صفحة')}} {{history.length+1}} · {{data.rows.length}} {{tr('records','سجل')}}</span>
@@ -139,15 +139,15 @@ async function submit(){
     <details class="record" v-for="row in data.rows" :key="row.id+'-'+row.version">
       <summary>
         <span class="glyph"><MessageCircle v-if="row.channel==='whatsapp'"/><Mail v-else/></span>
-        <span class="subject"><b>{{row.label}}</b><small><bdi>{{row.reference}}</bdi> · {{row.recipient}}</small></span>
+        <span class="subject"><b>{{local(row.label)}}</b><small><bdi>{{reference(row.reference)}}</bdi> · {{reference(row.recipient)}}</small></span>
         <time :datetime="row.at">{{date(row.at)}}</time>
         <span class="state" :class="tone(row)">{{labels[state(row)]||row.state}}</span>
         <ChevronDown class="chev"/>
       </summary>
       <div class="info">
-        <small>Delivery #{{row.id}} · {{row.channel==='email'?'Email':'WhatsApp'}} · {{row.attempts}} attempts · {{row.recoveries}} manual retries</small>
-        <small v-if="['retry','pending'].includes(row.state)&&!row.paused">Scheduled for {{ date(row.due*1000) }}</small>
-        <p v-if="row.reason||hint(row)">{{row.reason}} {{hint(row)}}</p>
+        <small>{{local('Delivery')}} <bdi>#{{row.id}}</bdi> · {{local(row.channel==='email'?'Email':'WhatsApp')}} · {{tr(row.attempts+' attempts','المحاولات '+row.attempts)}} · {{tr(row.recoveries+' manual retries','إعادة المحاولة يدويًا '+row.recoveries)}}</small>
+        <small v-if="['retry','pending'].includes(row.state)&&!row.paused">{{tr('Scheduled for','موعد الإرسال')}} {{ date(row.due*1000) }}</small>
+        <p v-if="row.reason||hint(row)">{{local(row.reason)}} {{local(hint(row))}}</p>
         <div class="actions" v-if="row.actions.length"><button v-for="a in row.actions" :key="a" @click="ask(row,a)" :disabled="busy">{{choices[a]}}</button></div>
       </div>
     </details>
@@ -158,11 +158,11 @@ async function submit(){
   </template>
   <dialog ref="modal" aria-labelledby="confirm-notice" @cancel="busy&&$event.preventDefault()">
     <form v-if="current" @submit.prevent="submit">
-      <div class="bar"><h2 id="confirm-notice">{{choices[current.action]}} · {{current.row.label}}</h2><button type="button" aria-label="Close" @click="modal.close()" :disabled="busy"><X/></button></div>
-      <p v-if="operations">{{current.row.paused?'Queued messages will be checked again before sending.':'New and queued messages will wait. Messages already being sent may finish. Payments and bookings continue.'}}</p>
-      <p v-else-if="current.action==='retry'">{{current.row.reference}} · {{current.row.recipient}}<br/>Retry this message only. The original transaction will stay unchanged.</p>
-      <label v-else>Sender record ID<input required pattern="[A-Za-z0-9_.:\-]{6,96}" maxlength="96" v-model="proof" placeholder="Reference only, no personal data"/></label>
-      <label class="consent"><input type="checkbox" required v-model="confirmed"/>{{operations?'Apply to all businesses in this environment.':current.action==='retry'?'I checked the cause of failure.':'I verified this outcome with the sender.'}}</label>
+      <div class="bar"><h2 id="confirm-notice">{{choices[current.action]}} · {{local(current.row.label)}}</h2><button type="button" :aria-label="local('Close')" @click="modal.close()" :disabled="busy"><X/></button></div>
+      <p v-if="operations">{{local(current.row.paused?'Queued messages will be checked again before sending.':'New and queued messages will wait. Messages already being sent may finish. Payments and bookings continue.')}}</p>
+      <p v-else-if="current.action==='retry'">{{reference(current.row.reference)}} · {{reference(current.row.recipient)}}<br/>{{local('Retry this message only. The original transaction will stay unchanged.')}}</p>
+      <label v-else>{{local('Sender record ID')}}<input dir="ltr" required pattern="[A-Za-z0-9_.:\-]{6,96}" maxlength="96" v-model="proof" :placeholder="local('Reference only, no personal data')"/></label>
+      <label class="consent"><input type="checkbox" required v-model="confirmed"/>{{local(operations?'Apply to all businesses in this environment.':current.action==='retry'?'I checked the cause of failure.':'I verified this outcome with the sender.')}}</label>
       <button class="primary" :disabled="busy||!confirmed">{{choices[current.action]}}</button>
     </form>
   </dialog>

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { teamPreview, overrides, visibleNotices, groupNotices, deliveryCsv } from '../src/lib/notificationCenter.js'
@@ -31,4 +32,21 @@ test('delivery export only includes masked display data and escapes cells',()=>{
   const csv=deliveryCsv([{id:1,label:'=1+1',recipient:'Team ••11',email:'private@example.com',body:'hidden'}])
   assert.match(csv,/'=1/)
   assert.doesNotMatch(csv,/example|hidden/)
+})
+
+test('Arabic delivery exports keep the same masked fields and preserve formula protection',()=>{
+  const csv=deliveryCsv([{id:12,label:'=Unsafe',recipient:'عميل ••82',email:'secret@example.com'}],{
+    headers:['الرقم','المرجع','الرسالة','المستلم','القناة','الحالة','الوقت','المحاولات','الإعادة'],
+    format:row=>({...row,state:'تم التسليم'}),
+  })
+  assert.ok(csv.includes('تم التسليم') && csv.includes("'=Unsafe") && !csv.includes('secret'))
+})
+
+test('every delivery title and category has an Arabic label',()=>{
+  const ar=JSON.parse(readFileSync(new URL('../src/locales/notifications.ar.json',import.meta.url)))
+  for(const file of ['NotificationOutbox','ServiceNotices','EventNotices','PayoutNotifications','RequestNotices','RefundNotifications','DeliveryOperations']){
+    const php=readFileSync(new URL('../../../bookboll-BACKEND/app/Services/'+file+'.php',import.meta.url),'utf8')
+    const definitions=php.match(/public const (?:EVENTS|TITLES|LABELS)\s*=\s*\[([^\]]+)\]/)[1]
+    for(const [,title] of definitions.matchAll(/=>\s*'([^']+)'/g))assert.match(ar[title]||'',/\p{Script=Arabic}/u,title)
+  }
 })
