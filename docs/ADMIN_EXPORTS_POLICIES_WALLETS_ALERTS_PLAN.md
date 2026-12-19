@@ -9,7 +9,7 @@
 | 1 | Wallet summaries and adjustment records | Verified on Railway preview at `429d17cb` |
 | 2 | Payout bank drawer for both wallets | Verified on Railway preview at `42b4ea77` |
 | 3 | Platform staff alerts and action queues | Verified on Railway preview at `6f2be3c7` |
-| 4 | Shared export controls and Bookings | Planned |
+| 4 | Shared export controls and Bookings | Verified on Railway preview at `9140320d` |
 | 5 | Member register and Payments exports | Planned |
 | 6 | Platform policy editor | Planned |
 | 7 | Versioned agreements at sign-in | Planned |
@@ -38,7 +38,7 @@ Railway preview deployed `42b4ea77e2d8172eb542f57e55c0f042bc9f0750`.
 
 ## Batch 3 results · 19 December 2026
 
-Railway preview deployed `6f2be3c7b4c8af340cc884fb9fd3e105b12d3b3b`. Continue with **Batch 4 · Shared export controls and Bookings** when requested.
+Railway preview deployed `6f2be3c7b4c8af340cc884fb9fd3e105b12d3b3b`.
 
 - **Where to look** — Open the bell → [Needs attention](https://bookboll-admin-preview.up.railway.app/notifications?tab=operations) for outstanding reviews. Expand a group and choose **Review** to open that submission or payout. The list refreshes every 30 seconds while visible, on returning to the tab and on demand. Reading a notification leaves the work open.
 - **Who sees what** — Reviewers need the listing approval permission. Their assignments limit the venues, listings and programs they can see. Only global reviewers see business applications. The company payout queue stays with active global Super Admins with wallet access. No new approval permissions were granted. Personal inbox settings retain the previous combined preference when first split.
@@ -47,6 +47,18 @@ Railway preview deployed `6f2be3c7b4c8af340cc884fb9fd3e105b12d3b3b`. Continue wi
 - **Test evidence** — The admin build, 489 frontend tests and 126 backend tests passed. [PlatformActionsTest](../bookboll-BACKEND/tests/Feature/PlatformActionsTest.php) covers duplicate prevention, preference migration, scope changes, revocation, escalation and payout transitions. [Preview rehearsal](../bookboll-BACKEND/app/Console/Commands/VerifyNotificationDelivery.php) uses rollback fixtures for applications, listings and payouts. The Railway rollback checks passed. External email delivery was disabled on preview.
 - **Browser checks** — Chrome at 1474 × 1050 and 390 × 844 in light and dark themes verified My alerts, Defaults → Platform team, the bell count, the expanded action list, all 29 link destinations and refresh. Opening one representative record per populated group in each layout passed 20 detail checks. Arabic Operations and Platform team layouts passed at 320 and 1474 pixels in both themes. Controlled responses tested an unavailable queue, an empty queue and a new payout awaiting approval. Enter and Space expanded and collapsed the review group. The source refresh returned to the real queue.
 - **Access and safety** — Preview denied queue access to the provider owner, restricted staff, a platform account without review permissions, support mode and the customer. Invalid or stale shared settings updates were rejected. The scope reassignment and permission removal checks ran in the isolated local database. Bookboll totals remained unchanged. No existing application was decided and no transfer was submitted. Production was untouched.
+
+## Batch 4 results · 19 December 2026
+
+Railway preview deployed `9140320da6e3390d4db1e2cdac1e0f2d93d38f85`. Continue with **Batch 5 · Member register and Payments exports** when requested.
+
+- Open [Bookings](https://bookboll-admin-preview.up.railway.app/bookings) and choose **Export**. Current filters include all matching pages. **Selected rows** lets staff pick bookings on the current page. Changing these controls leaves the table unchanged. Contact details are optional. Only column keys are remembered locally, scoped by account, business, role and report.
+- The [shared drawer](../bookboll-new-system/admin/src/components/ReportDrawer.vue) receives an authorised field list, count, defaults and masked sample. The [booking report](../bookboll-BACKEND/app/Services/BookingReport.php) uses the dashboard query. Resource and add-on quantities stay in one row per booking. **Booked by** uses recorded evidence, with **Unknown** for missing roles. Payer account IDs are separate. Dates and creation times use venue time, falling back to the application time zone. Amounts are in the recorded currency.
+- [ReportController](../bookboll-BACKEND/app/Http/Controllers/ReportController.php) checks scope and plan on each step. Files up to 500 records use a direct download after preparation. Larger exports run in batches of 500 while the drawer stays open. The single-use ticket and encrypted cache entries expire after 15 minutes. Closing the drawer stops further batches. A fresh download requires current access and matching records. The audit log records the requester, time, scope, format, columns and count. The existing workbook endpoint directs large requests to the drawer.
+- **Local checks** — The admin build, 493 frontend tests and 17 backend tests with 203 assertions passed. [BookingExportTest](../bookboll-BACKEND/tests/Feature/BookingExportTest.php) covers spreadsheet text safety, Arabic and accented text, numeric Excel cells, multiple resources, tenant isolation, transfers, expired plans, stale tickets, legacy endpoints and revoked access. The isolated local database was removed after shutdown.
+- **Wallet references** — For a global platform administrator with wallet permission, the Bookboll balance ID identifies the recorded account. The transaction reference identifies either a projected receipt or a ledger entry. The numeric entry ID stays blank for projected receipts. The booking attached to a credit-use entry takes priority over the original funding payment. Otherwise an entry could appear under the wrong booking.
+- **Browser checks** — Chrome at 1474 × 1050 and 390 × 844 in both themes covered all scopes, field search, group selection, restore defaults, masked preview, remembered fields, closing with Escape, CSV, XLSX and the Free provider upgrade prompt. Arabic right-to-left checks covered 320 and 1474 pixels. Export file headers use English. Empty filters that match no records disable downloading. The API denied forged fields, unavailable selections, stale counts, duplicate columns, incomplete downloads, replayed tickets and unauthorised accounts.
+- **Preview comparison** — The 34 filtered bookings for business 25 matched the dashboard in order, references, currency and totals. Each workbook contained the two selected IDs. Across 125 December records, 53 had provider wallet entries and 62 had recorded Bookboll wallet references. Of those 62, 24 also had numeric treasury entry IDs. A larger export returned 4,097 distinct bookings in nine batches including a retry. The preview accounts used for provider checks were on the Free plan. Successful Premium exports and expiry were exercised in the isolated database. No account plans or financial records were changed for these checks. Production was untouched.
 
 ## Original investigation before Batch 1
 
