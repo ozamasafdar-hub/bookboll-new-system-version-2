@@ -114,7 +114,7 @@ final class VerifyNotificationDelivery extends Command
             $check($q->count()===1,'one '.$expected.' message');
             $row = $q->first();
             $out->attempt($row->id);
-            $check($q->value('state')===$expected,$row->event.' '.$expected);
+            $check(DB::table(NotificationOutbox::TABLE)->where('id',$row->id)->value('state')===$expected,$row->event.' '.$expected);
         };
         $intent = 'pi_qa_'.Str::random(16);
         foreach ([1,2] as $i) {
@@ -180,6 +180,14 @@ final class VerifyNotificationDelivery extends Command
         $run($notice('paused'));
         $m->update(['status'=>'active']);
         $run($notice('restored'));
+        $m->update(['ends_on'=>today('Asia/Qatar')->toDateString()]);
+        \App\Services\ServiceNotices::endsAfterPeriod($m);
+        \App\Services\ServiceNotices::endsAfterPeriod($m);
+        $scheduled = $notice('cancelling');
+        $body = \App\Services\ServiceNotices::resolve($scheduled->first())['body'];
+        $check(str_contains($body,'Access through') && !str_contains($body,'payment due'),'manual cancellation');
+        $run($scheduled);
+        $m->update(['ends_on'=>null]);
         $contract = \App\Models\MembershipCollection::create(['reference'=>Str::uuid(),'member_id'=>$m->id,'customer_id'=>$user->id,
             'program_id'=>$program->id,'title'=>$program->name,'channel'=>'marketplace','currency'=>'QAR','amount_minor'=>10000,
             'interval'=>'monthly','terms'=>['sale_quote'=>['timezone'=>'Asia/Qatar']],'status'=>'subscribed',
@@ -191,9 +199,33 @@ final class VerifyNotificationDelivery extends Command
         $contract->update(['billing_state'=>['status'=>'past_due','latest_invoice'=>'in_qa']]);
         $run($notice('failed'));
         $contract->update(['billing_state'=>['status'=>'active','period_end'=>now()->addDay()->timestamp,'cancel_at'=>now()->addDay()->timestamp]]);
-        $run($notice('cancelling'));
+        $run($notice('cancelling')->where('state','pending'));
         $m->update(['status'=>'cancelled']);
         $run($notice('cancelled'));
+        $offline = $m->replicate(['automatic_contract_id','ends_on','next_due_on']);
+        $offline->status='active';
+        $offline->ends_on=today('Asia/Qatar')->addWeek()->toDateString();
+        $offline->save();
+        $charge=$offline->charges()->create(['period_start'=>$offline->starts_on,'period_end'=>$offline->ends_on,
+            'amount'=>100,'currency'=>'QAR','due_on'=>today()->toDateString()]);
+        $order = \App\Models\MembershipCollection::create(['reference'=>Str::uuid(),'member_id'=>$offline->id,'charge_id'=>$charge->id,
+            'program_id'=>$program->id,'title'=>$program->name,'channel'=>'dashboard','currency'=>'QAR','amount_minor'=>10000,
+            'interval'=>'monthly','terms'=>[],'status'=>'open','expires_at'=>now()->addDay()]);
+        \App\Services\ServiceNotices::memberLink($order);
+        $run($rows('member_link',$order->id,'member_payment'));
+        $order->update(['status'=>'expired','expires_at'=>now()->subMinute()]);
+        $expiry=$rows('member_link',$order->id,'member_link_expired');
+        $expiry->update(['due_at'=>now()->timestamp]);
+        $run($expiry);
+        $receipt=$offline->payments()->create(['request_id'=>Str::uuid(),'charge_id'=>$charge->id,'amount'=>100,
+            'method'=>'cash','paid_on'=>today()->toDateString(),'recorded_by'=>$user->id]);
+        $delivery->prepare('member',$receipt->id);
+        $doc=\App\Models\CustomerDocument::where(['kind'=>'member','source_id'=>$receipt->id])->firstOrFail();
+        $check(\App\Services\ReceiptNotices::content($doc)['title']==='Membership confirmed · Receipt','offline enrolment receipt');
+        $run($rows('document',$doc->id,'membership_receipt'));
+        $offline->update(['ends_on'=>today('Asia/Qatar')->subDay()->toDateString()]);
+        \App\Services\ServiceNotices::schedule($offline);
+        $run($rows('member_access',$offline->id,'member_expired'));
         $this->info('Booking and membership notification checks passed. Linked receipts, balance, schedule, cancellation and recovery verified.');
     }
 

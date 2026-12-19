@@ -236,7 +236,7 @@ const muted=k=>k==='payout_pdf' ? prefs.value.payout_updates===false : prefs.val
 .service-guide .guide-item{margin-top:14px}
 .service-guide .timing{flex-wrap:wrap;padding:0;font-weight:600}
 .service-guide .glyph.membership{background:#e7f6ef;color:#086451}
-:global(.adm-dark) .nc .service-guide .glyph.membership{background:#153a37;color:#75dec2}
+.adm-dark .nc .service-guide .glyph.membership{background:#153a37;color:#75dec2}
 .nc h1{font-size:26px;letter-spacing:-.7px;margin:0}
 .nc p.finance-copy{padding:0 16px;margin:0 0 12px;font-size:13px;color:var(--text-muted)}
 .nc h2{margin:0;padding:16px 20px;font-size:16px}
@@ -267,9 +267,9 @@ const muted=k=>k==='payout_pdf' ? prefs.value.payout_updates===false : prefs.val
 .yes,.payment_receipt{color:#06745b;background:#dcf6ed}
 .booking_cancelled,.bad{color:#ad2942;background:#ffebef}
 .booking_reminder{color:#8c5107;background:#fff0cc}
-:global(.adm-dark) .nc :is(.payment_receipt,.yes){color:#71e3c0;background:#133b39}
-:global(.adm-dark) .nc :is(.booking_cancelled,.bad){color:#ff9caf;background:#402534}
-:global(.adm-dark) .nc .booking_reminder{color:#ffd079;background:#393122}
+.adm-dark .nc :is(.payment_receipt,.yes){color:#71e3c0;background:#133b39}
+.adm-dark .nc :is(.booking_cancelled,.bad){color:#ff9caf;background:#402534}
+.adm-dark .nc .booking_reminder{color:#ffd079;background:#393122}
 .nc fieldset{min-width:0;margin:0;border:none;padding:0}
 .nc legend,.nc label{font-weight:550;font-size:14px}
 .nc input{accent-color:var(--primary)}

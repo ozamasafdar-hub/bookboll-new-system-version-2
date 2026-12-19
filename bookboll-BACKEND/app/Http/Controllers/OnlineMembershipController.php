@@ -230,6 +230,9 @@ class OnlineMembershipController extends Controller
                 }
             }
             $member->save();
+            if ($action==='cancel' && $member->status==='active' && $member->ends_on) {
+                \App\Services\ServiceNotices::endsAfterPeriod($member);
+            }
             DB::table('provider_member_activity')->insert(['member_id'=>$id, 'actor_id'=>$order->customer_id, 'action'=>'Customer membership '.$action,
                 'details'=>json_encode(['status'=>$member->status,'ends_on'=>$member->ends_on,'attribution'=>['name'=>$request->user()->name,'role'=>'customer','channel'=>'customer_account']]), 'created_at'=>now()]);
             return sendSuccess('Membership updated');

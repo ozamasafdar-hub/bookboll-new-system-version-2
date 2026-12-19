@@ -130,6 +130,11 @@ final class ServiceNotices
         }
     }
 
+    public static function endsAfterPeriod(ProviderMember $m): void
+    {
+        self::queue($m,'member_cancelling',$m->ends_on);
+    }
+
     public static function memberLink(MembershipCollection $order): void
     {
         if ($order->channel !== 'dashboard' || !$order->member_id || $order->status !== 'open') return;
@@ -156,14 +161,15 @@ final class ServiceNotices
         $legacy = $m instanceof ClassSubscription;
         $auto = $legacy ? null : MembershipCollection::find($m->automatic_contract_id);
         $state = $auto?->billing_state ?? [];
-        $zone = $auto?->terms['sale_quote']['timezone'] ?? $m->access_terms['timezone']
+        $trialOrder = !$legacy && !$auto ? $m->trialEnrollment : null;
+        $zone = $auto?->terms['sale_quote']['timezone'] ?? $trialOrder?->terms['sale_quote']['timezone'] ?? $m->access_terms['timezone']
             ?? ($m->program?->venue?->timezone_override ?: config('app.timezone'));
         $today = now($zone)->toDateString();
         $end = $legacy ? $m->current_period_end?->toDateString() : $m->ends_on;
         $next = $legacy ? $m->next_billing_at?->toDateString() : $m->next_due_on;
         $automatic = $legacy ? (bool)$m->stripe_subscription_id : (bool)$auto;
         $trial = $legacy ? in_array($m->trial_status,['active','in_trial'],true) :
-            (($state['status'] ?? '') === 'trialing' || (!$auto && $m->trialEnrollment()->exists()));
+            (($state['status'] ?? '') === 'trialing' || (bool)$trialOrder);
         $active = $m->status==='active' && !$m->access_payment_pending;
         $expired = !$legacy && $active && $end && $end < $today;
         $cancel = $legacy ? $m->cancelled_at?->timestamp : ($state['cancel_at'] ?? null);
@@ -247,14 +253,21 @@ final class ServiceNotices
         if (($account && !$user) || ($user && ($user->status !== User::ACTIVE || strcasecmp($email,$user->email ?? '')))) return null;
         $t = self::terms($m);
         $active = $t['active'] && !$t['expired'];
+        if ($active && !$legacy && in_array($row->event,['member_started','member_restored','member_renewal','member_trial'],true)
+            && !in_array($m->effectiveStatus($t['zone']),['active','upcoming'],true)) return null;
         $failed = $m->status === 'past_due' || in_array($t['state']['status'] ?? '',['past_due','unpaid','incomplete'],true);
         $current = fn($key)=>str_ends_with($row->revision,substr(hash('sha256',(string)$key),0,32));
+        // Give reconciliation a chance to confirm expiry before saying a link has closed.
+        if ($row->event==='member_link_expired' && $order?->status==='open' && $order->expires_at?->isPast()
+            && $order->expires_at->copy()->addHour()->isFuture()) return ['due'=>now()->addMinutes(5)->timestamp];
         $valid = match ($row->event) {
             'member_started','member_restored' => $active && !$failed,
             'member_paused' => $m->status==='paused' && !$failed,
             'member_failed' => $failed && $m->status!=='cancelled' && ($legacy || $current(($t['state']['latest_invoice'] ?? null) ?: ($t['state']['period_end'] ?? 0))),
             'member_cancelled' => $m->status==='cancelled',
-            'member_cancelling' => $active && $t['cancel'] && ($legacy || $current($t['cancel'])),
+            'member_cancelling' => $active && ($legacy || $m->automatic_contract_id
+                ? $t['cancel'] && ($legacy || $current($t['cancel']))
+                : $t['end'] && $current($t['end'])),
             'member_expired' => $m->status==='expired' || ($t['expired'] && $current($t['end'])),
             'member_trial','member_renewal' => $active && !$failed && ($row->event==='member_trial')===$t['trial']
                 && $current($t['target']) && $t['target']>$t['today']
@@ -266,6 +279,10 @@ final class ServiceNotices
         if (!$valid) return null;
         if ($row->event==='member_link_expired' && !$order->expires_at?->isPast()) return null;
         $lines = [$m->program->name];
+        if ($row->event==='member_cancelling' && !$legacy && !$m->automatic_contract_id) {
+            $lines[] = 'Access through · '.Time::parse($t['end'],$t['zone'])->format('j M Y');
+            return self::mail($row,$email,$lines);
+        }
         if ($order && in_array($row->event,['member_payment','member_link_expired'],true)) {
             $expired = $row->event==='member_link_expired';
             if (!$expired && ($order->status!=='open' || $order->expires_at?->isPast() || $m->status==='cancelled')) return null;
