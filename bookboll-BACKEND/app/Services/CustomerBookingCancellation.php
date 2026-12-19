@@ -57,7 +57,9 @@ final class CustomerBookingCancellation
         $review = false;
         foreach ($receipts as $p) {
             if (!$currency || strtoupper((string) $p->currency) !== $currency) { $review = true; continue; }
-            $minor = Money::toMinor($p->amount, $currency);
+            // A previous custom return can only be topped up through a reviewed
+            // portion. Never quote the original sale again on self-cancellation.
+            $minor = max(0, Money::toMinor($p->amount, $currency) - ($p->financial_context['partial_refund']['loss_minor'] ?? 0));
             if ($p->type === 'deposit') { $deposit += $minor; continue; }
             if (!$timing['early'] || $p->payment_refund_id || $minor <= 0) continue;
             $key = $p->charge_id ?: $p->payment_intent_id;

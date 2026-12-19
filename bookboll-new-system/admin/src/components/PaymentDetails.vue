@@ -217,6 +217,16 @@ onBeforeUnmount(() => { request++ })
         <PaymentTax v-if="!loading && !error && !refundOpen" :tax="data?.tax"/>
         <SaleContributions :sale="!loading && !error && !refundOpen && data?.records?.reward_sale || undefined"/>
         <strong v-if="!loading && !error && data?.refund_breakdown && data.checkout_payment?.bookings?.length>1 && !refundOpen">Refunds across this checkout</strong>
+        <details v-if="!loading && !error && data?.partial_receipts?.length && !refundOpen" class="refund-choice-breakdown">
+          <summary>Refund receipts · {{ data.partial_receipts.length }}</summary>
+          <div v-for="part in data.partial_receipts" :key="part.refund_id" class="portion-receipt">
+            <div>
+              <strong>{{money(part.amount,part.currency)}} · {{ part.decision_state?.replaceAll('_',' ') }}</strong>
+              <small v-if="part.tax_minor != null">Includes {{ money(part.tax_minor / part.factor,part.currency) }} tax</small>
+            </div>
+            <ReceiptDocumentActions :path="'/admin/payments/'+part.payment_id+'/refund'" :refund-id="part.refund_id" title="Refund receipt"/>
+          </div>
+        </details>
         <RefundBreakdown v-if="!loading && !error && data?.refund_breakdown && !refundOpen" :summary="data.refund_breakdown"/>
         <RefundTimeline v-if="data?.reconciliation_payment_id && !refundOpen" :key="data.reconciliation_payment_id" :payment-id="data.reconciliation_payment_id" @checked="load(active,false,true); emit('changed')"/>
         <section v-if="refund" class="pay-refund-summary" aria-label="Refund details">
@@ -357,6 +367,8 @@ onBeforeUnmount(() => { request++ })
   </div></Teleport>
 </template>
 <style scoped>
+.portion-receipt { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; padding:8px 0 }
+.portion-receipt small { display:block; margin-top:4px }
 .refund-amount { display:grid; gap:6px; padding:14px; border:1px solid var(--border,#879dbc66); border-radius:12px }
 .refund-amount label { font-weight:650 }
 .refund-amount > div { display:flex; flex-wrap:wrap; gap:8px }

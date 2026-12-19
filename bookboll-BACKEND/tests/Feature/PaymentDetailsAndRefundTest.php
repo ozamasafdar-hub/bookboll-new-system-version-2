@@ -1534,6 +1534,8 @@ it('reserves custom portions once and reconciles original tax and card or credit
     expect($quoted['tax']['tax_minor'] + $second['tax']['tax_minor'])->toBe(476);
     $this->postJson($path.'/refund',$body + ['partial_minor'=>6667,'fingerprint'=>$second['fingerprint']])->assertOk();
     $decisions->choose($this->customer,\App\Models\CustomerBookingCredit::latest('id')->first()->refund_id,'credit');
+    $this->postJson($path.'/refund/document',['action'=>'link','refund_id'=>$firstLot->refund_id])->assertOk();
+    $this->postJson($path.'/refund/document',['action'=>'link','refund_id'=>99999999])->assertNotFound();
     $pool = app(\App\Services\CustomerBookingCredit::class)->protectedPool();
     $p = $this->payment->fresh();
     $detail = \App\Support\ReceiptRefundEvidence::breakdown($p);
@@ -1544,4 +1546,15 @@ it('reserves custom portions once and reconciles original tax and card or credit
         ->and(\App\Support\SaleTax::payment($p)['returned_minor'])->toBe(476)
         ->and(\App\Models\PaymentRefund::count())->toBe(2);
     $quote(1)->assertStatus(422);
+});
+
+it('keeps only the commission portion paid by the provider across mixed refund fee choices', function () {
+    $row = ['id'=>'5:platform','operator'=>'provider','row_kind'=>'allocation','status'=>'paid',
+        'recipient_kind'=>'bookboll','currency'=>'QAR','amount'=>10,'source_payment_id'=>5,
+        'financial_context'=>['partial_refund'=>['loss_minor'=>6300,'fee_loss_minor'=>600,
+            'retained_fee_minor'=>200,'provider_loss_minor'=>5700,'state'=>'refunded']]];
+    $parts = \App\Support\ProcessorReversalRows::expand($row);
+    expect(array_map(fn($r)=>(int)$r['amount'],$parts))->toBe([4,4,2])
+        ->and($parts[2]['retained_portion'])->toBeTrue()
+        ->and($parts[1]['status'])->toBe('refunded');
 });

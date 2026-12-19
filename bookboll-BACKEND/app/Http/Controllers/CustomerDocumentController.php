@@ -95,7 +95,11 @@ class CustomerDocumentController extends Controller
         $payment = app(PaymentDetailService::class)->find($request->user(),$id);
         $refund = null;
         if ($kind==='refund') {
-            $refund = $payment->paymentRefund;
+            $request->validate(['refund_id'=>'sometimes|required|integer|min:1']);
+            $refund = $request->has('refund_id')
+                ? \App\Models\PaymentRefund::where('source_payment_id',$payment->id)->where('portion','>',0)
+                    ->findOrFail($request->integer('refund_id'))
+                : $payment->paymentRefund;
             abort_unless($refund && $refund->status==='succeeded',404);
             $payment = app(PaymentDetailService::class)->find($request->user(),$refund->source_payment_id);
         }

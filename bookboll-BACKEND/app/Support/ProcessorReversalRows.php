@@ -45,6 +45,16 @@ final class ProcessorReversalRows
             }
         }
 
+        // A provider-funded portion retains that slice of commission. Mixed
+        // fee payers on one receipt must not reclassify the other slice.
+        $retained = $row['financial_context']['partial_refund']['retained_fee_minor'] ?? 0;
+        if (!$owned && $retained && $row['recipient_kind'] === 'bookboll') {
+            $kept = array_replace($reversed, ['id'=>$row['id'].':retained',
+                'amount'=>Money::toMajor(min($retained,$loss),$row['currency']), 'retained_portion'=>true]);
+            if ($retained >= $loss) return [$row,$kept];
+            $reversed['amount'] = Money::toMajor($loss - $retained,$row['currency']);
+            return [$row,$reversed,$kept];
+        }
         return [$row, $reversed];
     }
 }

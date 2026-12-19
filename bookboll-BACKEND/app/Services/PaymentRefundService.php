@@ -185,6 +185,12 @@ final class PaymentRefundService
                     409,'The payment changed. Review the amount again.');
                 $provider = ($p->financial_context['operator'] ?? '') === 'provider';
                 abort_unless($provider === ($feePayer !== null),422,'Check who covers the refund fees.');
+                if ($requestedFor === 'customer' && $p->booking_id) {
+                    abort_if($p->type === 'deposit',422,'Online deposits are non-refundable on customer cancellation.');
+                    $saved = DB::table(CustomerBookingCancellation::TABLE)->where('booking_id',$p->booking_id)->value('decision');
+                    abort_unless($saved ? json_decode($saved,true)['early'] : CustomerBookingCancellation::timing($p->booking)['early'],
+                        422,'The refundable window has closed for this booking.');
+                }
                 $portion = $this->checkPortion($actor,$plan,$amount);
                 abort_unless(hash_equals($portion['fingerprint'],$fingerprint),409,'The refund amount changed. Review it again.');
                 abort_if($requests->contains(fn($r)=>!$r->portion && (!$r->booking_scope || $r->booking_scope == $p->booking_id))
@@ -207,6 +213,7 @@ final class PaymentRefundService
                 $total = $ctx['partial_refund'] ?? ['state'=>'refunded','provider_debit_minor'=>0,'bookboll_minor'=>0,'fee_loss_minor'=>0];
                 $total['loss_minor'] = $portion['end'];
                 $total['fee_loss_minor'] += $portion['fee_minor'];
+                $total['retained_fee_minor'] = ($total['retained_fee_minor'] ?? 0) + ($feePayer === 'provider' ? $portion['fee_minor'] : 0);
                 $total['provider_loss_minor'] = $portion['end'] - $total['fee_loss_minor'];
                 $total['provider_debit_minor'] += $row['provider_debit_minor'];
                 $total['bookboll_minor'] += $row['aud_minor'] - $row['provider_debit_minor'];
@@ -249,7 +256,8 @@ final class PaymentRefundService
         $bookings=$whole['payments']->whereNotNull('booking_id')->groupBy('booking_id')->map(fn($rows,$id)=>[
             'id'=>(int)$id,'reference'=>$rows->first()->booking?->booking_id,'date'=>$rows->first()->booking?->date,
             'status'=>$rows->first()->booking?->status,'amount'=>(float)$rows->sum('amount'),
-            'refundable'=>$rows->every(fn($p)=>$p->status==='paid' && !$p->payment_refund_id),
+            'refundable'=>$rows->every(fn($p)=>$p->status==='paid' && !$p->payment_refund_id
+                && ($p->financial_context['partial_refund']['loss_minor'] ?? 0) < Money::toMinor($p->amount,$p->currency)),
         ])->values()->all();
         $funding = app(CreditRefundFunding::class);
         $single = $plan['payments']->count() === 1 ? $plan['payments']->first() : null;

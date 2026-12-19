@@ -6,7 +6,7 @@ import { Download, Share2, Mail, Link2, ReceiptText, ExternalLink, Link2Off, Mes
 import { apiFetch } from '../lib/api.js'
 import WalletDrawer from './WalletDrawer.vue'
 
-const props = defineProps({ path:{type:String,required:true}, title:String, description:String, filename:String, invoice:Boolean })
+const props = defineProps({ refundId:Number, path:{type:String,required:true}, title:String, description:String, filename:String, invoice:Boolean })
 const {can}=useCurrentUser()
 const allowed=computed(()=>can(CAP.ACCEPT_PAYMENTS)&&can(props.invoice?CAP.EXPORT_BOOKINGS:props.path.includes('/provider-members/')?CAP.EXPORT_SUBSCRIPTIONS:CAP.EXPORT_PAYMENTS))
 const working=ref(false), status=ref(''), error=ref(''), item=ref(null), open=ref(false)
@@ -27,7 +27,7 @@ async function request(action){
   working.value=true
   status.value=error.value=''
   try {
-    const result=await apiFetch(props.path+'/document',{method:'POST',body:{action,attach:attach.value}})
+    const result=await apiFetch(props.path+'/document',{method:'POST',body:{action,attach:attach.value,...(props.refundId ? {refund_id:props.refundId} : {})}})
     if(ticket!==version)return
     if(!result.success)throw Error(result.message||'Document unavailable.')
     item.value=result.data

@@ -160,6 +160,7 @@ final class PaymentReportBatch
         // attribute, financial audit snapshot and both nested allocations on
         // every expanded row can exhaust memory when serializing full history.
         // The classifier and refund preflight still use complete source facts.
+        $retainedPortion = !empty($row['retained_portion']);
         $reversalRow = !empty($row['processor_reversal']);
         $row = array_intersect_key($row, array_flip([
             'processing_cost','missing_gateway_cost','wallet_exchange',
@@ -212,8 +213,8 @@ final class PaymentReportBatch
             'membership_name' => $source === 'subscription' ? ($context['membership_title'] ?? $sub?->program?->name ?? $context['listing_name'] ?? null) : null,
             'stripe_receipt_url' => StripeDocumentLink::sanitize($payment->stripe_receipt_url),
             'stripe_invoice_url' => StripeDocumentLink::sanitize($payment->stripe_invoice_url),
-            'refund_status' => ($payment->creditFeeRetained ?? false) ? 'succeeded' : $payment->paymentRefund?->status,
-            'retained_platform_fee' => ($payment->creditFeeRetained ?? false) || $payment->paymentRefund?->requested_for === 'provider'
+            'refund_status' => $retainedPortion || ($payment->creditFeeRetained ?? false) ? 'succeeded' : $payment->paymentRefund?->status,
+            'retained_platform_fee' => $retainedPortion || ($payment->creditFeeRetained ?? false) || $payment->paymentRefund?->requested_for === 'provider'
                 && (int)($payment->paymentRefund?->policy_version ?? 1) >= 4
                 && $payment->paymentRefund?->status === 'succeeded',
             'refund_for' => $payment->paymentRefund?->requested_for ?: ($payment->paymentRefund || $row['status'] === 'refunded' ? 'unrecorded' : null),

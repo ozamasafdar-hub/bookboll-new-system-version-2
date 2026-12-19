@@ -190,6 +190,13 @@ final class PaymentDetailService
                 : ($source->payment_intent_id && $p->payment_intent_id === $source->payment_intent_id))));
         return ['booking_contacts'=>array_values($contacts), 'records'=>$customer, 'document'=>$records->document($actor,$selected,$customer), 'payment'=>$current, 'checkout_payment'=>$shared,
             'tax'=>\App\Support\SaleTax::receipts($receipts),
+            'partial_receipts'=>empty($source->financial_context['partial_refund']) ? [] :
+                \App\Models\PaymentRefund::where('source_payment_id',$source->id)->where('status','succeeded')
+                    ->where('portion','>',0)->orderByDesc('id')->get()->map(fn($r)=>[
+                        'refund_id'=>$r->id, 'payment_id'=>$source->id,
+                        'tax_minor'=>$r->credit_context['partial']['tax']['tax_minor'] ?? null,
+                        'factor'=>Money::factor($r->currency),
+                    ] + $this->refundSummary($r))->all(),
             'refund_breakdown'=>\App\Support\ReceiptRefundEvidence::summary($receipts),
             'event_payment'=>$this->eventPayment($actor, $source),
             'booking_credit'=>$selected->method==='account_credit' ? [
