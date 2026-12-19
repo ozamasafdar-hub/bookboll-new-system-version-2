@@ -17,7 +17,7 @@ beforeEach(function () {
     $this->public = '/api/marketplace/policies/customer';
     $item = $this->getJson($this->url)->assertOk()->json('data');
     $this->payload = ['revision'=>0,'rule_id'=>$item['rule_id'],'summary'=>'Test terms',
-        'sections'=>array_map(fn($s)=>['en'=>$s['en'],'ar'=>'نسخة اختبار '.$s['en']],$item['draft']['sections'])];
+        'sections'=>array_map(fn($s)=>['en'=>$s['en'],'ar'=>$s['ar']],$item['draft']['sections'])];
     $this->approve = ['revision'=>1,'rule_id'=>$item['rule_id'],'confirmed'=>true,'reviewed'=>true];
 });
 
@@ -77,4 +77,34 @@ it('isolates disposable preview releases from the live policy',function(){
     $this->deleteJson($this->url.'/rehearsal')->assertForbidden();
     $this->deleteJson($this->url.'/rehearsal',[],$header)->assertOk();
     $this->assertDatabaseCount('platform_policies',0);
+});
+
+it('releases complete Arabic defaults with the same rule tokens and figures as English', function () {
+    foreach (['customer'=>16, 'provider'=>17, 'privacy'=>12] as $document=>$count) {
+        $url = '/api/admin/platform-policies/'.$document;
+        $item = $this->getJson($url)->assertOk()->json('data');
+        $sections = $item['draft']['sections'];
+        expect($sections)->toHaveCount($count);
+        foreach ($sections as $key=>$section) {
+            expect($section['title_ar'])->toMatch('/\p{Arabic}/u');
+            expect($section['ar'])->toMatch('/\p{Arabic}/u');
+            foreach (['en','ar'] as $locale) {
+                preg_match_all('/\[\[\w+\]\]%?|\d+|•|\n\n|support@bookboll\.com/u', $section[$locale], $matches);
+                $values[$locale] = $matches[0];
+                sort($values[$locale]);
+            }
+            $this->assertSame($values['en'], $values['ar'], "$document/$key");
+        }
+
+        $this->putJson($url, [
+            'revision'=>0, 'rule_id'=>$item['rule_id'], 'summary'=>'Test terms',
+            'sections'=>array_map(fn($s)=>['en'=>$s['en'],'ar'=>$s['ar']], $sections),
+        ])->assertOk();
+        $this->postJson($url.'/publish', array_replace($this->approve, ['rule_id'=>$item['rule_id']]))->assertOk();
+        $released = $this->getJson('/api/marketplace/policies/'.$document)->assertOk()->json('data.release.sections');
+        expect(array_keys($released))->toBe(array_keys($sections));
+        foreach ($released as $section) {
+            expect($section['ar'])->toMatch('/\p{Arabic}/u')->not->toContain('[[');
+        }
+    }
 });
