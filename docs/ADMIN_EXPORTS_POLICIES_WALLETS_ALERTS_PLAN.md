@@ -8,7 +8,7 @@
 |---|---|---|
 | 1 | Wallet summaries and adjustment records | Verified on Railway preview at `429d17cb` |
 | 2 | Payout bank drawer for both wallets | Verified on Railway preview at `42b4ea77` |
-| 3 | Platform staff alerts and action queues | Planned |
+| 3 | Platform staff alerts and action queues | Verified on Railway preview at `6f2be3c7` |
 | 4 | Shared export controls and Bookings | Planned |
 | 5 | Member register and Payments exports | Planned |
 | 6 | Platform policy editor | Planned |
@@ -28,13 +28,25 @@ Railway preview deployed `429d17cb0a6005f90d71341e7fd5ec4a369bd1a3`. Production 
 
 ## Batch 2 results · 19 December 2026
 
-Railway preview deployed `42b4ea77e2d8172eb542f57e55c0f042bc9f0750`. Continue with **Batch 3 · Platform staff alerts and action queues** when requested.
+Railway preview deployed `42b4ea77e2d8172eb542f57e55c0f042bc9f0750`.
 
 - [Provider wallets](https://bookboll-admin-preview.up.railway.app/payment-setup) and [Bookboll balance](https://bookboll-admin-preview.up.railway.app/bookboll-balance) now use a shared side drawer. It opens full screen on phones. Country selection controls which fields appear. Review masks the account number and requires confirmation before saving.
 - Chrome checks passed for both wallets at 1474 × 1050 and 390 × 844 in light and dark themes. Checks covered Australian and Qatari fields, clearing incompatible details on country change, Back, cancellation, keyboard focus, visible actions and horizontal overflow.
 - Bookboll linked a QA recipient from the Wise sandbox, showed it as already linked, added a second test account and changed the default on mobile. Cancelling removal preserved both accounts. Removing the two temporary links restored the original empty list, default and balances. No Wise recipient was deleted and no transfer was initiated.
 - Preview rejected an invalid provider BSB and an unconfirmed update. The empty provider account used a simulated successful response to avoid leaving a bank behind. A separate QA provider owner re-saved the existing test bank on mobile through the real preview API. One save was submitted. The destination, automatic request setting and balances stayed unchanged. The save updates the audit trail.
 - Provider accounts could not access the company Wise directory. Staff, viewer and support sessions could not change bank details. Browser tests simulated a timeout, empty directory and unavailable route, then retried against the sandbox. The admin build, 489 admin tests and 397 backend tests passed. Production was untouched.
+
+## Batch 3 results · 19 December 2026
+
+Railway preview deployed `6f2be3c7b4c8af340cc884fb9fd3e105b12d3b3b`. Continue with **Batch 4 · Shared export controls and Bookings** when requested.
+
+- **Where to look** — Open the bell → [Needs attention](https://bookboll-admin-preview.up.railway.app/notifications?tab=operations) for outstanding reviews. Expand a group and choose **Review** to open that submission or payout. The list refreshes every 30 seconds while visible, on returning to the tab and on demand. Reading a notification leaves the work open.
+- **Who sees what** — Reviewers need the listing approval permission. Their assignments limit the venues, listings and programs they can see. Only global reviewers see business applications. The company payout queue stays with active global Super Admins with wallet access. No new approval permissions were granted. Personal inbox settings retain the previous combined preference when first split.
+- **How to route alerts** — Open [My alerts](https://bookboll-admin-preview.up.railway.app/notifications) to choose signup, venue, listing and program alerts. Under **Defaults → Platform team**, Super Admins allow optional email by category. Email requires a verified address, a matching inbox preference and a personal opt-in. Dispatch rechecks access and submission state. Required payout alerts and one inbox reminder per UTC day for open reviews aged 48 hours or more are locked.
+- **Preview reconciliation** — 15 business applications, 5 venues, 6 listings and 2 programs matched the 28 records in Approvals. Payouts #7 and #8 were processing. [Payout #9](https://bookboll-admin-preview.up.railway.app/payment-setup?payouts=1&business=42&wallet=15&reviewPayout=9) required transfer review. No request awaited initial approval. All 29 open actions were over 48 hours old at verification. A transfer uses its status history for age, falling back to submission or creation time when necessary. A Wise sync alone cannot restart the clock.
+- **Test evidence** — The admin build, 489 frontend tests and 126 backend tests passed. [PlatformActionsTest](../bookboll-BACKEND/tests/Feature/PlatformActionsTest.php) covers duplicate prevention, preference migration, scope changes, revocation, escalation and payout transitions. [Preview rehearsal](../bookboll-BACKEND/app/Console/Commands/VerifyNotificationDelivery.php) uses rollback fixtures for applications, listings and payouts. The Railway rollback checks passed. External email delivery was disabled on preview.
+- **Browser checks** — Chrome at 1474 × 1050 and 390 × 844 in light and dark themes verified My alerts, Defaults → Platform team, the bell count, the expanded action list, all 29 link destinations and refresh. Opening one representative record per populated group in each layout passed 20 detail checks. Arabic Operations and Platform team layouts passed at 320 and 1474 pixels in both themes. Controlled responses tested an unavailable queue, an empty queue and a new payout awaiting approval. Enter and Space expanded and collapsed the review group. The source refresh returned to the real queue.
+- **Access and safety** — Preview denied queue access to the provider owner, restricted staff, a platform account without review permissions, support mode and the customer. Invalid or stale shared settings updates were rejected. The scope reassignment and permission removal checks ran in the isolated local database. Bookboll totals remained unchanged. No existing application was decided and no transfer was submitted. Production was untouched.
 
 ## Original investigation before Batch 1
 
@@ -149,6 +161,6 @@ All comments
 ## Implementation starting points
 
 - Wallet — `BookbollBalance.vue`, `ProviderWalletOverview.vue`, `BusinessWallet.vue`, `CompanyPayoutBanks.vue`, `PayoutRecipient.vue`, `BookbollBalanceController.php`, `BookbollWallet.php` and `CommissionPolicy.php`.
-- Alerts — `Notifications.vue`, `NotificationCenterController.php`, `NotificationFeedService.php` and `PayoutNotifications.php`.
+- Alerts — `PlatformActions.php`, `PlatformActions.vue`, `Notifications.vue`, `NotificationCenterController.php`, `NotificationFeedService.php` and `PayoutNotifications.php`.
 - Exports — `Bookings.vue`, `lib/bookings.js`, `Payments.vue`, the member register and existing server export routes.
 - Policies — `Terms.vue`, `Privacy.vue`, `AuthGate.vue`, shared booking policies, provider site layouts, dashboard authentication and checkout.
