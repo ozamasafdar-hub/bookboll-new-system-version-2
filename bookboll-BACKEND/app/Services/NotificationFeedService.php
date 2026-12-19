@@ -48,6 +48,11 @@ class NotificationFeedService
                 'member'=>C::VIEW_SUBSCRIPTIONS,default=>null,
             };
             if ($cap && !$user->hasCapability($cap)) return false;
+            if (array_key_exists('payout_business',$n->data)) {
+                $business=$n->data['payout_business'];
+                return $business ? PayoutNotifications::provider($user) && (int)AccessScope::businessId($user)===(int)$business
+                    : PayoutNotifications::approver($user);
+            }
             [$booking,$payment]=$ids[$i];
             if (!$booking && !$payment) return !$restricted || !in_array($kind,['payment','booking','member'],true);
             $b=$bookings->get($booking ?: $payments->get($payment));

@@ -129,12 +129,17 @@ class ProviderWalletReport
                 $rates[$quote['currency']] ??= $quote + ['date'=>$sample->created_at];
             }
         }
-        return ['lines'=>array_filter($lines),'summary'=>$this->summary($lines,$released),'debts'=>$debts,'rates'=>array_values($rates)];
+        return ['lines'=>array_filter($lines),'summary'=>$this->summary($lines,$released),'debts'=>$debts,'rates'=>array_values($rates),'next'=>PayoutNotifications::schedule($w,$balances)];
     }
 
     private function rows($query, BusinessWallet $w): array
     {
-        return $query->orderBy('id')->get(['id','type','amount_minor','created_at'])->map(fn ($e)=>[
+        return $query->orderBy('id')->get(['id','type','amount_minor','created_at','booking_id','payment_id','payout_id'])->map(fn ($e)=>[
+            'reference'=>implode(' · ',array_filter([
+                $e->payment_id ? 'Payment #'.$e->payment_id : '',
+                $e->booking_id ? 'Booking #'.$e->booking_id : '',
+                $e->payout_id ? 'Payout #'.$e->payout_id : '',
+            ])),
             'entry'=>$e->id, 'date'=>$e->created_at->timezone($w->timezone)->format('Y-m-d H:i'),
             'label'=>$this->label($e->type), 'amount'=>$e->amount_minor,
         ])->all();
@@ -186,11 +191,25 @@ class ProviderWalletReport
 
     public function payout(BusinessWallet $w, BusinessWalletPayout $p): array
     {
+        abort_unless((int)$p->wallet_id===(int)$w->id,404);
         $report = $p->statement_snapshot ?? $this->snapshot($w,
             $p->period_end ? CarbonImmutable::parse($p->period_end,$w->timezone)->endOfDay()
                 : CarbonImmutable::parse($p->cycle.'-01',$w->timezone)->endOfMonth(),$p->amount_minor,$p,$p->period_start);
+        $sum = array_sum(array_column($report['rows'],'amount')) + array_sum($report['adjustments'] ?? []);
+        abort_unless($sum===$p->amount_minor && $report['total']===$sum && array_sum($report['lines'])===$sum,
+            409,'Payout totals need review. Please contact Bookboll.');
         $report['summary'] = $this->summary($report['lines']);
+        $t = $p->wiseTransfer;
+        $report['transfer'] = $t?->submitted_at ? ['reference'=>$t->external_id,'fee'=>$t->fee_minor,'target'=>$t->target_minor,
+            'status'=>$t->status,'returned'=>(int)$w->entries()->where('payout_id',$p->id)->where('type','payout_return')->sum('amount_minor')] : null;
         $report['title'] .= ' · #'.$p->id.' · '.ucfirst($p->status);
         return $report;
+    }
+
+    public function pdf(BusinessWallet $w, BusinessWalletPayout $p, bool $detailed=false)
+    {
+        return \Barryvdh\DomPDF\Facade\Pdf::loadView('pdfs.provider-wallet',$this->payout($w,$p) + [
+            'currency'=>$w->currency,'timezone'=>$w->timezone,'wallet'=>$w->id,'detailed'=>$detailed,
+        ]);
     }
 }

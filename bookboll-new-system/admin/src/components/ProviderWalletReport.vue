@@ -17,7 +17,7 @@ watch(search,()=>{limit.value=25})
 const entries=computed(()=>{
   const rows=report.value?.rows||[]
   const term=search.value.trim().toLowerCase()
-  return term?rows.filter(row=>('#'+row.entry+' '+row.label+' '+row.date).toLowerCase().includes(term)):rows
+  return term?rows.filter(row=>('#'+row.entry+' '+row.label+' '+(row.reference||'')+' '+row.date).toLowerCase().includes(term)):rows
 })
 const summary=computed(()=>Object.entries(report.value?.summary ?? report.value?.lines ?? {}))
 const path='/admin/business-wallets/'+props.wallet.id+'/report'
@@ -51,11 +51,12 @@ const date=v=>new Date(v).toLocaleString(undefined,{timeZone:props.wallet.timezo
 async function download(format){
   downloading.value=true;error.value=''
   try{
+    const ext=format==='detailed'?'pdf':format
     const base=apiBaseUrl()
-    const r=await fetch(base+path+'?'+new URLSearchParams({...params.value,format}),{headers:{Authorization:'Bearer '+getAdminToken(),Accept:format==='pdf'?'application/pdf':'text/csv'}})
-    if(!r.ok||!r.headers.get('content-type')?.includes(format))throw Error('Download unavailable. Refresh and try again.')
+    const r=await fetch(base+path+'?'+new URLSearchParams({...params.value,format}),{headers:{Authorization:'Bearer '+getAdminToken(),Accept:ext==='pdf'?'application/pdf':'text/csv'}})
+    if(!r.ok||!r.headers.get('content-type')?.includes(ext))throw Error('Download unavailable. Refresh and try again.')
     const url=URL.createObjectURL(await r.blob()),a=document.createElement('a')
-    a.href=url;a.download='wallet-'+props.wallet.id+'-'+(props.payout?'payout-'+props.payout.id:month.value)+'.'+format
+    a.href=url;a.download='wallet-'+props.wallet.id+'-'+(props.payout?'payout-'+props.payout.id:month.value)+(format==='detailed'?'-detailed':'')+'.'+ext
     a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)
   }catch(e){error.value=e.message}finally{downloading.value=false}
 }
@@ -69,9 +70,15 @@ async function download(format){
       <p class="pr-status"><b :data-stage="stage">{{payoutLabel(payout)}}</b> {{payout.period_label||payout.cycle}}</p>
       <p v-if="inconsistent" class="pr-note"><TriangleAlert :size="16"/>The recorded dates are out of order. Check the transfer reference before taking action.</p>
       <div class="pr-line pr-step" v-for="[label,time] in timeline" :key="label"><span>{{label}}</span>{{date(time)}}</div>
-      <p v-if="payout.wise?.external_id">Wise #{{payout.wise.external_id}} · Transfer fee {{money(payout.wise.fee_minor)}}</p>
+      <template v-if="payout.wise?.external_id">
+        <p>Wise #{{payout.wise.external_id}}</p>
+        <div class="pr-line"><span>Transfer fee</span><b>{{money(payout.wise.fee_minor)}}</b></div>
+        <div class="pr-line"><span>Bank amount</span><b>{{money(payout.wise.target_minor)}}</b></div>
+        <p v-if="payout.wise.status==='sent'">Wise sent the transfer. Your bank may still be processing it.</p>
+        <p v-if="['return_pending','needs_review','cancellation_pending'].includes(payout.wise.status)" class="pr-note"><Clock3 :size="16"/>Waiting for confirmation. No new transfer is needed.</p>
+      </template>
       <p v-if="payout.reference">Reference {{payout.reference}}</p>
-      <p v-if="payout.wise?.returned_minor">Returned to wallet {{money(payout.wise.returned_minor)}}</p>
+      <p v-if="report?.transfer?.returned">Returned to wallet {{money(report.transfer.returned)}}<span v-if="report.transfer.returned<payout.amount_minor"> · Under review {{money(payout.amount_minor-report.transfer.returned)}}</span></p>
       <button v-if="payout.has_receipt" @click="emit('receipt',payout)"><Download :size="15"/>Transfer receipt</button>
     </section>
     <div v-else class="pr-month">
@@ -91,7 +98,7 @@ async function download(format){
         </div>
       </section>
       <div v-if="can(CAP.EXPORT_PAYMENTS)" class="pr-download">
-        <button v-for="format in ['csv','pdf']" :key="format" :disabled="downloading" @click="download(format)"><Download :size="16"/> {{format==='pdf'?'PDF summary':'CSV entries'}}</button>
+        <button v-for="format in (payout?['pdf','detailed','csv']:['csv','pdf'])" :key="format" :disabled="downloading" @click="download(format)"><Download :size="16"/> {{format==='pdf'?'PDF summary':format==='detailed'?'Detailed PDF':'CSV entries'}}</button>
       </div>
       <p v-if="report.estimated" class="pr-note"><Clock3 :size="17"/>{{report.rows.length?'Reconstructed from past entries. Only the request total is confirmed.':'The original item list was not saved. Only the request total is confirmed.'}}</p>
       <template v-if="payout && (report.rows.length||!report.estimated)">
@@ -104,7 +111,7 @@ async function download(format){
         <input type="search" v-model="search" aria-label="Search transactions" placeholder="Search by entry #, type or date"/>
         <small role="status">{{entries.length?Math.min(limit,entries.length)+' of '+entries.length:'No matching transactions'}} · {{report.timezone}}</small>
         <button class="pr-entry" v-for="row in entries.slice(0,limit)" :key="row.entry" @click="emit('entry',row.entry)">
-          <span>{{row.label}}<small>#{{row.entry}} · {{row.date}}</small></span><b :class="{negative:row.amount<0}">{{money(row.amount)}}</b><ArrowUpRight :size="15"/>
+          <span>{{row.label}}<small>#{{row.entry}} · {{row.date}}<span v-if="row.reference"> · {{row.reference}}</span></small></span><b :class="{negative:row.amount<0}">{{money(row.amount)}}</b><ArrowUpRight :size="15"/>
         </button>
         <button v-if="entries.length>limit" @click="limit+=25">Show more</button>
       </details>
@@ -144,7 +151,7 @@ async function download(format){
 @media(max-width:420px){.pr-month-net{padding:12px 10px 4px}.pr-month{gap:4px}.pr-month input{padding:6px}}
 .pr-month-net strong{font-size:25px;font-variant-numeric:tabular-nums;letter-spacing:-.5px}
 .pr-month-net strong:not(.negative){color:var(--text)}
-.pr-download{margin:12px 0 18px}.pr small{font-size:12px}
+.pr-download{margin:12px 0 18px;flex-wrap:wrap}.pr .pr-download button{min-width:120px}.pr .pr-download svg{flex-shrink:0}.pr small{font-size:12px}
 .pr-status{display:flex;align-items:center;gap:10px;margin:10px 0 16px}
 .pr-status b{font-size:12px;padding:4px 8px;border-radius:6px;background:var(--info-bg);color:var(--info-ink)}
 .pr-status [data-stage=sent]{background:var(--positive-bg);color:var(--positive-ink)}

@@ -257,9 +257,13 @@ class BusinessWalletController extends Controller
     public function report(Request $r, int $id, ProviderWalletReport $reports)
     {
         $w = $this->wallet($r,$id);
-        $d = $r->validate(['month'=>'required_without:payout_id|date_format:Y-m','payout_id'=>'required_without:month|integer|min:1','format'=>'sometimes|in:pdf,csv']);
+        $d = $r->validate(['month'=>'required_without:payout_id|date_format:Y-m','payout_id'=>'required_without:month|integer|min:1','format'=>'sometimes|in:pdf,csv,detailed']);
         if (isset($d['format'])) abort_unless($r->user()->hasCapability(\App\Support\Capabilities::EXPORT_PAYMENTS),403);
         $payout = isset($d['payout_id']) ? $w->payouts()->findOrFail($d['payout_id']) : null;
+        if (($d['format']??null)==='detailed') {
+            abort_unless($payout,422,'Select a payout for a detailed report.');
+            return $reports->pdf($w,$payout,true)->download('wallet-'.$id.'-payout-'.$payout->id.'-detailed.pdf');
+        }
         $report = ($payout ? $reports->payout($w,$payout) : $reports->month($w,$d['month']))
             + ['currency'=>$w->currency,'timezone'=>$w->timezone,'wallet'=>$w->id];
         $name = 'wallet-'.$id.'-'.($payout ? 'payout-'.$payout->id : $d['month']);
@@ -271,9 +275,14 @@ class BusinessWalletController extends Controller
                 $out = fopen('php://output','w');
                 fputcsv($out,[$report['title'],$report['estimated']?'Reconstructed history':'Recorded statement'],',', '"', '');
                 fputcsv($out,['Entry','Date ('.$report['timezone'].')','Movement',$report['currency']],',','"','');
-                foreach ($report['rows'] as $row) fputcsv($out,[$row['entry'],$row['date'],$row['label'],number_format($row['amount']/100,2,'.','')],',','"','');
+                foreach ($report['rows'] as $row) fputcsv($out,[$row['entry'],$row['date'],$row['label'].(empty($row['reference'])?'':' · '.$row['reference']),number_format($row['amount']/100,2,'.','')],',','"','');
                 foreach ($report['adjustments'] as $label=>$value) fputcsv($out,['','',$label,number_format($value/100,2,'.','')],',','"','');
                 fputcsv($out,['','','Total',number_format($report['total']/100,2,'.','')],',','"','');
+                if ($t=$report['transfer'] ?? null) {
+                    // Transfer metadata is separate from the signed statement amounts.
+                    fputcsv($out,['Wise #'.$t['reference'],$t['status'],'Transfer fee / bank amount / returned ('.$report['currency'].')',''],',','"','');
+                    fputcsv($out,['','',implode(' / ',array_map(fn($n)=>number_format($n/100,2,'.',''),[$t['fee'],$t['target'],$t['returned']])),''],',','"','');
+                }
                 fclose($out);
             },$name.'.csv',['Content-Type'=>'text/csv']);
         }
@@ -393,6 +402,7 @@ class BusinessWalletController extends Controller
             abort_unless($p->status === 'pending', 409, 'Only pending requests can be cancelled.');
             abort_if($p->wiseTransfer()->whereNotNull('submitted_at')->exists(), 409, 'This payout is with Wise. Refresh its status; a submitted transfer cannot be cancelled as a manual request.');
             $p->update(['status' => 'cancelled', 'notes' => $d['notes']]);
+            \App\Services\PayoutNotifications::changed($p);
             AccountAdministration::audit($r, 'business.payout_cancelled', 'business', $p->wallet->business_id, ['payout_id' => $p->id, 'reason' => $d['notes']]);
         });
 

@@ -137,6 +137,20 @@ async function showEntryPayout(id){
     } catch (e) { error.value = e.message }
   }
 }
+// An inbox or email link must open only its own business, wallet and request.
+watch(()=>[route.query.report,route.query.business,route.query.wallet,businessId.value,walletId.value,detail.value],async ([id,bid,wid,b,w,loaded],old,onCleanup)=>{
+  if(!loaded || !/^\d+$/.test(String(id)) || bid!==b || wid!==w)return
+  let cancelled=false
+  onCleanup(()=>{cancelled=true})
+  try{
+    const payout=loaded.payouts?.find(p=>String(p.id)===id) ||
+       (await call('/admin/business-wallets/'+w+'/entries',{query:{payout_id:id}})).payouts.find(p=>String(p.id)===id)
+    if(cancelled)return
+    if(payout)report.value={payout}
+    else error.value='This payout is unavailable in this wallet.'
+    await router.replace({query:{...route.query,report:undefined}})
+  }catch(e){if(!cancelled)error.value=e.message}
+})
 const manualPending=computed(()=>admin.value&&review.value?.payout.status==='pending'&&!review.value?.can_use_wise&&!review.value?.wise)
 const bankLabels={holder:'Account holder',country:'Bank country',bank_name:'Bank',iban:'IBAN',account:'Account number',routing:'Routing / branch code',swift:'SWIFT / BIC'}
 </script>

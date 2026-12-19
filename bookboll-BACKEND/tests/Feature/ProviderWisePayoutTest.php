@@ -50,6 +50,61 @@ beforeEach(function () {
     });
 });
 
+it('routes each payout stage once, suppresses stale email and confirms only reconciled returns', function () {
+    $this->owner->forceFill(['email'=>'owner@example.com','email_verified_at'=>now(),'notification_preferences'=>['payout_pdf'=>true]])->save();
+    $rows = fn($event)=>DB::table('notification_deliveries')->where('source','payout')->where('event','payout_'.$event);
+    $publish = fn()=>\App\Services\PayoutNotifications::changed($this->payout);
+    $publish(); $publish();
+    expect($this->owner->notifications()->count())->toBe(1)
+        ->and($this->admin->notifications()->count())->toBe(1);
+    $q=providerQuote(); providerSubmit($q)->assertOk();
+    $approved=$rows('approved')->sole();
+    $notice=\App\Services\PayoutNotifications::resolve($approved);
+    expect($notice['body'])->toContain('Bank ending 5678','&report='.$this->payout->id)->not->toContain('12345678')
+        ->and($notice['pdf'])->toStartWith('%PDF');
+    $this->wiseState='outgoing_payment_sent';
+    providerRefresh()->assertOk();providerRefresh()->assertOk();
+    expect(\App\Services\PayoutNotifications::resolve($approved))->toBeNull()
+        ->and($rows('sent')->count())->toBe(1);
+    $this->wiseState='bounced_back';providerRefresh()->assertOk();
+    expect($rows('bounced')->count())->toBe(1)->and($rows('returned')->count())->toBe(0);
+    $this->wiseState='funds_refunded';$this->statement=providerReturnStatement();
+    providerRefresh()->assertOk();providerRefresh()->assertOk();
+    $returned=$rows('returned')->sole();
+    expect(\App\Services\PayoutNotifications::resolve($returned)['body'])->toContain('98.00 restored','2.00 remains');
+    $this->statement=providerReturnStatement(10000);providerRefresh()->assertOk();
+    expect($rows('returned')->count())->toBe(2)->and(\App\Services\PayoutNotifications::resolve($returned))->toBeNull();
+    $this->owner->update(['status'=>'inactive']);
+    expect(\App\Services\PayoutNotifications::resolve($rows('returned')->latest('id')->first()))->toBeNull();
+});
+
+it('sends readiness once per period and stops it if wallet conditions change',function(){
+    $this->payout->update(['status'=>'cancelled']);
+    $this->wallet->update(['bank_details'=>$this->bank,'auto_payout'=>true]);
+    $this->owner->forceFill(['email'=>'finance@example.com','notification_preferences'=>['payout_ready'=>true]])->save();
+    \App\Services\PayoutNotifications::scheduled($this->wallet);
+    \App\Services\PayoutNotifications::scheduled($this->wallet);
+    $row=DB::table('notification_deliveries')->where('event','payout_ready')->sole();
+    expect(\App\Services\PayoutNotifications::resolve($row)['body'])->toContain('AUD 100.00 cleared');
+    $this->wallet->update(['auto_payout'=>false]);
+    expect(\App\Services\PayoutNotifications::resolve($row))->toBeNull();
+});
+
+it('generates both payout PDFs from the snapshot and refuses mismatched totals',function(){
+    $service=app(\App\Services\ProviderWalletReport::class);
+    $snap=$service->snapshot($this->wallet,\Carbon\CarbonImmutable::now(),10000);
+    $this->payout->update(['statement_snapshot'=>$snap]);
+    $this->ledger->entry($this->wallet,'later-sale','opening',1234,now());
+    $path='/api/admin/business-wallets/'.$this->wallet->id.'/report?payout_id='.$this->payout->id;
+    $this->getJson($path)->assertOk()->assertJsonPath('data.total',10000)->assertJsonPath('data.estimated',false);
+    foreach(['pdf','detailed'] as $format){
+        $response=$this->get($path.'&format='.$format)->assertOk();
+        expect($response->getContent())->toStartWith('%PDF');
+    }
+    $this->payout->update(['amount_minor'=>9999]);
+    $this->getJson($path)->assertStatus(409);
+});
+
 function providerQuote() { return test()->postJson('/api/admin/business-payouts/'.test()->payout->id.'/wise/quote')->assertOk()->json('data.wise'); }
 function providerSubmit($q) { return test()->postJson('/api/admin/business-payouts/'.test()->payout->id.'/wise/submit',['confirmed'=>true,'fingerprint'=>$q['fingerprint']]); }
 it('reuses and verifies a previous recipient only for a matching wallet and bank snapshot', function () {
@@ -95,6 +150,7 @@ it('releases a confirmed unfunded Wise cancellation once and stops automatic ret
     $q=providerQuote(); providerSubmit($q)->assertOk(); $this->wiseState='incoming_payment_waiting';
     $this->statement=['query'=>['currency'=>'AUD','accountId'=>2],'transactions'=>[]];
     providerCancel()->assertOk()->assertJsonPath('data.wise.status','cancelled');
+    expect(DB::table('notification_deliveries')->where('event','payout_cancelled')->count())->toBe(1);
     providerRefresh()->assertOk();
     expect($this->payout->fresh()->status)->toBe('cancelled')->and(ProviderWiseTransfer::sole()->cancel_requested_by)->toBe($this->admin->id)
         ->and($this->ledger->balances($this->wallet)['available_minor'])->toBe(10000)

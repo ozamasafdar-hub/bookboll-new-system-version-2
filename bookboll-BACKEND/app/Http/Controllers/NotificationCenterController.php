@@ -46,8 +46,15 @@ class NotificationCenterController extends Controller
                 $emails['email_'.$event]=NotificationOutbox::EVENTS[$event];
             }
         }
+        $finance = [];
+        if ($biz && \App\Services\PayoutNotifications::provider($u)) {
+            $finance['payout_ready']='Ready for payout';
+            if ($biz->owner_id!=$u->id) $finance['payout_updates']='Payout status and bank updates';
+            if ($u->email_verified_at && $u->hasCapability(C::EXPORT_PAYMENTS)) $finance['payout_pdf']='Attach a PDF summary to payout emails';
+        }
         $values = [];
         foreach ($personal+$emails as $k=>$label) $values[$k]=(bool)($prefs[$k] ?? true);
+        foreach ($finance as $k=>$label) $values[$k]=(bool)($prefs[$k] ?? false);
         $people = [];
         if ($team) foreach (Team::members($biz) as $person) {
             $people[] = [
@@ -65,7 +72,7 @@ class NotificationCenterController extends Controller
         $preview = config('preview.enabled') || config('preview.workspace');
         return [
             'platform'=>$platform,'operations'=>$u->hasRole('super_admin') && !$support,'manage'=>$manage,'team'=>$team,'readOnly'=>$support,
-            'personal'=>$personal,'emails'=>$emails,'preferences'=>$values,'people'=>$people,
+            'personal'=>$personal,'emails'=>$emails,'finance'=>$finance,'preferences'=>$values,'people'=>$people,
             'routes'=>$team ? ($biz->notification_routes ?? []) : [],'channels'=>$channels,
             'history'=>$support ? [] : $history,'preview'=>(bool)$preview,
             'canTest'=>!$support && ($preview || ($u->email_verified_at && filter_var($u->email,FILTER_VALIDATE_EMAIL))),

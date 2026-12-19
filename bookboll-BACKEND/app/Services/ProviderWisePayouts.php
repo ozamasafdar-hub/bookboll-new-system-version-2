@@ -91,6 +91,7 @@ class ProviderWisePayouts
                     'description'=>'Wise sandbox pool opening balance — test funds only', 'metadata'=>['balance_id'=>$t->balance_id]]);
                 abort_unless(app(BookbollTreasury::class)->balances($pool)['available_minor'] >= $t->debit_minor, 409, 'The funds are reserved for other transfers.');
                 $t->update(['status'=>'processing', 'submitted_at'=>now(), 'history'=>[['status'=>'submitted','at'=>now()->toIso8601String()]]]);
+                PayoutNotifications::changed($p);
             });
         }
         try {
@@ -115,6 +116,7 @@ class ProviderWisePayouts
             if ($attempt) $this->wise->fundProvider($t->fresh());
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
             $t->fresh()->update(['last_error'=>$e->getMessage(), 'status'=>'needs_review']);
+            PayoutNotifications::changed($p);
             throw $e;
         }
         return $t->fresh();
@@ -179,6 +181,7 @@ class ProviderWisePayouts
             } elseif ($t->resolved_at) {
                 $next = $t->status;
             }
+            $notify = $next !== $t->status || $t->isDirty('returned_minor') || ($next==='return_pending' && $t->wise_status!==$status);
             if ($next !== $t->status) $t->history = [...($t->history ?? []), ['status'=>$next,'at'=>now()->toIso8601String()]];
             $message = match ($next) {
                 'return_pending' => $evidenceError ?: 'Wise stopped or returned this transfer. The wallet stays reserved or debited until the return is confirmed in the Wise balance statement.',
@@ -188,6 +191,7 @@ class ProviderWisePayouts
                 default => null,
             };
             $t->fill(['status'=>$next, 'wise_status'=>$status, 'synced_at'=>now(), 'last_error'=>$message])->save();
+            if ($notify) PayoutNotifications::changed($p);
             return $t->fresh();
         });
     }
@@ -215,6 +219,7 @@ class ProviderWisePayouts
             $t->update(['cancel_requested_at'=>$t->cancel_requested_at ?? now(),'cancel_requested_by'=>$actor,
                 'cancel_reason'=>$reason,'status'=>'cancellation_pending',
                 'history'=>[...($t->history ?? []),['status'=>'cancellation_requested','at'=>now()->toIso8601String(),'actor_id'=>$actor,'reason'=>$reason]]]);
+            PayoutNotifications::changed($t->payout);
         });
         try { $this->wise->cancelProvider($t->fresh()); }
         catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {

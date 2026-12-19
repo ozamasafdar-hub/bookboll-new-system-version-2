@@ -43,7 +43,7 @@ const cards=computed(()=>{
   return [
     {label:'Available for payout',icon:Wallet,amount:b.month_end_minor,action:'calculation',
       requestDate:schedule.value?.request_date,
-      hint:!props.bank.bank_last4?'Bank details required':!ready.value?'Automatic requests paused':schedule.value?.request_date?'':'Cleared funds'},
+      hint:props.overview?.next?.reason||(!props.bank.bank_last4?'Bank details required':!ready.value?'Automatic requests paused':schedule.value?.request_date?'':'Cleared funds')},
     {label:'Under process',icon:Clock3,amount:b.under_process_minor,action:'processing',
       hint:'View pending entries'},
     {label:props.needsAttention || b.available_minor<0 && b.awaiting_payout_minor>0?'Payout on hold':'In transfer',icon:Landmark,amount:b.awaiting_payout_minor,action:'pending',

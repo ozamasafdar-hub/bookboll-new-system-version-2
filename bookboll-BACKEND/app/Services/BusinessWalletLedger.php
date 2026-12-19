@@ -312,9 +312,11 @@ class BusinessWalletLedger
                 return null;
             }
 
-            return $w->payouts()->create(['cycle' => $cycle, 'amount_minor' => $amount, 'bank_snapshot' => $w->bank_details,
+            $payout = $w->payouts()->create(['cycle' => $cycle, 'amount_minor' => $amount, 'bank_snapshot' => $w->bank_details,
                 'period_start'=>$start, 'period_end'=>$end, 'automatic_period'=>$w->id.':'.$end,
                 'statement_snapshot'=>app(ProviderWalletReport::class)->snapshot($w, $cutoff, $amount, null, $start)]);
+            PayoutNotifications::changed($payout);
+            return $payout;
         });
     }
 
@@ -338,10 +340,12 @@ class BusinessWalletLedger
             $since = (int)$w->entries()->whereIn('type',['payout','payout_return'])->where('available_at','>',$cutoff->setTimezone(config('app.timezone')))->sum('amount_minor');
             $amount = min($this->balances($w,$cutoff)['available_minor']+$since,$this->balances($w)['available_minor']);
             abort_unless($amount>0,409,'There is no eligible balance for a replacement payout.');
-            return $w->payouts()->create(['cycle'=>$p->cycle,'amount_minor'=>$amount,'bank_snapshot'=>$w->bank_details,
+            $replacement = $w->payouts()->create(['cycle'=>$p->cycle,'amount_minor'=>$amount,'bank_snapshot'=>$w->bank_details,
                 'period_start'=>$p->period_start,'period_end'=>$p->period_end,
                 'statement_snapshot'=>app(ProviderWalletReport::class)->snapshot($w, $cutoff, $amount, null, $p->period_start),
                 'sandbox_only'=>$p->sandbox_only,'replacement_of'=>$p->id,'notes'=>'Replacement for request #'.$p->id.'. Awaiting approval.']);
+            PayoutNotifications::changed($replacement);
+            return $replacement;
         });
     }
 
@@ -366,6 +370,7 @@ class BusinessWalletLedger
             }
             $this->entry($w, 'payout:'.$p->id, 'payout', -$p->amount_minor, now(), ['payout_id' => $p->id, 'description' => 'Bank payout · '.$p->period_label, 'metadata' => ['paid_by' => $actor, 'notes' => $notes]]);
             $p->update(['status' => 'paid', 'paid_by' => $actor, 'paid_at' => now(), 'notes' => $notes, 'receipt_path' => $receipt]);
+            PayoutNotifications::changed($p);
 
             return $p->fresh();
         });

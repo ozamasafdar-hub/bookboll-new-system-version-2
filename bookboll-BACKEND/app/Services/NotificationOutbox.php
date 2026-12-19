@@ -26,7 +26,7 @@ final class NotificationOutbox
     private function record(string $event, string $source, int $id, string $revision, string $audience,
                             ?int $recipient, ?int $business, string $channel, int $due): string
     {
-        if (!isset(self::EVENTS[$event])) throw new \InvalidArgumentException('Unsupported notification');
+        if (!isset(self::EVENTS[$event]) && !isset(PayoutNotifications::TITLES[$event])) throw new \InvalidArgumentException('Unsupported notification');
         $key = hash('sha256', implode('|', [$event,$source,$id,$revision,$audience,$recipient,$business,$channel]));
         DB::table(self::TABLE)->insertOrIgnore([
             'dedupe_key'=>$key, 'event'=>$event, 'source'=>$source, 'source_id'=>$id,
@@ -35,6 +35,11 @@ final class NotificationOutbox
             'created_at'=>now(), 'updated_at'=>now(),
         ]);
         return $key;
+    }
+
+    public function payout(string $event,string $source,int $id,string $revision,int $recipient,int $business): void
+    {
+        $this->record($event,$source,$id,$revision,'provider',$recipient,$business,'email',now()->timestamp);
     }
 
     public function stageDocument(string $kind, int $id): int
@@ -95,6 +100,7 @@ final class NotificationOutbox
     /** Return only current authoritative data. Do not trust a serialized recipient, message or URL. */
     private function resolve(object $row): ?array
     {
+        if (isset(PayoutNotifications::TITLES[$row->event])) return PayoutNotifications::resolve($row);
         if (!isset(self::EVENTS[$row->event])) return null;
         if ($row->source === 'document') {
             $doc = CustomerDocument::find($row->source_id);

@@ -14,6 +14,15 @@ class NotificationTransport
     {
         if (config('preview.enabled') || config('preview.workspace')) return 'preview';
         try {
+            if (isset($context['payout'])) {
+                $sender = app(MarketingMailService::class)->senderFor(null,false);
+                if (isset($sender['error'])) return 'failed';
+                $sent = $sender['mailer']->raw($context['body'],function ($m) use ($sender,$context) {
+                    $m->to($context['recipient']->email)->from($sender['from_email'],$sender['from_name'])->subject($context['subject']);
+                    if ($context['pdf']) $m->attachData($context['pdf'],'payout-summary.pdf',['mime'=>'application/pdf']);
+                });
+                return $sent ? 'accepted' : 'uncertain';
+            }
             if (isset($context['doc'])) {
                 return app(DocumentDelivery::class)->send($context['doc']) ? 'accepted' : 'uncertain';
             }

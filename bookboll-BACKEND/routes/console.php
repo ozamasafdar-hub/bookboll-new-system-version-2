@@ -42,8 +42,14 @@ Schedule::command('wallet:release-holds --apply')->dailyAt('02:00');
 Artisan::command('business-wallets:month-end', function () {
     if (!\App\Services\BusinessWalletLedger::enabled()) return;
     $ledger=app(\App\Services\BusinessWalletLedger::class);
-    \App\Models\BusinessWallet::where('auto_payout',true)->whereNotNull('bank_details')->chunkById(200,function($wallets)use($ledger){
-        foreach($wallets as $wallet) $ledger->requestDue($wallet);
+    \App\Models\BusinessWallet::where('auto_payout',true)->chunkById(200,function($wallets)use($ledger){
+        foreach($wallets as $wallet) {
+            if ($wallet->bank_details) $ledger->requestDue($wallet);
+            // Preview runs this command every minute. Recheck upcoming notices hourly.
+            if (!\Illuminate\Support\Facades\Cache::add('payout-notice:'.$wallet->id,1,3600)) continue;
+            try { \App\Services\PayoutNotifications::scheduled($wallet); }
+            catch (\Throwable $e) { report($e); }
+        }
     });
 })->purpose('Create due provider payout requests for approval. No bank transfers.');
 Schedule::command('business-wallets:month-end')->hourlyAt(5)->withoutOverlapping();

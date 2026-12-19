@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { Bell, Users, History, Mail, SlidersHorizontal, LockKeyhole, ChevronDown, CalendarCheck,
+import { Landmark, FileText, Bell, Users, History, Mail, SlidersHorizontal, LockKeyhole, ChevronDown, CalendarCheck,
   CalendarClock, CalendarX, Clock, Receipt, Search, Check, MessageCircle, RotateCcw, Send, Inbox,
   CheckCheck, AlertTriangle, GraduationCap, Building2, ClipboardCheck } from 'lucide-vue-next'
 import { apiFetch } from '../lib/api.js'
@@ -17,7 +17,7 @@ const tab=ref('mine'), data=ref(null), loading=ref(true), busy=ref(false), error
 const prefs=ref({}), routes=ref({}), settings=ref({}), defaults=ref({}), saved=ref('')
 const expanded=ref(''), query=ref(''), audience=ref('client'), channel=ref('email')
 const copy=x=>JSON.parse(JSON.stringify(x))
-const icons={CalendarCheck,CalendarClock,CalendarX,Clock,Receipt,booking_new:CalendarCheck,booking_cancelled:CalendarX,
+const icons={payout_ready:Landmark,payout_updates:Landmark,payout_pdf:FileText,CalendarCheck,CalendarClock,CalendarX,Clock,Receipt,booking_new:CalendarCheck,booking_cancelled:CalendarX,
   payment_received:Receipt,member_new:GraduationCap,platform_approval:ClipboardCheck,platform_provider:Building2}
 const roles={owner:'Owner',facility_admin:'Manager',provider_supervisor:'Supervisor',staff:'Staff',provider_viewer:'Viewer',provider_admin:'Admin'}
 const status={pending:'Scheduled',checking:'Checking',sending:'Sending',accepted:'Accepted by sender',failed:'Failed',preview:'Preview only',retry:'Retry scheduled',uncertain:'Check delivery',suppressed:'Skipped'}
@@ -42,7 +42,7 @@ const roleList=computed(()=>[...new Set(data.value.people.map(p=>p.role))])
 const availableKeys=['customer_name','customer_first_name','business_name','venue','venue_address','listing','date','start_time','end_time','booking_code','players','amount','currency','deposit_amount','balance_due','payment_method','booking_link','cancel_link']
 const tokens=TEMPLATE_VARS.flatMap(g=>g.vars).filter(v=>availableKeys.includes(v.code.slice(1,-1)))
 const groups=computed(()=>[
-  ['Inbox',data.value.personal,Bell],['Email',data.value.emails,Mail]
+  ['Inbox',data.value.personal,Bell],['Payouts',data.value.finance||{},Landmark],['Email',data.value.emails,Mail]
 ].map(([name,list,icon])=>[name,Object.entries(list).filter(([,v])=>matches(v)),icon]).filter(([,list])=>list.length))
 function preview(key){
   const emailOnly=['booking_changed','booking_reminder'].includes(key)
@@ -103,7 +103,7 @@ async function sample(){
   } finally {busy.value=false}
 }
 const waiting=e=>data.value.channels[e] || !['booking_reminder','booking_changed'].includes(e)
-const muted=k=>prefs.value[{email_booking_confirmation:'booking_new',email_booking_cancelled:'booking_cancelled',email_payment_receipt:'payment_received'}[k]]===false
+const muted=k=>k==='payout_pdf' ? prefs.value.payout_updates===false : prefs.value[{email_booking_confirmation:'booking_new',email_booking_cancelled:'booking_cancelled',email_payment_receipt:'payment_received'}[k]]===false
 </script>
 
 <template>
@@ -137,9 +137,10 @@ const muted=k=>prefs.value[{email_booking_confirmation:'booking_new',email_booki
       <fieldset :disabled="busy||data.readOnly" v-if="tab==='mine'">
         <section class="panel" v-for="[title,rows,icon] in groups" :key="title">
           <h2><component :is="icon"/>{{ title }}</h2>
+          <p v-if="title==='Payouts'" class="finance-copy">{{data.finance.payout_updates?'Get updates in your inbox and by email.':'Owners always receive transfer updates.'}} Reports open securely in your wallet.</p>
           <label class="line pref" v-for="[key,label] in rows" :key="key">
             <span class="glyph"><component :is="icons[key]||Mail"/></span>
-            <span class="grow">{{label}}<small v-if="muted(key)">Turn on this inbox alert to receive email.</small></span>
+            <span class="grow">{{label}}<small v-if="muted(key)">{{key==='payout_pdf'?'Turn on payout updates first.':'Turn on this inbox alert to receive email.'}}</small></span>
             <input type="checkbox" role="switch" :aria-label="title+' · '+label" v-model="prefs[key]" :disabled="muted(key)">
           </label>
         </section>
@@ -210,6 +211,7 @@ const muted=k=>prefs.value[{email_booking_confirmation:'booking_new',email_booki
 .nc header,.nc nav,.tools,.line,.note,.savebar,.who,.picks,.person,.nc h2,.segment,.find,.nc button,.tag,.sample>b{display:flex;align-items:center;gap:10px}
 .nc header,.tools,.line,.who{justify-content:space-between}
 .nc h1{font-size:26px;letter-spacing:-.7px;margin:0}
+.finance-copy{margin:0 16px 12px;font-size:13px;color:var(--text-muted)}
 .nc h2{margin:0;padding:16px 20px;font-size:16px}
 .nc svg{width:17px;height:17px;flex:none}
 .nc button,summary{cursor:pointer;font:inherit;color:inherit;background:none;border:0}
