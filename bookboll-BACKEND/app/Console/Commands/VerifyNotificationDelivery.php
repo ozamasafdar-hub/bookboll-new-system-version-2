@@ -95,12 +95,66 @@ final class VerifyNotificationDelivery extends Command
             $outbox->attempt($cancel->value('id'));
             $check($cancel->value('state')==='preview','preview transport');
             $this->serviceChecks($b,$user,$v,$check);
+            self::eventChecks($check);
+            $this->info('Event notices passed. Private invitations, decisions, waitlist, reminder changes and cancellation verified.');
             $this->payoutChecks($business,$user,$check);
             $this->info('Notification delivery checks passed. Duplicate, schedule, retry, uncertain handoff, access, cancellation and outbound isolation verified.');
             return self::SUCCESS;
         } finally {
             DB::rollBack($level);
         }
+    }
+
+    public static function eventChecks(callable $check): void
+    {
+        $account=fn()=>User::withoutEvents(fn()=>User::forceCreate(['name'=>'Event QA','uuid'=>(string)Str::uuid(),
+            'email'=>'qa-'.Str::uuid().'@example.com','password'=>bcrypt(Str::random(40)),'status'=>'active']));
+        [$host,$player,$second,$waiting]=[$account(),$account(),$account(),$account()];
+        $g=\App\Models\HostedGame::forceCreate(['uuid'=>(string)Str::uuid(),'host_customer_id'=>$host->uuid,
+            'title'=>'Roster QA','sport'=>'Badminton','currency'=>'QAR','game_date'=>now()->addDays(4)->toDateString(),
+            'start_time'=>'10:00','end_time'=>'11:00','status'=>'open','max_players'=>2,'published_at'=>now(),
+            'payment_mode'=>'full_online','payment_model_version'=>2,'payment_policy'=>['online_minor'=>10000]]);
+        $links=app(\App\Services\GamePlayerLinks::class);
+        $inbox=fn($user)=>collect(\App\Services\EventNotices::inbox($user))->keyBy('event');
+        $row=fn($user,$event)=>DB::table(NotificationOutbox::TABLE)->where('recipient_id',$user->id)->where('event',$event);
+        $token=$links->settings($host,$g->uuid,['auto_approve'=>false])->getData(true)['data']['token'];
+        $check($links->preview($g->uuid,$token)->getStatusCode()===200,'signed out invitation');
+        $links->join($player,$g->uuid,$token,false);
+        $links->join($player,$g->uuid,$token,false);
+        $check($row($host,'event_request')->count()===1 && $inbox($host)['event_request']['action'],'one host action');
+        $check($inbox($player)->has('event_pending') && !$inbox($second)->count(),'player isolation');
+        $request=\App\Models\GameJoinRequest::where('game_id',$g->id)->firstOrFail();
+        $links->decide($host,$request,'accepted');
+        try {
+            $links->decide($host,$request,'accepted');
+            $check(false,'duplicate decision');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            $check($e->getStatusCode()===409,'duplicate approval rejected');
+        }
+        $check(!$inbox($host)->has('event_request') && $row($player,'event_confirmed')->count()===1,'approval closes action');
+        $delivery=$row($player,'event_confirmed')->first();
+        $check(!str_contains(json_encode(\App\Services\EventNotices::resolve($delivery)),$token),'private link omitted');
+        app(NotificationOutbox::class)->attempt($delivery->id);
+        $check($row($player,'event_confirmed')->value('state')==='preview','confirmation isolated');
+        $links->settings($host,$g->uuid,['auto_approve'=>true]);
+        $links->join($second,$g->uuid,$token,true);
+        $check($inbox($second)->has('event_confirmed') && $inbox($host)->has('event_joined'),'auto acceptance');
+        $g->update(['start_time'=>'10:30']);
+        $check($inbox($second)->has('event_changed') && $row($player,'event_reminder')->count()===2,'time change');
+        $check(!\App\Services\EventNotices::resolve($row($player,'event_reminder')->orderBy('id')->first()),'old reminder retired');
+        $wait=\App\Models\GameJoinRequest::create(['game_id'=>$g->id,'joiner_customer_id'=>$waiting->uuid,
+            'status'=>'waitlisted','joiner_name'=>'Waiting QA','payment_status'=>'awaiting_payment']);
+        $check($inbox($waiting)->has('event_waitlist'),'waitlist');
+        $links->decide($host,$request,'rejected');
+        app(\App\Services\EventJoinPaymentService::class)->promoteWaitlist($g->id);
+        $check($inbox($waiting)['event_offer']['action'] && $inbox($player)->has('event_removed'),'offer after removal');
+        $wait->refresh()->update(['seat_reserved_until'=>now()->subMinute()]);
+        $check(!$inbox($waiting)->has('event_offer'),'expired offer');
+        $wait->update(['status'=>'cancelled','refund_state'=>'waitlist_offer_expired']);
+        $check($inbox($waiting)->has('event_expired'),'expired notice');
+        $g->update(['status'=>'cancelled']);
+        $check($inbox($second)->has('event_cancelled') && $inbox($host)->has('event_cancelled')
+            && !$inbox($player)->has('event_cancelled') && !$inbox($waiting)->has('event_cancelled'),'cancellation recipients');
     }
 
     private function serviceChecks(Booking $fixture, User $user, Venue $venue, callable $check): void

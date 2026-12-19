@@ -107,7 +107,7 @@ class CustomerBookingCredit
         return min($basis,(int)round($basis*max(0,(int)($p->processor_adjustment['loss_minor']??0))/$gross));
     }
 
-    private function ready(Credit $credit): bool
+    public function ready(Credit $credit): bool
     {
         $decision = RefundDecisions::state($credit);
         if (!in_array($decision, [null, 'credit_accepted'], true)) return false;

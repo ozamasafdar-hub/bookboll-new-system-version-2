@@ -24,9 +24,12 @@ class AccountAdministration
 
     public static function audit(Request $request, string $action, string $resource, int $id, array $details): void
     {
-        AuditLog::create(['action' => $action, 'resource' => $resource, 'resource_id' => (string) $id,
+        $audit=AuditLog::create(['action' => $action, 'resource' => $resource, 'resource_id' => (string) $id,
             'actor_id' => $request->user()->id, 'actor_email' => $request->user()->email, 'timestamp' => now(),
             'ip_address' => $request->ip(), 'details' => json_encode($details)]);
+        if ($action==='account.access_updated' && $resource==='user') {
+            app(\App\Services\NotificationOutbox::class)->service('access_changed','team_access',$audit->id,'1',$id,null);
+        }
     }
 
     public static function history(string $resource, int $id)

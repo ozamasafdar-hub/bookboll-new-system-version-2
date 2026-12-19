@@ -16,9 +16,9 @@ class EventJoinPaymentService
 
     public static function uses(HostedGame $game): bool { return (int) $game->payment_model_version === 2; }
 
-    private function startsAt(HostedGame $game): Carbon
+    public function startsAt(HostedGame $game): Carbon
     {
-        $timezone = $game->location_id ? Venue::find($game->location_id)?->timezone_override : null;
+        $timezone = $game->location_id ? $game->eventVenue?->timezone_override : null;
         return Carbon::parse($game->game_date->format('Y-m-d').' '.$game->start_time, $timezone ?: config('app.timezone'));
     }
 
@@ -145,12 +145,6 @@ class EventJoinPaymentService
                 $tender=Payment::findOrFail($id);
                 $request->update(['payment_id'=>$id,'status'=>'accepted','payment_status'=>'paid','seat_reserved_until'=>null]);
                 app(CustomerBookingCredit::class)->grantEventCredit($tender,$game,$request,(int)$tender->financial_context['host_credit_minor'],$tender->currency);
-                DB::afterCommit(function () use ($game,$request,$user) {
-                    try {
-                        $user->notify(new \App\Notifications\HostedEvents\EventJoinConfirmedNotification($game,'instant'));
-                        User::where('uuid',$game->host_customer_id)->first()?->notify(new \App\Notifications\HostedEvents\EventRequestReceivedNotification($game,$request->joiner_name,true,(string)$request->joiner_message));
-                    } catch (\Throwable $e) { report($e); }
-                });
                 return [$game,$request,$tender];
             }
             return [$game, $request, $payment];
@@ -266,12 +260,6 @@ class EventJoinPaymentService
                     app(CustomerBookingCredit::class)->grantEventCredit($tender,$game,$request,(int)$tender->financial_context['host_credit_minor'],$tender->currency);
                 }
                 app(CustomerBookingCredit::class)->grantEventCredit($payment, $game, $request, (int) $payment->financial_context['host_credit_minor'], $payment->currency);
-                DB::afterCommit(function () use ($game, $request, $payment) {
-                    try {
-                        User::find($payment->user_id)?->notify(new \App\Notifications\HostedEvents\EventJoinConfirmedNotification($game, 'instant'));
-                        User::where('uuid', $game->host_customer_id)->first()?->notify(new \App\Notifications\HostedEvents\EventRequestReceivedNotification($game, $request->joiner_name, true, (string) $request->joiner_message));
-                    } catch (\Throwable $e) { report($e); }
-                });
             }
         });
     }
@@ -286,7 +274,7 @@ class EventJoinPaymentService
             $payment->update(['status' => 'cancelled']);
             if ($id=$payment->financial_context['booking_credit_tender_id']??null) app(CustomerBookingCredit::class)->returnPayments([$id],false);
             GameJoinRequest::whereKey($stored->settlement['event_join_request_id'])->where('payment_id', $payment->id)
-                ->update(['payment_status' => 'awaiting_payment', 'seat_reserved_until' => null]);
+                ->first()?->update(['payment_status' => 'awaiting_payment', 'seat_reserved_until' => null]);
             return GameJoinRequest::find($stored->settlement['event_join_request_id'])?->game_id;
         });
         if ($gameId) $this->promoteWaitlist($gameId);
@@ -406,11 +394,8 @@ class EventJoinPaymentService
                 if (!$user) continue;
                 try { $this->assertJoinable($game, $user); } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) { continue; }
                 $request->update(['status' => 'payment_pending', 'payment_status' => 'awaiting_payment', 'seat_reserved_until' => now()->addMinutes(30), 'payment_snapshot' => array_merge($request->payment_snapshot ?? [], ['waitlist_offer' => true])]);
-                DB::afterCommit(function () use ($user, $game, $request) {
-                    try { $user->notify(new \App\Notifications\HostedEvents\EventSpotAvailableNotification($game)); }
-                    catch (\Throwable $e) { report($e); }
-                    \App\Jobs\DeliverWaitlistWhatsapp::dispatch($request->id);
-                });
+                EventNotices::offer($request);
+                DB::afterCommit(fn () => \App\Jobs\DeliverWaitlistWhatsapp::dispatch($request->id));
                 if (--$remaining <= 0) break;
             }
         });

@@ -142,7 +142,8 @@ class ApprovalsDashboardService
                 $response = sendSuccess($decision === 'approved' ? 'Approved' : 'Changes requested');
             }
             $venue = ApprovalReview::venue($item);
-            DB::table('approval_decisions')->insert(['entity_type'=>$type,'entity_id'=>$id,'review_version'=>$data['review_version'],'decision'=>$decision,'actor_id'=>$request->user()->id,'venue_id'=>$venue?->id,'business_id'=>$item instanceof Business ? $item->id : $venue?->business_id,'reason'=>$data['admin_note'] ?? null,'reviewed'=>json_encode($reviewed),'created_at'=>now()]);
+            $decisionId=DB::table('approval_decisions')->insertGetId(['entity_type'=>$type,'entity_id'=>$id,'review_version'=>$data['review_version'],'decision'=>$decision,'actor_id'=>$request->user()->id,'venue_id'=>$venue?->id,'business_id'=>$item instanceof Business ? $item->id : $venue?->business_id,'reason'=>$data['admin_note'] ?? null,'reviewed'=>json_encode($reviewed),'created_at'=>now()]);
+            RequestNotices::decision($decisionId);
             return $response;
         });
     }

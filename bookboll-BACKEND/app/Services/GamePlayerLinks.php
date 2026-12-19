@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\{GameJoinRequest, HostedGame, User};
-use App\Notifications\HostedEvents\{EventJoinConfirmedNotification, EventJoinDeclinedNotification, EventRequestReceivedNotification};
 use Illuminate\Support\Facades\DB;
 
 final class GamePlayerLinks
@@ -94,12 +93,6 @@ final class GamePlayerLinks
                     'currency' => $game->currency, 'onlineDue' => 0, 'arrivalDue' => 0, 'platformFee' => 0, 'hostCredit' => 0,
                 ],
             ]);
-            DB::afterCommit(function () use ($game, $user, $auto) {
-                try {
-                    User::where('uuid', $game->host_customer_id)->first()?->notify(new EventRequestReceivedNotification($game, $user->name, $auto));
-                    if ($auto) $user->notify(new EventJoinConfirmedNotification($game, 'instant', true));
-                } catch (\Throwable $error) { report($error); }
-            });
             return $row;
         });
 
@@ -124,14 +117,7 @@ final class GamePlayerLinks
                 $this->checkRoom($game, $user);
             }
             $row->update(['status' => $status]);
-            DB::afterCommit(function () use ($game, $user, $confirmed, $status) {
-                if ($confirmed) $this->spots->promoteWaitlist($game->id);
-                try {
-                    $user?->notify($status === 'accepted'
-                        ? new EventJoinConfirmedNotification($game, 'accepted', true)
-                        : new EventJoinDeclinedNotification($game, $confirmed));
-                } catch (\Throwable $error) { report($error); }
-            });
+            if ($confirmed) DB::afterCommit(fn () => $this->spots->promoteWaitlist($game->id));
             return sendSuccess('Invitation updated', ['request' => app(CustomerGameService::class)->mapRequest($row)]);
         });
     }

@@ -436,7 +436,7 @@ class CustomerGameService
      */
     public function notificationFeed(User $user)
     {
-        $hosted = HostedGame::where('host_customer_id', $user->uuid)->get();
+        $hosted = HostedGame::with('eventVenue:id,timezone_override')->where('host_customer_id', $user->uuid)->get();
 
         $hostRequests = $hosted->isEmpty() ? collect() : GameJoinRequest::whereIn('game_id', $hosted->pluck('id'))
             ->whereIn('status', ['pending', 'accepted'])
@@ -446,7 +446,10 @@ class CustomerGameService
             ->whereIn('status', ['pending', 'accepted', 'rejected'])
             ->orderByDesc('created_at')->limit(60)->get();
 
-        $myGames = HostedGame::whereIn('id', $myRequests->pluck('game_id')->unique())->get();
+        $myGames = HostedGame::with('eventVenue:id,timezone_override')->whereIn('id', $myRequests->pluck('game_id')->unique())->get();
+
+        $byId=$hosted->concat($myGames)->keyBy('id');
+        foreach ($hostRequests->concat($myRequests) as $r) $r->setRelation('game',$byId->get($r->game_id));
 
         // Decided matches in tournaments I have a team in, so we can tell someone
         // they advanced or were knocked out.
@@ -457,6 +460,7 @@ class CustomerGameService
         return sendSuccess('Notification feed', [
             'eventReminders'=>(bool)($user->notification_preferences['event_reminders'] ?? true),
             'hostReminders'=>(bool)($user->notification_preferences['host_reminders'] ?? true),
+            'eventNotices' => EventNotices::inbox($user),
             'walletUpdates' => RefundNotifications::inbox($user),
             'refundRequests' => app(RefundDecisions::class)->pending($user),
             'dueMatches'   => $this->dueTournamentMatches($user)->getData(true)['data']['due'] ?? [],
@@ -483,6 +487,7 @@ class CustomerGameService
     protected function mapNotificationGame(HostedGame $g): array
     {
         return [
+            'requests_closed' => $g->request_deadline?->isPast() || ($g->game_date && EventJoinPaymentService::uses($g) && app(EventJoinPaymentService::class)->startsAt($g)->isPast()),
             'id'                => $g->uuid,
             'title'             => $g->title ?? '',
             'sport'             => $g->sport ?? '',
@@ -2228,7 +2233,7 @@ class CustomerGameService
             app(EventJoinPaymentService::class)->promoteWaitlist($game->id);
         }
 
-        if ($changed && $game->status !== 'cancelled') {
+        if ($changed && !EventJoinPaymentService::uses($game) && $game->status !== 'cancelled') {
             $fresh = $game->fresh();
             DB::afterCommit(fn () => $this->notifyParticipants($fresh, fn () => new EventUpdatedNotification($fresh, array_values($changed))));
         }
@@ -2269,7 +2274,7 @@ class CustomerGameService
         }
 
         // Without this the first anyone hears of a cancellation is turning up to it.
-        $this->notifyParticipants($game, fn () => new EventCancelledNotification($game));
+        if (!EventJoinPaymentService::uses($game)) $this->notifyParticipants($game, fn () => new EventCancelledNotification($game));
 
         return sendSuccess('Event cancelled', ['ok' => true, 'court_cancellation' => $courtCancellation]);
     }

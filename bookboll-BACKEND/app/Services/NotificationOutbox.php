@@ -26,7 +26,8 @@ final class NotificationOutbox
     private function record(string $event, string $source, int $id, string $revision, string $audience,
                             ?int $recipient, ?int $business, string $channel, int $due): string
     {
-        if (!isset(self::EVENTS[$event]) && !isset(ServiceNotices::TITLES[$event]) && !isset(PayoutNotifications::TITLES[$event]) && !isset(RefundNotifications::TITLES[$event])) throw new \InvalidArgumentException('Unsupported notification');
+        if (!isset(self::EVENTS[$event]) && !isset(ServiceNotices::TITLES[$event]) && !isset(PayoutNotifications::TITLES[$event]) && !isset(RefundNotifications::TITLES[$event])
+            && !isset(RequestNotices::TITLES[$event]) && !isset(EventNotices::TITLES[$event])) throw new \InvalidArgumentException('Unsupported notification');
         $key = hash('sha256', implode('|', [$event,$source,$id,$revision,$audience,$recipient,$business,$channel]));
         DB::table(self::TABLE)->insertOrIgnore([
             'dedupe_key'=>$key, 'event'=>$event, 'source'=>$source, 'source_id'=>$id,
@@ -112,6 +113,8 @@ final class NotificationOutbox
     /** Return only current authoritative data. Do not trust a serialized recipient, message or URL. */
     private function resolve(object $row): ?array
     {
+        if (isset(RequestNotices::TITLES[$row->event])) return RequestNotices::resolve($row);
+        if (isset(EventNotices::TITLES[$row->event])) return EventNotices::resolve($row);
         if (isset(RefundNotifications::TITLES[$row->event])) return RefundNotifications::resolve($row);
         if (isset(PayoutNotifications::TITLES[$row->event])) return PayoutNotifications::resolve($row);
         if (isset(ServiceNotices::TITLES[$row->event])) return ServiceNotices::resolve($row);

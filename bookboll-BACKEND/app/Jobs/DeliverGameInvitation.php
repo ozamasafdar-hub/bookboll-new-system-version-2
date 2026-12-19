@@ -19,14 +19,15 @@ class DeliverGameInvitation implements ShouldQueue, ShouldBeUnique {
         foreach (['email','whatsapp'] as $channel) {
             $r=DB::transaction(function() use($channel) {
                 $r=GameJoinRequest::lockForUpdate()->find($this->requestId);
-                if (!$r || !$r->host_added || !$r->invitation_token || $r->status!=='accepted' || !$r->game?->isPublished() || $r->game->status==='cancelled' || $r->game->moderation_status==='removed') return null;
+                if (!$r || !$r->host_added || $r->joiner_customer_id || $r->invitation_claimed_at || !$r->invitation_token || $r->status!=='accepted' || !$r->game?->isPublished() || $r->game->status==='cancelled' || $r->game->moderation_status==='removed'
+                    || !$r->game->game_date || app(\App\Services\EventJoinPaymentService::class)->startsAt($r->game)->isPast()) return null;
                 $states=$r->invitation_delivery ?? [];
                 if (($states[$channel]??'')!=='pending') return null;
-                $states[$channel]=config('preview.enabled')?'preview':'sending';
+                $states[$channel]=(config('preview.enabled') || config('preview.workspace'))?'preview':'sending';
                 $r->forceFill(['invitation_delivery'=>$states])->save();
                 return $r;
             });
-            if (!$r || config('preview.enabled')) continue;
+            if (!$r || (config('preview.enabled') || config('preview.workspace'))) continue;
             $url=rtrim(config('app.frontend_url'),'/').'/games/'.$r->game->uuid.'?invite='.urlencode($r->invitation_token);
             $status='sent';
             try {

@@ -49,6 +49,9 @@ beforeEach(function () {
     config(['database.default' => 'sqlite', 'database.connections.sqlite.database' => ':memory:', 'cache.default' => 'array', 'activitylog.enabled' => false,
         'payments.minimum_charge.QAR' => 2, 'app.timezone' => 'Asia/Qatar']);
     DB::purge('sqlite');
+    Schema::create('bookings', fn (Blueprint $t) => $t->id());
+    (require database_path('migrations/2026_12_19_000004_create_notification_deliveries.php'))->up();
+    Schema::drop('bookings');
     $this->events = Model::getEventDispatcher();
     Model::unsetEventDispatcher();
     Schema::create('bookboll_treasury_accounts', function (Blueprint $t) {
@@ -331,7 +334,7 @@ it('reserves an opened waitlist spot but never confirms it without payment', fun
     $this->service->cancelRequest($this->joiner, GameJoinRequest::first());
     expect($queued->refresh()->status)->toBe('payment_pending')->and($queued->payment_status)->toBe('awaiting_payment')
         ->and($queued->payment_id)->toBeNull()->and(Payment::count())->toBe(1);
-    Notification::assertSentTo(User::find(3), \App\Notifications\HostedEvents\EventSpotAvailableNotification::class);
+    expect(DB::table('notification_deliveries')->where('event','event_offer')->where('recipient_id',3)->count())->toBe(1);
 });
 
 it('expires unpaid waitlist offers once and offers the place to the next person without charging', function () {
@@ -349,7 +352,7 @@ it('expires unpaid waitlist offers once and offers the place to the next person 
     expect($offer->fresh()->status)->toBe('cancelled')->and(Payment::count())->toBe(1);
     $next = GameJoinRequest::where('joiner_customer_id','fourth-uuid')->first();
     expect($next->status)->toBe('payment_pending')->and($next->payment_id)->toBeNull()->and($next->payment_status)->toBe('awaiting_payment');
-    Notification::assertSentToTimes($fourth, \App\Notifications\HostedEvents\EventSpotAvailableNotification::class, 1);
+    expect(DB::table('notification_deliveries')->where('event','event_offer')->where('recipient_id',$fourth->id)->count())->toBe(1);
 });
 
 it('allows an unnamed placeholder and validates contacts when supplied', function () {

@@ -43,6 +43,11 @@ class NotificationFeedService
         $bookings=Booking::whereIn('id',$ids->pluck(0)->merge($payments->values()))->get()->keyBy('id');
         $rows=$rows->filter(function ($n,$i) use ($user,$restricted,$ids,$bookings,$payments) {
             $kind=$n->data['kind'] ?? '';
+            $link=$n->data['link']??'';
+            if (str_starts_with($link,'/approvals?')) {
+                parse_str(parse_url($link,PHP_URL_QUERY)??'',$args);
+                if (isset($args['review'])) return RequestNotices::pending($user,(string)($args['type']??''),(int)$args['review']);
+            }
             $cap=match($kind) {
                 'wallet'=>C::VIEW_WALLET,'payment'=>C::VIEW_PAYMENTS,'booking'=>C::VIEW_BOOKINGS,
                 'member'=>C::VIEW_SUBSCRIPTIONS,default=>null,

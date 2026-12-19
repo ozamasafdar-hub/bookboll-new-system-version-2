@@ -1563,7 +1563,7 @@ class ListingDashboardService
                 'info',
                 ($isNew ? 'New listing awaiting review — ' : 'Listing resubmitted for review — ').($listing->name ?: 'Untitled'),
                 $venueName,
-                '/approvals',
+                '/approvals?type=listing&review='.$listing->id,
                 $venue?->country_id ? (int) $venue->country_id : null,
             );
         } catch (\Throwable $e) {

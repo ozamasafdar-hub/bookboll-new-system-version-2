@@ -22,14 +22,15 @@ class DeliverWaitlistWhatsapp implements ShouldQueue, ShouldBeUnique
             $r=GameJoinRequest::lockForUpdate()->find($this->requestId);
             if (!$r || $r->status!=='payment_pending' || !$r->seat_reserved_until?->isFuture()
                 || empty($r->payment_snapshot['waitlist_offer']) || !$r->joiner_whatsapp
-                || $r->game?->status==='cancelled' || $r->game?->moderation_status==='removed') return null;
+                || !$r->game?->isPublished() || $r->payment_status!=='awaiting_payment' || $r->game->status==='cancelled' || $r->game?->moderation_status==='removed'
+                    || !$r->game->game_date || app(\App\Services\EventJoinPaymentService::class)->startsAt($r->game)->isPast()) return null;
             $states=$r->invitation_delivery??[];
             if (isset($states['whatsapp'])) return null;
-            $states['whatsapp']=config('preview.enabled')?'preview':'sending';
+            $states['whatsapp']=(config('preview.enabled') || config('preview.workspace'))?'preview':'sending';
             $r->update(['invitation_delivery'=>$states]);
             return $r;
         });
-        if (!$request || config('preview.enabled')) return;
+        if (!$request || (config('preview.enabled') || config('preview.workspace'))) return;
         $state='sent';
         try {
             $template=config('services.whatsapp.game_waitlist_template');

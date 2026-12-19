@@ -47,6 +47,10 @@ class AppServiceProvider extends ServiceProvider
         ClassSubscription::saved(\App\Services\ServiceNotices::memberSaved(...));
         \App\Models\MembershipCollection::saved(\App\Services\ServiceNotices::contractSaved(...));
         Payment::observe(PaymentObserver::class);
+        \App\Models\Venue::saved(fn ($venue) => \App\Services\RequestNotices::venue($venue));
+        \App\Models\GameJoinRequest::saved(fn ($r) => \App\Services\EventNotices::participant($r));
+        \App\Models\HostedGame::saved(fn ($game) => \App\Services\EventNotices::event($game));
+        \App\Models\CustomerBookingCredit::created(fn ($credit) => \App\Services\EventNotices::earned($credit));
         Payment::saved(function (Payment $payment) {
             if ($payment->status==='paid' && ($payment->wasRecentlyCreated || $payment->wasChanged('status'))) {
                 app(\App\Services\DocumentDelivery::class)->capture('payment',$payment->id);

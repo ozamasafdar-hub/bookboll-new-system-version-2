@@ -68,6 +68,14 @@ export async function loadNotifications(customerId) {
       unread:seen[id] !== update.event,
     })
   }
+  const events = feed?.eventNotices || []
+  for (const n of events) {
+    items.push({ id:n.id, reqId:n.id, kind:'event', status:n.event, ts:n.at, action:n.action,
+      text:n.title, detail:n.body, link:n.link, unread:seen[n.id] !== n.event })
+  }
+  // Older events may have no queued delivery. Retain their feed until a matching notice exists.
+  const covered = (id, ...types) => events.some(n => n.request === id && types.includes(n.event))
+  const reminded = g => events.some(n => n.game === g?.id && n.event === 'event_reminder')
   const mine = { error: !feed, data: feed?.hostedGames || [] }
   const today = new Date(); const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   const TODAY = ymd(today); const TMRW = ymd(new Date(today.getTime() + 864e5))
@@ -87,7 +95,7 @@ export async function loadNotifications(customerId) {
         })
       }
       // HOST: your event starts today/tomorrow — final heads-up.
-      if (feed.hostReminders !== false && g.status === 'open' && (g.game_date === TODAY || g.game_date === TMRW)) {
+      if (!reminded(g) && feed.hostReminders !== false && g.status === 'open' && (g.game_date === TODAY || g.game_date === TMRW)) {
         items.push({
           id: 'hs_' + g.id, kind: 'soon', reqId: 'hsoon_' + g.id, status: g.game_date,
           text: `Your event “${gameLabel(g)}” starts ${g.game_date === TODAY ? 'today' : 'tomorrow'} — check who's coming`,
@@ -102,7 +110,8 @@ export async function loadNotifications(customerId) {
       const rq = { data: (feed?.hostRequests || []).filter(r => ids.includes(r.game_id)) }
       for (const r of (rq.data || [])) {
         const g = byId[r.game_id]
-        if (r.status === 'pending') {
+        if (g?.status === 'cancelled' || g?.moderation_status === 'removed' || covered(r.id, 'event_joined', 'event_request')) continue
+        if (r.status === 'pending' && !g?.requests_closed) {
           items.push({
             id: 'h_' + r.id, kind: 'host', reqId: r.id, status: 'pending',
             text: `${r.joiner_name || 'Someone'} wants to join “${gameLabel(g)}”`,
@@ -174,7 +183,7 @@ export async function loadNotifications(customerId) {
 
     for (const r of reqs) {
       const g = byId[r.game_id]
-      if (['accepted', 'rejected'].includes(r.status)) {
+      if (g?.status !== 'cancelled' && !covered(r.id, 'event_confirmed','event_declined','event_removed','event_cancelled') && ['accepted', 'rejected'].includes(r.status)) {
         items.push({
           id: 'j_' + r.id, kind: 'joiner', reqId: r.id, status: r.status,
           text: r.status === 'accepted' ? `You're in for “${gameLabel(g)}”` : `Your request for “${gameLabel(g)}” wasn't accepted`,
@@ -182,7 +191,7 @@ export async function loadNotifications(customerId) {
         })
       }
       // Event I joined (or asked to) was CANCELLED by the host.
-      if (g?.status === 'cancelled' && r.status !== 'rejected') {
+      if (!covered(r.id, 'event_cancelled') && g?.status === 'cancelled' && r.status !== 'rejected') {
         items.push({
           id: 'cx_' + g.id + '_' + r.id, kind: 'cancelled', reqId: 'cx_' + g.id, status: 'cancelled',
           text: `“${gameLabel(g)}” was cancelled by the host`,
@@ -190,7 +199,7 @@ export async function loadNotifications(customerId) {
         })
       }
       // I'm in and it starts today/tomorrow — reminder.
-      if (feed.eventReminders !== false && r.status === 'accepted' && g?.status === 'open' && (g.game_date === TODAY || g.game_date === TMRW)) {
+      if (!reminded(g) && feed.eventReminders !== false && r.status === 'accepted' && g?.status === 'open' && (g.game_date === TODAY || g.game_date === TMRW)) {
         items.push({
           id: 'js_' + r.id, kind: 'soon', reqId: 'soon_' + r.id, status: g.game_date,
           text: `“${gameLabel(g)}” starts ${g.game_date === TODAY ? 'today' : 'tomorrow'} — see the details & directions`,

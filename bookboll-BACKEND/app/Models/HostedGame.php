@@ -119,6 +119,11 @@ class HostedGame extends Model
         return $this->published_at !== null;
     }
 
+    public function eventVenue(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(Venue::class, 'location_id');
+    }
+
     public function joinRequests(): HasMany
     {
         return $this->hasMany(GameJoinRequest::class, 'game_id');

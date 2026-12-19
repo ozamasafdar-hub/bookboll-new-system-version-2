@@ -5,7 +5,7 @@ namespace App\Services;
 use App\Models\{Business, BusinessMembership, User};
 use App\Support\{AccessScope, RoleGrantGuard};
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\{DB, Mail};
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -56,18 +56,10 @@ class BusinessTeamInviteService
             ]);
             if ($data['role'] === 'provider_admin') \App\Support\BusinessOwnership::initialize($business, $user);
             \App\Support\AccountAdministration::audit($request, 'business.member_invited', 'business', $business->id, ['user_id'=>$user->id,'role'=>$data['role'],'primary_owner_id'=>$business->owner_id]);
+            app(NotificationOutbox::class)->service('team_invite','team_access',$user->id,'1',$user->id,$business->id);
             return $user;
         });
-        // The invite contains no shared or generated password. The normal email
-        // verification/reset flow lets the new member choose their own password.
-        $delivery = 'preview';
-        if (!config('preview.workspace')) {
-            try {
-                $url = rtrim(config('app.admin_url', config('app.frontend_url', config('app.url'))), '/') . '/login';
-                Mail::raw("You have been invited to manage {$business->name} on Bookboll.\n\nOpen {$url}, choose Forgot password and enter {$user->email} to receive your setup code.\n\nYour access is limited to this business.", fn ($m) => $m->to($user->email)->subject("Join {$business->name} on Bookboll"));
-                $delivery = 'sent';
-            } catch (\Throwable $e) { report($e); $delivery = 'failed'; }
-        }
+        $delivery = config('preview.workspace') || config('preview.enabled') ? 'preview' : 'queued';
         return sendSuccess('Business team member created', ['user_id' => $user->id, 'business_id' => $business->id, 'delivery' => $delivery]);
     }
 }

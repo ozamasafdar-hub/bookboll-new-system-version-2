@@ -10,7 +10,7 @@ defineProps({ labeled: Boolean })
 const open = ref(false)
 const filter=ref('all')
 const visible=computed(()=>notifications.value.filter(n=>filter.value==='all'||(filter.value==='unread'?n.unread:
-  (n.kind==='refund' && n.action!==false)||(n.kind==='host'&&n.status==='pending')||n.status==='due')))
+  n.action===true || (n.kind==='refund' && n.action!==false)||(n.kind==='host'&&n.status==='pending')||n.status==='due')))
 let timer = null
 
 async function refresh() { await loadNotifications(customer.value?.id) }
@@ -68,8 +68,11 @@ function ago(ts) {
       </div>
 
       <router-link v-for="n in visible" :key="n.id" :to="n.link" class="nb-item" :class="{ unread: n.unread }" @click="markNoticeSeen(n); close()">
-        <span class="nb-ico" :class="n.kind === 'mod' ? 'warn' : (n.kind === 'host' ? 'host' : (n.status === 'accepted' ? 'good' : 'muted'))">
-          <Wallet v-if="n.kind === 'refund'" :size="15" />
+        <span class="nb-ico" :class="n.kind === 'event' ? (n.action ? 'attention' : 'event') : n.kind === 'mod' ? 'warn' : (n.kind === 'host' ? 'host' : (n.status === 'accepted' ? 'good' : 'muted'))">
+          <Wallet v-if="n.kind === 'refund' || n.status === 'event_earnings'" :size="15" />
+          <Clock v-else-if="['event_reminder','event_offer','event_payment'].includes(n.status)" :size="15" />
+          <Check v-else-if="['event_confirmed','event_joined'].includes(n.status)" :size="15" />
+          <Users v-else-if="n.kind === 'event'" :size="15" />
           <AlertTriangle v-else-if="n.kind === 'mod'" :size="15" />
           <Users v-else-if="n.kind === 'host'" :size="15" />
           <Check v-else-if="n.status === 'accepted'" :size="15" />
@@ -77,6 +80,7 @@ function ago(ts) {
         </span>
         <span class="nb-body">
           <span class="nb-text">{{ n.text }}</span>
+          <span v-if="n.detail" class="nb-detail">{{ n.detail }}</span>
           <span class="nb-time">{{ ago(n.ts) }}</span>
         </span>
         <span v-if="n.unread" class="nb-dot"></span>
@@ -102,6 +106,10 @@ function ago(ts) {
 .nb-item.unread { background: color-mix(in srgb, var(--brand) 8%, var(--surface, white)); }
 .nb-item.unread:hover { background: color-mix(in srgb, var(--brand) 18%, var(--surface, white)); }
 .nb-ico { width: 30px; height: 30px; flex-shrink: 0; border-radius: 9px; display: flex; align-items: center; justify-content: center; color: #fff; }
+.nb-ico.event { background: #2558be; }
+.nb-ico.attention { background: #a44a08; }
+.nb-body { min-width: 0; overflow-wrap: anywhere; }
+.nb-detail { display: block; font-size: 13px; line-height: 1.45; margin-top: 3px; color: var(--text-secondary, inherit); }
 .nb-ico.host { background: #059669; }
 .nb-ico.good { background: #16a34a; }
 .nb-ico.muted { background: #94a3b8; }
