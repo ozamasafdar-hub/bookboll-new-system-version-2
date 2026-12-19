@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\{Cache,Crypt,DB};
 final class PaymentExport extends ReportAccess
 {
     public const DEFAULTS = ['reference','date','bookings','membership','method','status','currency','amount','paid','provider','refunded','allocation','recipient','refund_id','delivery'];
-    public const NUMBERS = ['amount','paid','provider','pending','commission','gateway','net','fx','card','credit','returned','remaining','refunded','decision','base','tax','tax_returned','tax_net'];
+    public const NUMBERS = ['amount','paid','provider','pending','commission','gateway','net','fx','refund_fee','card','credit','returned','remaining','refunded','decision','base','tax','tax_returned','tax_net'];
     private array $batch = [];
     public bool $stage = false;
 
@@ -57,7 +57,7 @@ final class PaymentExport extends ReportAccess
             $groups['Amounts'] = ['amount'=>'Payment amount','paid'=>'Collected after refunds','card'=>'Card payment',
                 'credit'=>'Bookboll credit used','provider'=>'Provider share','pending'=>'Provider pending',
                 'commission'=>'Bookboll fees','gateway'=>'Gateway cost','payer'=>'Gateway fee payer',
-                'fx'=>'Exchange adjustment (AUD)','settlement'=>'Settlement currency'];
+                'fx'=>'Exchange adjustment (settlement currency)','refund_fee'=>'Refund fee (settlement currency)','settlement'=>'Settlement currency'];
             if ($this->internal()) $groups['Amounts']['net']='Bookboll net earnings';
             $groups['Refunds'] = ['returned'=>'Returned to card','remaining'=>'Remaining refund credit',
                 'decision'=>'Awaiting customer choice','refunded'=>'Total refunded','refund_for'=>'Refund origin'];
@@ -186,9 +186,9 @@ final class PaymentExport extends ReportAccess
             if ($account) $treasury = BookbollTreasuryEntry::where('account_id',$account)->whereIn('payment_id',$payments->keys())
                 ->get(['id','payment_id','booking_id','metadata'])->toBase()->groupBy('payment_id');
         }
-        $fx = in_array('fx',$columns) ? DB::table('stripe_reversal_movements')
+        $fx = array_intersect($columns,['fx','refund_fee']) ? DB::table('stripe_reversal_movements')
             ->whereIn('charge_id',$payments->pluck('charge_id')->filter()->unique())->whereNotNull('allocations')
-            ->get(['charge_id','allocations'])->groupBy('charge_id') : collect();
+            ->get(['id','charge_id','kind','currency','allocations'])->groupBy('charge_id') : collect();
         $rows = [];
         foreach ($ids as $id) {
             $info = $page[$id];
@@ -251,18 +251,35 @@ final class PaymentExport extends ReportAccess
         $tax = fn($key)=>$taxes->count() ? $major($taxes->sum($key)) : null;
         $refund = array_intersect($columns,['returned','remaining','decision','refunded','paid']) ? ReceiptRefundEvidence::summary($receipts) : null;
         $refunded = $major($refund['total_minor'] ?? null) ?? $entry['refunded_amount'] ?? 0;
-        $exchange = $receipts->filter(fn($p)=>!$provider || ($p->processing_cost['payer'] ?? '')==='provider')
-            ->sum(fn($p)=>$fx->get($p->charge_id,collect())->sum(fn($m)=>json_decode($m->allocations,true)[$p->id]['fx_minor'] ?? 0));
+        // Match the payment drawer. The wallet posts the net movement, which may include a refund fee.
+        $settlements = $receipts->pluck('processing_cost.settlement_currency')->filter()->unique();
+        $settlement = $settlements->count()===1 ? $settlements->first() : null;
+        $exchange = $fees = 0;
+        $feeKnown = false;
+        foreach ($receipts as $receipt) {
+            if (!$settlement || !$fx->has($receipt->charge_id) || !$receipt->processing_cost) continue;
+            if ($provider && ($receipt->processing_cost['payer'] ?? '')!=='provider') continue;
+            $components = PaymentCostDetails::components($receipt->processing_cost,[],
+                $fx[$receipt->charge_id]->map(fn($m)=>(array)$m)->all(),$receipt->id,$currency,$minor($receipt->amount));
+            foreach ($components as $cost) {
+                if (str_starts_with($cost['key'],'fx:')) $exchange -= $cost['settlement_amount_minor'];
+                if (str_starts_with($cost['key'],'refund-fee:') && isset($cost['settlement_amount_minor'])) {
+                    $fees += $cost['settlement_amount_minor'];
+                    $feeKnown = true;
+                }
+            }
+        }
         $row = ['card'=>$major($paid->whereIn('method',['online','card'])->sum(fn($r)=>$minor($r['amount']))),
             'credit'=>$major($paid->where('method','account_credit')->sum(fn($r)=>$minor($r['amount']))),
             'paid'=>$major(max(0,$paid->sum(fn($r)=>$minor($r['amount']))-$minor($refunded))),
             'provider'=>$provider ? $entry['net_amount'] : ($summary['provider_received'] ?? null),
             'pending'=>$provider ? $entry['pending_amount'] : ($summary['provider_pending'] ?? null),
             'commission'=>$entry['fee_amount'] ?? $summary['commission_fees'] ?? null,
-            'net'=>$summary['bookboll_net_received'] ?? $summary['bookboll_received'] ?? null,
+            'net'=>$items->contains('category','unclassified') ? null : ($summary['bookboll_net_received'] ?? $summary['bookboll_received'] ?? null),
             'gateway'=>$provider ? ($entry['processing_pending'] ? null : $entry['processing_amount']) : ($summary['bank_charges'] ?? null),
-            'payer'=>$costs->pluck('payer')->unique()->implode(' | '),'fx'=>Money::toMajor($exchange,'AUD'),
-            'settlement'=>$receipts->pluck('processing_cost.settlement_currency')->filter()->unique()->implode(' | ') ?: ($exchange ? 'AUD':null),
+            'payer'=>$costs->pluck('payer')->unique()->implode(' | '),'fx'=>$settlement ? Money::toMajor($exchange,$settlement) : null,
+            'refund_fee'=>$feeKnown ? Money::toMajor($fees,$settlement) : null,
+            'settlement'=>$settlements->implode(' | '),
             'returned'=>$major($refund['card_minor'] ?? null),'remaining'=>$major($refund['remaining_minor'] ?? null),
             'decision'=>$major($refund['decision_minor'] ?? null),'refunded'=>$refunded,'base'=>$tax('net_minor'),
             'tax'=>$tax('tax_minor'),'tax_returned'=>$tax('returned_minor'),

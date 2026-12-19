@@ -38,7 +38,7 @@ const ar = {
   'Fee rate (%)':'نسبة الرسوم (%)','Fee rule':'قاعدة الرسوم','Allocation amount':'قيمة الحصة',Amounts:'المبالغ','Payment amount':'مبلغ الدفعة',
   'Collected after refunds':'المحصل بعد الاستردادات','Card payment':'الدفع بالبطاقة','Bookboll credit used':'رصيد بوكبول المستخدم',
   'Provider share':'حصة مقدم الخدمة','Provider pending':'المعلق لمقدم الخدمة','Bookboll fees':'رسوم بوكبول','Gateway cost':'تكلفة بوابة الدفع',
-  'Gateway fee payer':'دافع رسوم البوابة','Exchange adjustment (AUD)':'تسوية الصرف (AUD)','Settlement currency':'عملة التسوية',
+  'Gateway fee payer':'دافع رسوم البوابة','Exchange adjustment (settlement currency)':'فرق الصرف بعملة التسوية','Refund fee (settlement currency)':'رسوم الاسترداد بعملة التسوية','Settlement currency':'عملة التسوية',
   'Bookboll net earnings':'صافي أرباح بوكبول','Returned to card':'المعاد للبطاقة','Remaining refund credit':'رصيد الاسترداد المتبقي',
   'Awaiting customer choice':'بانتظار قرار العميل','Total refunded':'إجمالي المسترد','Refund origin':'مصدر الاسترداد',
   'Discounted sale reference':'مرجع البيع المخفض','Original price per sale':'السعر الأصلي لكل عملية','Promotion per sale':'الخصم لكل عملية',
@@ -64,7 +64,7 @@ const groups = computed(()=>matchingGroups(options.value?.groups || {},search.va
 const labels = computed(()=>Object.assign({},...Object.values(options.value?.groups || {})))
 const columns = computed(()=>Object.keys(labels.value).filter(key=>fields.value.includes(key)))
 const chips = computed(()=>Object.entries(props.filters).filter(([k,v])=>
-  v!==undefined && v!==null && v!=='' && !['report_version','presentation','sort','sort_dir'].includes(k) && !(k==='date_basis' && v==='booking') && !(k==='record_view' && v==='latest')
+  v!==undefined && v!==null && v!=='' && !['report_version','presentation','sort','sort_dir'].includes(k) && !(k==='scope' && v==='all') && !(k==='date_basis' && v==='booking') && !(k==='record_view' && v==='latest')
 ).map(([k,v])=>[k.replaceAll('_',' '),String(v).replaceAll('_',' ').replaceAll(',',', ')]))
 const count = computed(()=>scope.value==='selected' ? ids.value.length : options.value?.count || 0)
 const preference = computed(()=>'bb.report.'+options.value.identity)

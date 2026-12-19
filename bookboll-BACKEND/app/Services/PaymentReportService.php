@@ -123,19 +123,45 @@ final class PaymentReportService
             return sendSuccess('Payments fetched',$data);
         }
         // Avoid deserializing the entire uncompressed payment history in the file cache.
-        $packed = PaymentReportCache::remember($scope, 'row-chunks', function () use ($query, $hasAllocations, $actor) {
+        $built = null;
+        $packed = PaymentReportCache::remember($scope, 'row-chunks-v2', function () use ($query, $hasAllocations, $actor, &$built) {
             $rows = [];
-            $query->toBase()->chunkById(\App\Support\PaymentReportBatch::SIZE, function ($batch) use (&$rows, $hasAllocations) {
+            $query->toBase()->chunkById(min(1500,\App\Support\PaymentReportBatch::SIZE), function ($batch) use (&$rows, $hasAllocations) {
                 foreach (\App\Support\PaymentReportBatch::rows($batch, $hasAllocations) as $row) $rows[] = $row;
             });
-            $rows = $this->withProcessorIdentity($actor, $rows);
-            $chunks = [];
-            foreach (array_chunk($rows,500) as $chunk) $chunks[] = gzcompress(serialize($chunk),1);
-            return $chunks;
+            $built = $this->withProcessorIdentity($actor, $rows);
+            unset($rows);
+            // Reuse column names for rows of the same shape. Otherwise PHP allocates
+            // a separate copy of every column name on every cache hit.
+            $shapes = $chunks = $page = [];
+            foreach ($built as $record) {
+                $columns = array_keys($record);
+                $shape = array_search($columns,$shapes,true);
+                if ($shape===false) {
+                    $shape = count($shapes);
+                    $shapes[] = $columns;
+                }
+                $page[] = [$shape,array_values($record)];
+                if (count($page)===500) {
+                    $chunks[] = gzcompress(serialize($page),1);
+                    $page = [];
+                }
+            }
+            if ($page) $chunks[] = gzcompress(serialize($page),1);
+            return [$shapes,$chunks];
         }, $request->boolean('refresh'));
-        $rows = [];
-        foreach ($packed as $chunk) array_push($rows,...unserialize(gzuncompress($chunk),['allowed_classes'=>false]));
-        unset($packed,$chunk);
+        // A cold request already has the normalized rows. Never deserialize them a second time.
+        $rows = $built ?? [];
+        if ($built===null) {
+            [$shapes,$chunks] = $packed;
+            foreach ($chunks as $chunk) {
+                foreach (unserialize(gzuncompress($chunk),['allowed_classes'=>false]) as [$shape,$values]) {
+                    $rows[] = array_combine($shapes[$shape],$values);
+                }
+            }
+        }
+        unset($packed,$built,$shapes,$chunks,$chunk,$values);
+        gc_collect_cycles();
         $creditReferences = [];
         array_push($rows, ...app(OfflineMembershipReport::class)->rows($actor, $creditReferences));
         $rows = array_map([\App\Support\BookbollFeeType::class, 'annotate'], $rows);
