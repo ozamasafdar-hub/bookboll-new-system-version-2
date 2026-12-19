@@ -25,6 +25,19 @@ beforeEach(function () {
     $this->venue = Venue::create(['name'=>'Stadium','currency_override'=>'QAR','status'=>'active']);
 });
 
+it('ties the two tenders for one booking back to their own receipts',function(){
+    $booking = Booking::create(['venue_id'=>$this->venue->id,'user_id'=>$this->customer->id,'date'=>'2026-12-10',
+        'start_time'=>'18:00','end_time'=>'19:00','subtotal'=>100,'total_price'=>100,'currency'=>'QAR',
+        'status'=>'confirmed','payment_status'=>'fully_paid','origin'=>'bookboll_web']);
+    foreach (['account_credit'=>40,'online'=>60] as $method=>$amount) {
+        $p = Payment::withoutEvents(fn()=>Payment::forceCreate(['booking_id'=>$booking->id,'user_id'=>$booking->user_id,
+            'type'=>'full','amount'=>$amount,'method'=>$method,'status'=>'paid','currency'=>'QAR','date'=>'2026-12-10',
+            'payment_id'=>uniqid(),'financial_context'=>['operator'=>'bookboll']]));
+    }
+    $csv = exportRegisterFile($this,$this->base,2,['booking_id','card','credit','amount']);
+    expect($csv)->toContain($booking->id.',60,0,60')->toContain($booking->id.',0,40,40');
+});
+
 it('exports a large register in independent pages without duplicating checkouts',function(){
     $rows = [];
     for ($i=0;$i<501;$i++) {
@@ -50,16 +63,21 @@ function exportRegisterFile($test,$path,$count,$columns,$filters=[])
 }
 
 it('keeps the checkout total on one row and permits allocation detail separately',function(){
+    $ids = [];
     foreach ([25,20] as $amount) {
         $b = Booking::create(['venue_id'=>$this->venue->id,'user_id'=>$this->customer->id,'date'=>'2026-12-10',
             'start_time'=>'18:00','end_time'=>'19:00','subtotal'=>100,'total_price'=>100,'currency'=>'QAR',
             'status'=>'confirmed','payment_status'=>'fully_paid','origin'=>'bookboll_web']);
         $p = Payment::withoutEvents(fn()=>Payment::create(['booking_id'=>$b->id,'user_id'=>$b->user_id,
             'type'=>'deposit','amount'=>$amount,'method'=>'online','status'=>'paid','currency'=>'QAR','date'=>'2026-12-10','payment_id'=>uniqid()]));
+        $ids[] = $p->id;
         $p->forceFill(['charge_id'=>'ch_group','payment_intent_id'=>'pi_group'])->saveQuietly();
     }
     $csv = exportRegisterFile($this,$this->base,1,null);
     expect($csv)->toContain('ch_group')->toContain('45');
+    $csv = exportRegisterFile($this,$this->base,1,['payments']);
+    $exported = explode(' | ',trim(explode("\n",$csv)[1],'"'));
+    expect($exported)->toEqualCanonicalizing(array_map('strval',$ids));
     $csv = exportRegisterFile($this,'/api/admin/payments/export/allocations/',2,['reference','amount']);
     expect($csv)->toContain('25')->toContain('20');
 });

@@ -97,7 +97,11 @@ final class PaymentExport extends ReportAccess
         $request = $this->request(['presentation'=>$this->layout==='fees' ? 'fees' : ($platform ? 'receipts':'payments'),
             'group_by'=>'stripe','page'=>1]+Arr::except($filters,['records_per_page','reward_export','refresh','export']));
         $keep = array_flip($wanted);
-        if ($this->layout==='refunds') foreach ($wanted as $id) $keep['parent:'.explode('|',$id,2)[0]]=true;
+        // A receipt group may contain a pipe. Strip only the two appended refund identifiers.
+        if ($this->layout==='refunds') foreach ($wanted as $id) {
+            $parent = implode('|',array_slice(explode('|',$id),0,-2));
+            $keep['parent:'.$parent] = true;
+        }
         $service = app(PaymentReportService::class);
         $parents = $service->dashboard($request,false,false,function($entry) use ($keep) {
             $parts = $this->parts($entry);
@@ -192,7 +196,7 @@ final class PaymentExport extends ReportAccess
             abort_unless(isset($this->batch[$parent]),409);
             [$entry,$parts] = $this->batch[$parent];
             $part = $parts[0] ?? $entry;
-            $receipts = $payments->only($info['sources']);
+            $receipts = $payments->only($info['sources'])->keyBy('id');
             $bookings = $receipts->pluck('booking')->filter()->unique('id');
             $items = collect($parts);
             $list = fn($items,$key)=>$items->pluck($key)->filter()->unique()->implode(' | ');
