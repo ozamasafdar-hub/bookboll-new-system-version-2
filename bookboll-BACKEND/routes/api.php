@@ -135,7 +135,12 @@ Route::get('marketplace/policies/{document}/{version?}', [\App\Http\Controllers\
 Route::get('documents/{id}/{until}/{signature}/{format?}',[\App\Http\Controllers\CustomerDocumentController::class,'show'])
     ->whereNumber('id')->whereNumber('until')->where('signature','[a-f0-9]{64}')->where('format','pdf')->middleware('throttle:60,1');
 
-Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::class])->group(function () {
+Route::middleware('auth:sanctum')->group(function () {
+    Route::match(['get','post'], 'customer/agreements', \App\Http\Controllers\PolicyAgreementController::class);
+    Route::match(['get','post'], 'business/agreements', \App\Http\Controllers\PolicyAgreementController::class);
+});
+
+Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::class, \App\Http\Middleware\RequirePolicyAgreement::class])->group(function () {
 
     Route::controller(\App\Http\Controllers\PlatformPolicyController::class)->prefix('admin/platform-policies/{document}')->group(function () {
         Route::get('/', 'editor');
@@ -986,7 +991,7 @@ Route::prefix('auth')->group(function () {
 
 Route::prefix('customer')->group(function () {
     Route::post('booking-payment-links/inspect', [\App\Services\BookingPaymentLinks::class, 'inspect'])->middleware('throttle:30,1');
-    Route::post('booking-payment-links/checkout', [\App\Services\BookingPaymentLinks::class, 'checkout'])->middleware('throttle:10,1');
+    Route::post('booking-payment-links/checkout', [\App\Services\BookingPaymentLinks::class, 'checkout'])->middleware('throttle:10,1')->middleware(\App\Http\Middleware\RequirePolicyAgreement::class);
     Route::post('booking-claims/inspect', [\App\Services\BookingClaimService::class, 'inspect'])->middleware('throttle:30,1');
     Route::post('booking-claims/claim', [\App\Services\BookingClaimService::class, 'claim'])->middleware('throttle:10,1');
 
@@ -1007,7 +1012,7 @@ Route::prefix('customer')->group(function () {
     Route::post('forgot-password', [UserController::class, 'customerForgotPassword'])->middleware('throttle:8,10')->name('customer.forgot-password');
     Route::post('reset-password', [UserController::class, 'customerResetPassword'])->middleware('throttle:10,10')->name('customer.reset-password');
 
-    Route::middleware(['auth:sanctum'])->group(function () {
+    Route::middleware(['auth:sanctum', \App\Http\Middleware\RequirePolicyAgreement::class])->group(function () {
         Route::get('preferences', [UserController::class, 'customerPreferences'])->name('customer.preferences');
         Route::post('preferences', [UserController::class, 'updatePreferences'])->name('customer.updatePreferences');
         Route::get('profile', [UserController::class, 'getCustomerProfile'])->name('customer.profile');
@@ -1174,7 +1179,7 @@ Route::prefix('marketplace')->name('marketplace.')->group(function () {
     Route::get('games/{uuid}', [CustomerGameController::class, 'show'])->name('games.show');
     Route::get('programs', [CustomerProgramController::class, 'index'])->name('programs.index');
     Route::get('programs/{uuid}', [CustomerProgramController::class, 'show'])->name('programs.show');
-    Route::middleware('auth:sanctum')->group(function () {
+    Route::middleware(['auth:sanctum', \App\Http\Middleware\RequirePolicyAgreement::class])->group(function () {
         Route::get('my-online-memberships', [\App\Http\Controllers\OnlineMembershipController::class, 'index'])
             ->middleware('throttle:30,1,membership-read:');
         Route::middleware('throttle:30,1,membership-management:')->group(function () {
@@ -1195,7 +1200,7 @@ Route::prefix('marketplace')->name('marketplace.')->group(function () {
 });
 Route::middleware('throttle:30,1,membership-public:')->group(function () {
     Route::get('membership-payment/{reference}', [\App\Http\Controllers\MembershipCollectionController::class, 'paymentDetails'])->whereUuid('reference');
-    Route::post('membership-payment/{reference}/checkout', [\App\Http\Controllers\MembershipCollectionController::class, 'paymentCheckout'])->whereUuid('reference');
+    Route::post('membership-payment/{reference}/checkout', [\App\Http\Controllers\MembershipCollectionController::class, 'paymentCheckout'])->whereUuid('reference')->middleware(\App\Http\Middleware\RequirePolicyAgreement::class);
     Route::get('membership-receipts/{reference}', [\App\Http\Controllers\MembershipCollectionController::class, 'receipt'])->whereUuid('reference');
     Route::get('membership-pay/{reference}', [\App\Http\Controllers\MembershipCollectionController::class, 'scan'])->whereUuid('reference');
 });
@@ -1217,7 +1222,7 @@ Route::post('newsletter/subscribe', [NewsletterController::class, 'subscribe'])-
 
 // Desk "Pay by QR" — public; the booking uuid in the link is the credential.
 Route::get('pay/{uuid}', [BookingPayLinkController::class, 'show'])->name('pay.show');
-Route::post('pay/{uuid}/checkout', [BookingPayLinkController::class, 'checkout'])->name('pay.checkout');
+Route::post('pay/{uuid}/checkout', [BookingPayLinkController::class, 'checkout'])->name('pay.checkout')->middleware(\App\Http\Middleware\RequirePolicyAgreement::class);
 
 /*
 | WhatsApp inbound webhook — Meta calls this, so it is public by necessity. The

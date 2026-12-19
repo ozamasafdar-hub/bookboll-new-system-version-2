@@ -1,6 +1,11 @@
 <script setup>
 const railwayWorkspace = import.meta.env.VITE_BOOKBOLL_WORKSPACE === 'true'
 import { onMounted } from 'vue'
+import PolicyAgreement from '../../shared/PolicyAgreement.vue'
+import { customer, customerSignOut } from './lib/customerSession.js'
+import { apiFetch, getCustomerToken } from './lib/api.js'
+import { isWhiteLabel } from './lib/brand.js'
+import { appLang } from './lib/autoTranslate.js'
 import CustomerLayout from './customer/CustomerLayout.vue'
 import ToastHost from './components/ToastHost.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
@@ -14,6 +19,9 @@ onMounted(() => {
 <template>
   <div v-if="railwayWorkspace" class="railway-workspace-notice" role="status">Railway workspace · Shared database copy · Real payments and messages disabled</div>
   <CustomerLayout />
+  <PolicyAgreement v-if="customer?.id && getCustomerToken()" :identity="customer.id"
+    :surface="isWhiteLabel?'provider_site':'marketplace'" :api="apiFetch" :locale="appLang"
+    :quiet="/\/(terms|privacy-policy)\/?$/.test($route.path)" @signout="customerSignOut" />
   <ToastHost />
   <ConfirmDialog />
   <InputDialog />

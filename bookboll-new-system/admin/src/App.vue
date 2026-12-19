@@ -18,6 +18,12 @@ import { appPromptContext, insideInstalledApp } from './lib/mobileApps.js'
 import { adminTheme, toggleAdminTheme } from './lib/adminTheme.js'
 import { authUser, signOut, needsAccountChoice } from './lib/auth.js'
 import AccountPicker from './pages/AccountPicker.vue'
+import PolicyAgreement from '../../shared/PolicyAgreement.vue'
+import { apiFetch as policyApi } from './lib/api.js'
+function openAgreements(){
+  accountOpen.value=false
+  window.dispatchEvent(new Event('bookboll-agreements'))
+}
 import ToastHost from './components/ToastHost.vue'
 import LanguageSwitcher from './components/LanguageSwitcher.vue'
 import AdminBell from './components/AdminBell.vue'
@@ -354,6 +360,7 @@ const initials = computed(() => {
                 <div class="acct-head-name" data-no-translate>{{ currentUser?.full_name || 'Super Admin' }}</div>
                 <div class="acct-head-role">{{ roleLabel[role] || role }}<span v-if="currentBusinessName"> · {{ currentBusinessName }}</span></div>
               </div>
+              <button v-if="isProviderScoped && !supportSession()" class="acct-item agreements-history" @click="openAgreements"><ScrollText :size="16"/>{{appLang==='ar'?'الاتفاقيات':'Agreements'}}</button>
               <a class="acct-item" target="_blank" rel="noopener" :href="businessBaseUrl()+'/terms'"><ScrollText :size="16"/>{{appLang==='ar'?'شروط مقدمي الخدمة':'Provider terms'}}</a>
               <a class="acct-item" target="_blank" rel="noopener" :href="webBaseUrl()+'/privacy-policy'"><ScrollText :size="16"/>{{appLang==='ar'?'الخصوصية':'Privacy policy'}}</a>
               <button class="acct-item" @click="accountOpen=false; handleSignOut()"><LogOut :size="16" /> Sign out</button>
@@ -374,6 +381,8 @@ const initials = computed(() => {
     <div v-if="sidebarOpen" class="overlay" @click="sidebarOpen=false"></div>
 
     <!-- Global feedback hosts (mounted once) -->
+    <PolicyAgreement v-if="authUser && currentUser && isProviderScoped && !needsAccountChoice && !supportSession()"
+      :identity="currentUser.id" :api="policyApi" surface="dashboard" :locale="appLang" @signout="handleSignOut" />
     <ToastHost />
     <ConfirmDialog />
     <Teleport to="body"><div :style="adminBrandVars"><UpgradeModal /></div></Teleport>

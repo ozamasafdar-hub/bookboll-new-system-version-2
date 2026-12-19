@@ -59,6 +59,9 @@ export async function apiFetch(path, { method = 'GET', body = null, token = null
 
     const json = res.data && typeof res.data === 'object' ? res.data : null
     const ok = res.status >= 200 && res.status < 300
+    if (res.status === 428 && json?.code === 'policy_required' && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('bookboll-policy-required', { detail: json.data?.document }))
+    }
 
     // The session was revoked while this tab was open. Every caller still gets
     // its normal {success:false} answer — the redirect is already on its way,

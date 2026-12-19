@@ -13,7 +13,8 @@ import PersonalPage from '../components/PersonalPage.vue'
 import CreditSummary from '../components/CreditSummary.vue'
 useSeo({ title: 'My account', noindex: true, path: '/account' })
 import BrandMark from '../../components/BrandMark.vue'
-import { Bell, Users, MessageCircle, User, Mail, LogOut, Trophy, Ticket, Sparkles, CalendarCheck, Dumbbell, Camera, Plus, X, ArrowRight, Loader, Check, Lock, Globe, Search, EyeOff } from 'lucide-vue-next'
+function openAgreements(){ window.dispatchEvent(new Event('bookboll-agreements')) }
+import { ScrollText, Bell, Users, MessageCircle, User, Mail, LogOut, Trophy, Ticket, Sparkles, CalendarCheck, Dumbbell, Camera, Plus, X, ArrowRight, Loader, Check, Lock, Globe, Search, EyeOff } from 'lucide-vue-next'
 
 const router = useRouter()
 const alerts=ref(null), host=ref(false), originalAlerts=ref(''), alertsError=ref('')
@@ -174,6 +175,7 @@ function signOut() { customerSignOut(); router.push('/') }
 
       <CreditSummary v-if="!isWhiteLabel" />
       <div class="acc-links">
+        <button type="button" class="acc-link agreements-history" @click="openAgreements"><ScrollText :size="20"/><span>Agreements</span></button>
         <a href="#preferences-section" class="acc-link"><Bell :size="20"/><span>Notifications</span></a>
         <router-link to="/my-bookings" class="acc-link"><CalendarCheck :size="20" /><span>My Bookings</span></router-link>
         <router-link to="/my-memberships" class="acc-link"><Dumbbell :size="20" /><span>My memberships</span></router-link>
