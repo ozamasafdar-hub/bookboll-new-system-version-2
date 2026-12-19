@@ -85,6 +85,7 @@ class MembershipCollectionController extends Controller
         $this->collections->expireDue($order);
         abort_unless($order->fresh()->status==='open',409,'This payment link has closed. Refresh the membership.');
 
+        \App\Services\ServiceNotices::memberLink($order);
         return sendSuccess('Payment link ready', [
             'url' => $order->channel==='dashboard' || ($order->terms['durable_link']??false) ? $this->collections->shareUrl($order) : $url,
             'fee_rate' => $order->terms['platform_fee']['rate'] ?? 10.0,

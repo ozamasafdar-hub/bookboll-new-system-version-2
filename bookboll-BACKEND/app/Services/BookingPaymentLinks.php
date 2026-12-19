@@ -76,6 +76,7 @@ class BookingPaymentLinks
                 'collection_ids'=>collect($collections)->pluck('id')->all(),'requires_account'=>$bookings->first()->user?->email==='walkin@bookboll.local',
                 'expires_at'=>now()->addDays(7),'cancel_after_minutes'=>$cancelAfter,'cancel_unpaid_at'=>$cancelAfter?now()->addMinutes($cancelAfter):null]);
             foreach($collections as $c) $c->update(['booking_payment_link_id'=>$link->id]);
+            ServiceNotices::bookingLink($link,$bookings->first());
             return $link;
         },3);
     }

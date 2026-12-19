@@ -94,12 +94,107 @@ final class VerifyNotificationDelivery extends Command
             $cancel = $rows('booking_cancelled');
             $outbox->attempt($cancel->value('id'));
             $check($cancel->value('state')==='preview','preview transport');
+            $this->serviceChecks($b,$user,$v,$check);
             $this->payoutChecks($business,$user,$check);
             $this->info('Notification delivery checks passed. Duplicate, schedule, retry, uncertain handoff, access, cancellation and outbound isolation verified.');
             return self::SUCCESS;
         } finally {
             DB::rollBack($level);
         }
+    }
+
+    private function serviceChecks(Booking $fixture, User $user, Venue $venue, callable $check): void
+    {
+        $out = app(NotificationOutbox::class);
+        $delivery = app(\App\Services\DocumentDelivery::class);
+        $rows = fn($source,$id,$event)=>DB::table(NotificationOutbox::TABLE)->where([
+            'source'=>$source,'source_id'=>$id,'event'=>$event,'channel'=>'email','audience'=>'client',
+        ]);
+        $run = function ($q,$expected='preview') use ($out,$check) {
+            $check($q->count()===1,'one '.$expected.' message');
+            $row = $q->first();
+            $out->attempt($row->id);
+            $check($q->value('state')===$expected,$row->event.' '.$expected);
+        };
+        $intent = 'pi_qa_'.Str::random(16);
+        foreach ([1,2] as $i) {
+            $b = $fixture->replicate(['uuid','booking_id','notification_revision']);
+            $b->uuid = (string)Str::uuid();
+            $b->booking_id='QA-'.Str::random(10);
+            $b->status='pending';
+            $b->save();
+            $request = $rows('booking',$b->id,'booking_requested');
+            $request->update(['due_at'=>now()->timestamp]);
+            if ($i===1) $run($request);
+            $b->update(['status'=>'confirmed']);
+            if ($i===2) $run($request,'suppressed');
+            $p = \App\Models\Payment::withoutEvents(fn()=>\App\Models\Payment::create([
+                'booking_id'=>$b->id,'user_id'=>$user->id,'currency'=>'QAR','date'=>now()->toDateString(),
+                'type'=>'deposit','amount'=>40,'status'=>'paid','method'=>'online','payment_intent_id'=>$intent,
+                'payment_id'=>'PAY-'.Str::random(12),
+            ]));
+            $delivery->prepare('payment',$p->id);
+            $delivery->prepare('payment',$p->id);
+            $check($rows('booking',$b->id,'booking_confirmation')->value('state')==='suppressed','confirmation bundled');
+            if ($i===1) $doc = \App\Models\CustomerDocument::where(['kind'=>'payment','source_id'=>$p->id])->firstOrFail();
+        }
+        $bundle = \App\Services\ReceiptNotices::content($doc);
+        $check(count($bundle['items'])===2 && str_contains($bundle['items'][0]['line'],'Balance due QAR 60.00'),'grouped deposit receipts');
+        $html = view('documents.email',$bundle+['doc'=>$doc,'d'=>$doc->snapshot,'url'=>$doc->link(),'notice'=>null])->render();
+        $check(substr_count($html,'/api/documents/')===2 && str_contains($html,'Bookings confirmed'),'linked email');
+        $run($rows('document',$doc->id,'payment_receipt'));
+        $later = $p->replicate(['payment_id','payment_intent_id']);
+        $later->forceFill(['payment_id'=>'PAY-'.Str::random(12),'method'=>'cash','amount'=>60,'type'=>'remaining','status'=>'pending']);
+        $later->saveQuietly();
+        $item = \App\Models\BookingOnlineCollection::create(['uuid'=>Str::uuid(),'booking_id'=>$b->id,'source_payment_id'=>$later->id,
+            'currency'=>'QAR','amount_minor'=>6000,'outstanding_minor'=>6000,'fee_minor'=>0,'fee_rate'=>0,'fee_source'=>'qa',
+            'context'=>[],'status'=>'offered','expires_at'=>now()->addDay()]);
+        $link = \App\Models\BookingPaymentLink::create(['actor_id'=>$user->id,'token_hash'=>hash('sha256',Str::random(32)),
+            'token_encrypted'=>encrypt(Str::random(32),false),'collection_ids'=>[$item->id],'status'=>'offered','expires_at'=>now()->addDay()]);
+        $item->update(['booking_payment_link_id'=>$link->id]);
+        \App\Services\ServiceNotices::bookingLink($link,$b);
+        $run($rows('booking_link',$link->id,'booking_payment'));
+        $later->status='paid';
+        $later->saveQuietly();
+        $delivery->prepare('payment',$later->id);
+        $cash = \App\Models\CustomerDocument::where(['kind'=>'payment','source_id'=>$later->id])->firstOrFail();
+        $check(\App\Services\ReceiptNotices::content($cash)['title']==='Booking receipt','separate collection');
+        $run($rows('document',$cash->id,'payment_receipt'));
+        $link->update(['expires_at'=>now()->subMinute()]);
+        $expired = $rows('booking_link',$link->id,'booking_link_expired');
+        $expired->update(['due_at'=>now()->timestamp]);
+        $run($expired,'suppressed');
+
+        $program = \App\Models\ClassProgram::create(['name'=>'QA membership','venue_id'=>$venue->id,'owner_user_id'=>(string)$user->id,
+            'mapped_owner_user_id'=>$user->id,'status'=>'active','currency'=>'QAR','monthly_price'=>100,'billing_interval'=>'monthly']);
+        $m = \App\Models\ProviderMember::create(['program_id'=>$program->id,'name'=>'Notification QA','email'=>$user->email,
+            'currency'=>'QAR','starts_on'=>today()->subMonth()->toDateString(),'created_at'=>now()->subWeek(),
+            'next_due_on'=>today('Asia/Qatar')->addDay()->toDateString(),'billing_interval'=>'monthly','agreed_fee'=>100,'status'=>'active','created_by'=>$user->id]);
+        $notice = fn($event)=>$rows('member_access',$m->id,'member_'.$event);
+        $run($notice('started'));
+        \App\Services\ServiceNotices::schedule($m);
+        \App\Services\ServiceNotices::schedule($m);
+        $check(str_contains(\App\Services\ServiceNotices::resolve($notice('renewal')->first())['body'],'Manual payment due'),'manual reminder');
+        $m->update(['status'=>'paused']);
+        $run($notice('renewal'),'suppressed');
+        $run($notice('paused'));
+        $m->update(['status'=>'active']);
+        $run($notice('restored'));
+        $contract = \App\Models\MembershipCollection::create(['reference'=>Str::uuid(),'member_id'=>$m->id,'customer_id'=>$user->id,
+            'program_id'=>$program->id,'title'=>$program->name,'channel'=>'marketplace','currency'=>'QAR','amount_minor'=>10000,
+            'interval'=>'monthly','terms'=>['sale_quote'=>['timezone'=>'Asia/Qatar']],'status'=>'subscribed',
+            'billing_state'=>['status'=>'trialing','period_end'=>now()->addDay()->timestamp]]);
+        $m->update(['automatic_contract_id'=>$contract->id]);
+        \App\Services\ServiceNotices::schedule($m);
+        $check(str_contains(\App\Services\ServiceNotices::resolve($notice('trial')->first())['body'],'Next automatic payment'),'automatic trial');
+        $run($notice('trial'));
+        $contract->update(['billing_state'=>['status'=>'past_due','latest_invoice'=>'in_qa']]);
+        $run($notice('failed'));
+        $contract->update(['billing_state'=>['status'=>'active','period_end'=>now()->addDay()->timestamp,'cancel_at'=>now()->addDay()->timestamp]]);
+        $run($notice('cancelling'));
+        $m->update(['status'=>'cancelled']);
+        $run($notice('cancelled'));
+        $this->info('Booking and membership notification checks passed. Linked receipts, balance, schedule, cancellation and recovery verified.');
     }
 
     /** Exercise the real state machine with deterministic sandbox responses.

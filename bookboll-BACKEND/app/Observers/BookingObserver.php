@@ -16,6 +16,11 @@ class BookingObserver
         if ($booking->status === BookingStatus::CONFIRMED) {
             $this->confirmed($booking);
         }
+        if ($booking->status === BookingStatus::PENDING && $booking->user_id && $booking->venue_id
+            && $booking->record_purpose !== \App\Support\BookingPurpose::SESSION) {
+            app(NotificationOutbox::class)->service('booking_requested','booking',$booking->id,'1',$booking->user_id,
+                app(\App\Services\NotificationAudience::class)->business($booking)?->id,now()->addMinutes(2)->timestamp);
+        }
         app(\App\Services\BusinessWalletLedger::class)->offline($booking);
         $booking->loadMissing(['listing:id,name', 'venue:id,name', 'user:id,name']);
 

@@ -12,7 +12,7 @@ class BookingCancelledUserNotification extends Notification
 {
     use Queueable;
 
-    public function __construct(public Booking $booking)
+    public function __construct(public Booking $booking, private bool $declined=false)
     {}
 
     public function via()
@@ -26,9 +26,9 @@ class BookingCancelledUserNotification extends Notification
         $booking = $this->booking;
 
         $mail = (new MailMessage)
-            ->subject('Your Booking Has Been Cancelled')
+            ->subject($this->declined ? 'Booking request declined' : 'Booking cancelled')
             ->greeting('Hi ' . $booking->user->name . ',')
-            ->line('We regret to inform you that your booking for ' . ($booking->listing?->name ?: 'your booking') . ' at ' . ($booking->venue?->name ?: 'the venue') . ' has been cancelled.')
+            ->line(($this->declined ? 'Your booking request for ' : 'Your booking for ') . ($booking->listing?->name ?: 'your booking') . ' at ' . ($booking->venue?->name ?: 'the venue') . ($this->declined ? ' was declined.' : ' was cancelled.'))
             ->line('Date: ' . BookingDate::labelOrUnknown($booking->date))
             ->line('Time: ' . BookingDate::rangeOrUnknown($booking->start_time, $booking->end_time))
             ->line('Cancel Reason: ' . ($booking->cancel_reason ?? 'N/A'));

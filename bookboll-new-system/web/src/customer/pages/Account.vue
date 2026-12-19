@@ -19,6 +19,7 @@ const router = useRouter()
 const alerts=ref(null), host=ref(false), originalAlerts=ref(''), alertsError=ref('')
 const choices=computed(()=>[
   ['booking_reminders','Booking reminders',CalendarCheck],
+  ['membership_reminders','Membership renewals and trials',Dumbbell],
   ...(brandShows('events')?[['event_reminders','Events I’m joining',Ticket],...(host.value?[['host_reminders','Events I’m hosting',Users]]:[])]:[]),
   ...(!isWhiteLabel?[['email','Unread messages by email',Mail],['whatsapp','Unread messages on WhatsApp',MessageCircle]]:[])
 ])

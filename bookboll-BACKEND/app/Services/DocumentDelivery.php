@@ -19,18 +19,20 @@ final class DocumentDelivery
         return $email;
     }
 
-    public function send(CustomerDocument $doc, bool $attach=false): bool
+    public function send(CustomerDocument $doc, bool $attach=false, ?array $bundle=null): bool
     {
         $to = $this->recipient($doc);
         abort_unless($to,422,'No customer email is on file for this document.');
         $d = $doc->snapshot;
         $url = $doc->link();
         $notice = $this->documents->status($doc);
-        $sent = Mail::send('documents.email',compact('doc','d','url','notice'),function ($mail) use ($doc,$to,$d,$attach) {
-            $mail->to($to)->subject('Bookboll · '.$d['title'].' · '.$doc->reference);
+        $title = $bundle['title'] ?? $d['title'];
+        $items = $bundle['items'] ?? [['receipt'=>$doc,'line'=>'']];
+        $sent = Mail::send('documents.email',compact('doc','d','url','notice','title','items'),function ($mail) use ($doc,$to,$title,$attach) {
+            $mail->to($to)->subject('Bookboll · '.$title.' · '.$doc->reference);
             if ($attach) $mail->attachData($this->documents->bytes($doc),$doc->reference.'.pdf',['mime'=>'application/pdf']);
         });
-        if ($sent) $doc->forceFill(['emailed_at'=>now()])->save();
+        if ($sent) foreach ($items as $item) $item['receipt']->forceFill(['emailed_at'=>now()])->save();
         return (bool)$sent;
     }
 
@@ -69,11 +71,11 @@ final class DocumentDelivery
             if (!$payment || $payment->status!=='paid' || !$this->documents->eligible($payment)) return;
             $doc = $this->documents->payment($payment);
         }
-        if (!$doc->wasRecentlyCreated) return;
+        if ($doc->emailed_at) return;
         $outbox = app(NotificationOutbox::class);
         if ($kind === 'payment' && $payment->booking) {
             $outbox->booking($payment->booking,'payment_receipt',$payment);
         }
-        if ($this->recipient($doc)) $outbox->document($doc);
+        if ($this->recipient($doc)) ReceiptNotices::stage($doc);
     }
 }

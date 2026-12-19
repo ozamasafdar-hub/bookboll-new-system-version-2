@@ -26,7 +26,7 @@ final class NotificationOutbox
     private function record(string $event, string $source, int $id, string $revision, string $audience,
                             ?int $recipient, ?int $business, string $channel, int $due): string
     {
-        if (!isset(self::EVENTS[$event]) && !isset(PayoutNotifications::TITLES[$event])) throw new \InvalidArgumentException('Unsupported notification');
+        if (!isset(self::EVENTS[$event]) && !isset(ServiceNotices::TITLES[$event]) && !isset(PayoutNotifications::TITLES[$event])) throw new \InvalidArgumentException('Unsupported notification');
         $key = hash('sha256', implode('|', [$event,$source,$id,$revision,$audience,$recipient,$business,$channel]));
         DB::table(self::TABLE)->insertOrIgnore([
             'dedupe_key'=>$key, 'event'=>$event, 'source'=>$source, 'source_id'=>$id,
@@ -35,6 +35,11 @@ final class NotificationOutbox
             'created_at'=>now(), 'updated_at'=>now(),
         ]);
         return $key;
+    }
+
+    public function service(string $event,string $source,int $id,string $revision,?int $customer,?int $business,?int $due=null): void
+    {
+        $this->record($event,$source,$id,$revision,'client',$customer,$business,'email',$due ?? now()->timestamp);
     }
 
     public function payout(string $event,string $source,int $id,string $revision,int $recipient,int $business): void
@@ -68,6 +73,8 @@ final class NotificationOutbox
         $revision = match ($event) {
             'booking_reminder' => (string)$start->timestamp,
             'booking_changed' => (string)$b->notification_revision,
+            'booking_cancelled' => $b->getRawOriginal('status')==='pending' && $b->cancelled_by
+                && (int)$b->cancelled_by!==(int)$b->user_id && !$b->hasPaidDeposit() ? 'declined':'1',
             default => '1',
         };
         $targets = [['client',$b->user_id]];
@@ -101,10 +108,11 @@ final class NotificationOutbox
     private function resolve(object $row): ?array
     {
         if (isset(PayoutNotifications::TITLES[$row->event])) return PayoutNotifications::resolve($row);
+        if (isset(ServiceNotices::TITLES[$row->event])) return ServiceNotices::resolve($row);
         if (!isset(self::EVENTS[$row->event])) return null;
         if ($row->source === 'document') {
             $doc = CustomerDocument::find($row->source_id);
-            return $doc && $this->audience->documentCurrent($doc,$row) ? compact('doc') : null;
+            return $doc && $this->audience->documentCurrent($doc,$row) ? ['doc'=>$doc,'bundle'=>ReceiptNotices::content($doc)] : null;
         }
         $payment = $row->source === 'payment' ? Payment::find($row->source_id) : null;
         if ($row->source === 'payment' && $payment?->status !== 'paid') return null;
@@ -118,7 +126,7 @@ final class NotificationOutbox
         if (!$this->audience->enabled($settings,$row->event,$row->audience,$row->channel)) return null;
         if ($row->audience==='provider' && ($row->channel==='email' ? !NotificationTeam::email($recipient,$row->event)
             : (int)$recipient->id !== (int)$business->owner_id)) return null;
-        if (!$payment && $b->status !== ($row->event === 'booking_cancelled' ? 'cancelled' : 'confirmed')) return null;
+        if (!$payment && $b->customer_status !== ($row->event === 'booking_cancelled' ? 'cancelled' : 'confirmed')) return null;
         if ($row->event === 'booking_changed' && $row->revision !== $b->notification_revision) return null;
         $start = $this->audience->start($b);
         if (!$payment && $row->event !== 'booking_cancelled' && (!$start || $start->timestamp <= now()->timestamp)) return null;

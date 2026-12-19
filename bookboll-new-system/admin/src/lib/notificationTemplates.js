@@ -213,6 +213,7 @@ export function builtinSettings(reviews = false) {
     }
   }
   return {
+    membership_notice_days: 3,
     remind_before_days: 1,
     events,
   }

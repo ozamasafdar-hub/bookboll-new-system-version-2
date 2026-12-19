@@ -38,6 +38,7 @@ class BookingConfirmedUserNotification extends Notification
             ->line('Date: ' . BookingDate::labelOrUnknown($this->booking->date))
             ->line('Time: ' . BookingDate::rangeOrUnknown($this->booking->start_time, $this->booking->end_time))
             ->line('Total: ' . bookingMoney($this->booking->total_price, $this->booking))
+            ->line('Balance due · ' . bookingMoney($this->booking->due_amount, $this->booking))
             ->line('Status: Confirmed');
 
         // What was paid, the way a bank or booking platform states it on a

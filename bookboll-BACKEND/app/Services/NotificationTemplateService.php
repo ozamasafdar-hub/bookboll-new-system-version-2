@@ -59,6 +59,7 @@ class NotificationTemplateService
         $data = $request->validate([
             'templates' => 'required|array',
             'templates.events' => 'sometimes|array',
+            'templates.membership_notice_days' => 'sometimes|integer|in:1,3,7',
             'templates.remind_before_days' => 'sometimes|numeric|in:0.125,0.5,1,2,3',
         ]);
 
@@ -109,6 +110,7 @@ class NotificationTemplateService
         $data = $request->validate([
             'templates' => 'required|array',
             'templates.events' => 'sometimes|array',
+            'templates.membership_notice_days' => 'sometimes|integer|in:1,3,7',
             'templates.remind_before_days' => 'sometimes|numeric|in:0.125,0.5,1,2,3',
         ]);
 

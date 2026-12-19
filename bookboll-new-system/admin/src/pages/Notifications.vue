@@ -37,6 +37,13 @@ const active=computed(()=>settings.value.events?.[expanded.value]?.[audience.val
 const baseline=computed(()=>defaults.value.events?.[expanded.value]?.[audience.value]?.[channel.value])
 const locked=(key)=>audience.value==='client' && channel.value==='email' && key!=='booking_reminder'
 const matches=text=>text.toLowerCase().includes(query.value.trim().toLowerCase())
+const guides=[
+  {key:'membership',label:'Memberships',icon:GraduationCap,desc:'Enrolment, trial and renewal reminders, payments and cancellations',
+    lines:[['Joining','Confirmation and a receipt when paid.'],['Renewals','The next automatic charge date or instructions for manual payment.'],['Payment issues','Failed payment and restored access.'],['Access','Pauses, scheduled cancellations and end dates.']]},
+  {key:'requests',label:'Requests and payment links',icon:CalendarClock,desc:'Pending bookings, payment deadlines and balance due',
+    lines:[['Booking requests','Customers see when a booking is still awaiting confirmation.'],['Payment links','Customers with an email on file get the link and any deadline.'],['Receipts','Payment at confirmation includes the receipt. Later payments get a separate receipt.']]}
+]
+const visibleGuides=computed(()=>tab.value==='messages'&&audience.value==='client' ? guides.filter(g=>matches([g.label,g.desc,...g.lines.flat()].join(' '))):[])
 const shown=computed(()=>events.filter(e=>matches(e.label+' '+e.desc)))
 const roleList=computed(()=>[...new Set(data.value.people.map(p=>p.role))])
 const availableKeys=['customer_name','customer_first_name','business_name','venue','venue_address','listing','date','start_time','end_time','booking_code','players','amount','currency','deposit_amount','balance_due','payment_method','booking_link','cancel_link']
@@ -152,7 +159,23 @@ const muted=k=>k==='payout_pdf' ? prefs.value.payout_updates===false : prefs.val
         <p v-else-if="audience==='provider'">Set email delivery for the team. WhatsApp goes to the owner only.</p>
         <p v-else>Bookboll sends required emails. Open a message to preview it or adjust optional alerts.</p>
         <div class="panel list">
-          <div v-if="!shown.length" class="empty">No matching notifications</div>
+          <div v-if="!shown.length&&!visibleGuides.length" class="empty">No matching notifications</div>
+          <article v-for="g in visibleGuides" :key="g.key" class="service-guide">
+            <button class="line trigger" :aria-expanded="expanded===g.key" @click="expanded=expanded===g.key?'':g.key">
+              <span class="glyph" :class="g.key"><component :is="g.icon"/></span>
+              <span class="grow"><b>{{g.label}}</b><small>{{g.desc}}</small></span>
+              <span class="tag"><Mail/>Email</span><ChevronDown class="chev"/>
+            </button>
+            <div class="expanded" v-if="expanded===g.key">
+              <label v-if="g.key==='membership'" class="line timing">Trial and renewal reminders
+                <select v-model.number="settings.membership_notice_days" :disabled="busy||data.readOnly">
+                  <option v-for="n in [1,3,7]" :key="n" :value="n">{{n}} day{{n===1?'':'s'}} before</option>
+                </select>
+              </label>
+              <small v-if="g.key==='membership'">9 am local time. Customers can turn off reminders in My account.</small>
+              <div v-for="[title,description] in g.lines" :key="title" class="guide-item"><b>{{title}}</b><small>{{description}}</small></div>
+            </div>
+          </article>
           <article v-for="ev in shown" :key="ev.key">
             <button class="line trigger" :aria-expanded="expanded===ev.key" @click="expanded=expanded===ev.key?'':ev.key;channel='email'">
               <span class="glyph" :class="ev.key"><component :is="icons[ev.icon]"/></span>
@@ -210,6 +233,10 @@ const muted=k=>k==='payout_pdf' ? prefs.value.payout_updates===false : prefs.val
 .nc{max-width:1050px;margin:0 auto;color:var(--text);padding-bottom:90px}
 .nc header,.nc nav,.tools,.line,.note,.savebar,.who,.picks,.person,.nc h2,.segment,.find,.nc button,.tag,.sample>b{display:flex;align-items:center;gap:10px}
 .nc header,.tools,.line,.who{justify-content:space-between}
+.service-guide .guide-item{margin-top:14px}
+.service-guide .timing{flex-wrap:wrap;padding:0;font-weight:600}
+.service-guide .glyph.membership{background:#e7f6ef;color:#086451}
+:global(.adm-dark) .nc .service-guide .glyph.membership{background:#153a37;color:#75dec2}
 .nc h1{font-size:26px;letter-spacing:-.7px;margin:0}
 .nc p.finance-copy{padding:0 16px;margin:0 0 12px;font-size:13px;color:var(--text-muted)}
 .nc h2{margin:0;padding:16px 20px;font-size:16px}

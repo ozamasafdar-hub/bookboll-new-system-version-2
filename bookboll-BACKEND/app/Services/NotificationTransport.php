@@ -14,6 +14,14 @@ class NotificationTransport
     {
         if (config('preview.enabled') || config('preview.workspace')) return 'preview';
         try {
+            if (isset($context['service'])) {
+                $sender = app(MarketingMailService::class)->senderFor(null,false);
+                if (isset($sender['error'])) return 'failed';
+                $sent = $sender['mailer']->raw($context['body'],function ($mail) use ($sender,$context) {
+                    $mail->to($context['to'])->from($sender['from_email'],$sender['from_name'])->subject($context['subject']);
+                });
+                return $sent ? 'accepted' : 'uncertain';
+            }
             if (isset($context['payout'])) {
                 $sender = app(MarketingMailService::class)->senderFor(null,false);
                 if (isset($sender['error'])) return 'failed';
@@ -24,14 +32,14 @@ class NotificationTransport
                 return $sent ? 'accepted' : 'uncertain';
             }
             if (isset($context['doc'])) {
-                return app(DocumentDelivery::class)->send($context['doc']) ? 'accepted' : 'uncertain';
+                return app(DocumentDelivery::class)->send($context['doc'],false,$context['bundle']) ? 'accepted' : 'uncertain';
             }
             $b = $context['b'];
             $user = $context['recipient'];
             if ($row->channel === 'email' && $row->audience === 'client' && $row->event !== 'booking_reminder') {
                 $notice = match ($row->event) {
                     'booking_confirmation'=>new BookingConfirmedUserNotification($b),
-                    'booking_cancelled'=>new BookingCancelledUserNotification($b),
+                    'booking_cancelled'=>new BookingCancelledUserNotification($b,$row->revision==='declined'),
                     'booking_changed'=>new BookingUpdatedUserNotification($b),
                 };
                 return app(MailChannel::class)->send($user,$notice) ? 'accepted' : 'uncertain';
@@ -85,6 +93,9 @@ class NotificationTransport
         $subject = $title.' · '.$vars['booking_code'];
         $body = $render($template['body'] ?? '');
         if ($body === '') $body = $render($title."\n[listing] · [venue]\n[date] · [start_time] – [end_time]\n[booking_code]");
+        if ($row->event==='booking_reminder' && $b->due_amount>0) {
+            $body .= "\nBalance due · ".$b->currency.' '.number_format($b->due_amount,2);
+        }
         if ($payment) $body .= "\n".$vars['currency'].' '.$payment->amount;
         if ($link && str_contains($body,$link)) $link = '';
         return [$subject,$body,$link];

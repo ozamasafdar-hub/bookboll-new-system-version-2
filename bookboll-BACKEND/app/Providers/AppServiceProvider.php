@@ -43,6 +43,9 @@ class AppServiceProvider extends ServiceProvider
         config(['dompdf.options.enable_font_subsetting'=>true]);
         Booking::observe(BookingObserver::class);
         ClassSubscription::observe(ClassSubscriptionObserver::class);
+        \App\Models\ProviderMember::saved(\App\Services\ServiceNotices::memberSaved(...));
+        ClassSubscription::saved(\App\Services\ServiceNotices::memberSaved(...));
+        \App\Models\MembershipCollection::saved(\App\Services\ServiceNotices::contractSaved(...));
         Payment::observe(PaymentObserver::class);
         Payment::saved(function (Payment $payment) {
             if ($payment->status==='paid' && ($payment->wasRecentlyCreated || $payment->wasChanged('status'))) {

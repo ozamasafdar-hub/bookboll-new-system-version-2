@@ -197,3 +197,32 @@ it('keeps explicit silent confirmations from older clients silent on replay', fu
     expect($result['data']['emailQueued'])->toBeFalse()
         ->and(($this->rows)()->value('state'))->toBe('suppressed');
 });
+
+it('applies the provider lead time at 9am locally and rechecks the customer preference at handoff',function(){
+    $this->travelTo(\Carbon\Carbon::parse('2027-01-09 08:59','Asia/Qatar'));
+    $this->biz->update(['notification_templates'=>['membership_notice_days'=>1]]);
+    $program = \App\Models\ClassProgram::create(['name'=>'QA club','venue_id'=>$this->venue->id,'owner_user_id'=>(string)$this->owner->id,
+        'mapped_owner_user_id'=>$this->owner->id,'status'=>'active','currency'=>'QAR','monthly_price'=>100,'billing_interval'=>'monthly']);
+    $m = \App\Models\ProviderMember::create(['program_id'=>$program->id,'name'=>'Member','email'=>$this->user->email,
+        'currency'=>'QAR','starts_on'=>'2026-12-10','created_at'=>now()->subMonth(),'next_due_on'=>'2027-01-10',
+        'billing_interval'=>'monthly','agreed_fee'=>100,'status'=>'active','created_by'=>$this->user->id]);
+    $rows=DB::table(NotificationOutbox::TABLE)->where('event','member_renewal')->where('source_id',$m->id);
+    \App\Services\ServiceNotices::scan();
+    expect($rows->count())->toBe(0);
+    $this->travel(1)->minutes();
+    \App\Services\ServiceNotices::scan();
+    \App\Services\ServiceNotices::scan();
+    expect($rows->count())->toBe(1);
+    $this->user->forceFill(['notification_preferences'=>['membership_reminders'=>false]])->save();
+    $this->outbox->attempt($rows->value('id'));
+    expect($rows->value('state'))->toBe('suppressed');
+    $m->update(['email'=>'different@example.com']);
+    $start=DB::table(NotificationOutbox::TABLE)->where('event','member_started')->where('source_id',$m->id);
+    $this->outbox->attempt($start->value('id'));
+    expect($start->value('state'))->toBe('suppressed');
+});
+
+it('uses the decline wording only when a provider cancels an unconfirmed request',function(){
+    $this->booking->update(['status'=>'cancelled','cancelled_by'=>$this->owner->id]);
+    expect(($this->rows)('booking_cancelled')->value('revision'))->toBe('declined');
+});
