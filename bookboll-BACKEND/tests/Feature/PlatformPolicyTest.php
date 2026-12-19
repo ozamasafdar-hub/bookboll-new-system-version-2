@@ -21,6 +21,27 @@ beforeEach(function () {
     $this->approve = ['revision'=>1,'rule_id'=>$item['rule_id'],'confirmed'=>true,'reviewed'=>true];
 });
 
+it('keeps default event settlement and explicit agreement notices consistent in both languages', function () {
+    $defaults = [];
+    foreach (['customer','provider','privacy'] as $document) {
+        $defaults[$document] = $this->getJson('/api/admin/platform-policies/'.$document)
+            ->assertOk()->json('data.draft.sections');
+    }
+
+    foreach (['en'=>'Accept and continue', 'ar'=>'الموافقة والمتابعة'] as $language=>$action) {
+        foreach (['customer','provider'] as $audience) {
+            $terms = $defaults[$audience];
+            expect($terms['events'][$language])->toContain('Wise')
+                ->toContain($language === 'en' ? 'credit' : 'رصيد')
+                ->not->toContain('own connected Stripe account', 'حسابه الخاص المرتبط بمنصة Stripe');
+            expect($terms['changes'][$language])->toContain($action);
+        }
+        expect($defaults['privacy']['changes'][$language])
+            ->toContain($language === 'en' ? 'No acceptance is required' : 'لا يلزم قبول')
+            ->not->toContain($action);
+    }
+});
+
 it('keeps drafts private and releases both languages at the UTC boundary', function () {
     $this->putJson($this->url,$this->payload)->assertOk();
     $this->getJson($this->public)->assertJsonPath('data.release',null);

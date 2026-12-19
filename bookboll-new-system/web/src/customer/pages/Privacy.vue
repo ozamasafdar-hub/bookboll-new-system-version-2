@@ -184,7 +184,8 @@ const SECTIONS = [
 
       <section id="changes">
         <h2>12. Updates &amp; contact</h2>
-        <p>This Privacy Policy may be updated occasionally. Continued use of the platform implies acceptance of the updated policy; material changes are announced on the site.</p>
+        <p v-if="$i18n.locale === 'ar'" data-no-translate>نعلن عن التغييرات الجوهرية في إشعار الخصوصية هذا على الموقع. يمكنك الاطلاع على الإشعار الحالي في أي وقت. لا يلزم قبول هذا الإشعار، ولا تؤثر تحديثاته في تفضيلاتك التسويقية. نطلب أي موافقة نحتاج إليها بشكل مستقل.</p>
+        <p v-else>We announce material changes to this privacy notice on the site. You can read the current notice at any time. No acceptance is required for this notice. Updates leave your marketing preferences unchanged. We ask separately for any consent we need.</p>
         <p>Questions, data requests or privacy concerns: <a href="mailto:support@bookboll.com">support@bookboll.com</a>.</p>
         <p class="pp-note">See also our <router-link to="/terms">Terms &amp; Conditions</router-link>.</p>
       </section>
