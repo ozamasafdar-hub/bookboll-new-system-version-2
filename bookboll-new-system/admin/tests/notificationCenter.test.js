@@ -44,6 +44,9 @@ test('Arabic delivery exports keep the same masked fields and preserve formula p
 
 test('every delivery title and category has an Arabic label',()=>{
   const ar=JSON.parse(readFileSync(new URL('../src/locales/notifications.ar.json',import.meta.url)))
+  for(const source of ['Document','Booking','Booking link','Payment','Member link','Member access','Subscription','Event host','Event player','Event credit','Payout','Payout schedule','Refund update','Credit return','Team access','Approval decision']){
+    assert.match(ar[source]||'',/\p{Script=Arabic}/u,source)
+  }
   for(const file of ['NotificationOutbox','ServiceNotices','EventNotices','PayoutNotifications','RequestNotices','RefundNotifications','DeliveryOperations']){
     const php=readFileSync(new URL('../../../bookboll-BACKEND/app/Services/'+file+'.php',import.meta.url),'utf8')
     const definitions=php.match(/public const (?:EVENTS|TITLES|LABELS)\s*=\s*\[([^\]]+)\]/)[1]

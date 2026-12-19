@@ -1,4 +1,6 @@
 <script setup>
+import { appLang } from './lib/autoTranslate.js'
+const navLabel = label => appLang.value === 'ar' && label === 'Notifications' ? 'الإشعارات' : label
 import BusinessSupportBanner from './components/BusinessSupportBanner.vue'
 import { supportSession } from './lib/businessSupport.js'
 import { ref, computed, defineAsyncComponent, onMounted, onUnmounted, nextTick, watch, provide } from 'vue'
@@ -258,7 +260,7 @@ const initials = computed(() => {
               <ChevronDown :size="15" class="rail-chevron" :class="{ expanded: expandedGroup === g.key }" />
             </button>
             <div v-if="!railCollapsed && expandedGroup === g.key" :id="'nav-' + g.key" class="rail-subnav">
-              <router-link v-for="item in g.items" :key="item.label" :to="{path:item.path,query:item.query}" active-class="" exact-active-class="" :class="{active:navItemActive(item)}">{{ item.label }}</router-link>
+              <router-link v-for="item in g.items" :key="item.label" :to="{path:item.path,query:item.query}" active-class="" exact-active-class="" :class="{active:navItemActive(item)}">{{ navLabel(item.label) }}</router-link>
             </div>
           </template>
         </div>
@@ -290,7 +292,7 @@ const initials = computed(() => {
               <component :is="g.icon" :size="20"/><span>{{g.label}}</span><ChevronDown :size="16" :class="{expanded:mobileExpandedGroup===g.key}"/>
             </button>
             <div v-if="mobileExpandedGroup===g.key" :id="'mobile-nav-'+g.key" class="drawer-subnav">
-              <router-link v-for="item in g.items" :key="item.label" :to="{path:item.path,query:item.query}" class="nav-item" active-class="" exact-active-class="" :class="{active:navItemActive(item)}" :aria-current="navItemActive(item)?'page':undefined" @click="sidebarOpen=false">{{ item.label }}</router-link>
+              <router-link v-for="item in g.items" :key="item.label" :to="{path:item.path,query:item.query}" class="nav-item" active-class="" exact-active-class="" :class="{active:navItemActive(item)}" :aria-current="navItemActive(item)?'page':undefined" @click="sidebarOpen=false">{{ navLabel(item.label) }}</router-link>
             </div>
           </div>
         </template>
@@ -314,9 +316,9 @@ const initials = computed(() => {
         <div class="breadcrumb">
           <template v-for="(c, i) in crumbs" :key="i">
             <ChevronRight v-if="i" :size="14" />
-            <router-link v-if="c.to && i < crumbs.length - 1" :to="c.to" class="crumb-link">{{ c.label }}</router-link>
-            <span v-else-if="i < crumbs.length - 1" class="crumb-dim">{{ c.label }}</span>
-            <span v-else class="crumb-cur">{{ c.label }}</span>
+            <router-link v-if="c.to && i < crumbs.length - 1" :to="c.to" class="crumb-link">{{ navLabel(c.label) }}</router-link>
+            <span v-else-if="i < crumbs.length - 1" class="crumb-dim">{{ navLabel(c.label) }}</span>
+            <span v-else class="crumb-cur">{{ navLabel(c.label) }}</span>
           </template>
         </div>
         <div class="top-actions">

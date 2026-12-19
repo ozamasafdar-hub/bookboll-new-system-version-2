@@ -369,7 +369,7 @@ it('tracks an unfunded provisional Wise price but blocks different amounts after
     $q=providerQuote(); providerSubmit($q)->assertOk();
     $this->wiseState='incoming_payment_waiting'; $this->reportedTarget=97;
     providerRefresh()->assertOk()->assertJsonPath('data.wise.status','awaiting_funding')->assertJsonPath('data.wise.target_minor',9800);
-    $this->wiseState='outgoing_payment_sent'; providerRefresh()->assertConflict();
+    $this->wiseState='outgoing_payment_sent'; providerRefresh()->assertConflict()->assertSee('recipient amount');
     expect($this->payout->fresh()->status)->toBe('pending')->and($this->wallet->entries()->where('type','payout')->count())->toBe(0);
     $this->reportedTarget=98; providerRefresh()->assertOk()->assertJsonPath('data.wise.status','sent');
 });
@@ -488,7 +488,7 @@ it('rejects unbalanced fees and wrong transfer evidence without touching the wal
     $this->badQuote=true; $this->postJson('/api/admin/business-payouts/'.$this->payout->id.'/wise/quote')->assertConflict();
     expect(ProviderWiseTransfer::count())->toBe(0);
     $this->badQuote=false; $q=providerQuote(); providerSubmit($q)->assertOk(); $this->wiseState='outgoing_payment_sent'; $this->wrongEvidence=true;
-    providerRefresh()->assertConflict();
+    providerRefresh()->assertConflict()->assertSee('(recipient)');
     expect($this->payout->fresh()->status)->toBe('pending')->and($this->ledger->balances($this->wallet)['balance_minor'])->toBe(10000);
 });
 
