@@ -97,7 +97,7 @@ Railway preview deployed `a57f03052b23740f64aa965cb2a017323071eb68`. Production 
 
 ## Batch 8 results · 20 December 2026
 
-See the [release checklist, deployment IDs, verification matrix and rollback guidance](ADMIN_RELEASE_CHECKS.md). Preview runs `532e46498a29` for admin, API and marketplace and `30d2cf52172f` for the business site.
+See the [release checklist, deployment IDs, verification matrix and rollback guidance](ADMIN_RELEASE_CHECKS.md). Preview runs `8c7e84ec1a70` for admin and API, `532e46498a29` for marketplace and `30d2cf52172f` for the business site.
 
 - Completed 45 Arabic policy sections. The earlier translation task is closed. Check the [English and Arabic drafts](https://bookboll-admin-preview.up.railway.app/platform-policies) before approving any wording. Saved drafts keep their own text.
 - Verified desktop, mobile, narrow screens, light and dark themes, Arabic reading direction, touch and keyboard use. Fixed provider terms dark mode, language menu contrast and timestamps in Arabic.

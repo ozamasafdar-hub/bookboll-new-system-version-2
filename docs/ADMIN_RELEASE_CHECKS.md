@@ -12,11 +12,11 @@
 
 ## Preview revisions
 
-Application branch `codex/payments-railway-preview`. Translation and test changes landed in `6104678396d8`. The date and dark-mode fix followed in `532e46498a29`. The final language-menu adjustment touched only the business site. Railway skipped the unchanged services for that last commit.
+Application branch `codex/payments-railway-preview`. Translation and test changes landed in `6104678396d8`. The date and dark-mode fix followed in `532e46498a29`. The business language menu changed in `30d2cf52172f`. Updating the test fixtures and documentation in `8c7e84ec1a70` triggered an admin redeploy with unchanged application code. The final admin check repeated the draft, access, balance and sign-in checks on that deployment.
 
 | Railway preview service | Running source | Deployment ID |
 |---|---|---|
-| [bookboll-admin](https://railway.com/project/b06ae313-6155-4840-8d56-eb85b129dea3/service/45ae9d65-41a7-4694-b2ad-4b3b5be119a7?environmentId=4e93ebf7-420e-4390-8c47-51cf198e98dd&id=b86a9984-2050-45fc-9197-55004d4e454a) | `532e46498a29` | `b86a9984-2050-45fc-9197-55004d4e454a` |
+| [bookboll-admin](https://railway.com/project/b06ae313-6155-4840-8d56-eb85b129dea3/service/45ae9d65-41a7-4694-b2ad-4b3b5be119a7?environmentId=4e93ebf7-420e-4390-8c47-51cf198e98dd&id=4f44bacf-cfa0-4af6-980a-c08db4cf94b6) | `8c7e84ec1a70` | `4f44bacf-cfa0-4af6-980a-c08db4cf94b6` |
 | [bookboll-marketplace](https://railway.com/project/b06ae313-6155-4840-8d56-eb85b129dea3/service/eaea175b-f4cf-4faa-bf2e-3c0d3966d692?environmentId=4e93ebf7-420e-4390-8c47-51cf198e98dd&id=173459fa-d4aa-490b-b8ea-3b171f59e235) | `532e46498a29` | `173459fa-d4aa-490b-b8ea-3b171f59e235` |
 | [bookboll-business](https://railway.com/project/b06ae313-6155-4840-8d56-eb85b129dea3/service/466bb8c9-adf2-40b5-963f-72518b02df43?environmentId=4e93ebf7-420e-4390-8c47-51cf198e98dd&id=9b54ab0f-9334-426d-bc2c-abf12aaa5c9d) | `30d2cf52172f` | `9b54ab0f-9334-426d-bc2c-abf12aaa5c9d` |
 
