@@ -13,7 +13,7 @@
 | 5 | Member register and Payments exports | Verified on Railway preview at `32875c99` |
 | 6 | Platform policy editor | Verified on Railway preview at `7d0a28d8` |
 | 7 | Versioned agreements at sign-in | Verified on Railway preview at `a57f0305` |
-| 8 | Complete preview checks and release evidence | Planned |
+| 8 | Complete preview checks and release evidence | [Preview verified, publication on hold](ADMIN_RELEASE_CHECKS.md) |
 
 ## Batch 1 results · 19 December 2026
 
@@ -86,7 +86,7 @@ Railway preview deployed `7d0a28d8646243e05a5bef033c9c6074a57e574e` for the edit
 
 ## Batch 7 results · 20 December 2026
 
-Railway preview deployed `a57f03052b23740f64aa965cb2a017323071eb68`. Production was untouched. Continue with **Batch 8 · Preview sign-off** when requested.
+Railway preview deployed `a57f03052b23740f64aa965cb2a017323071eb68`. Production was untouched.
 
 - The customer prompt covers [marketplace accounts](https://bookboll-marketplace-preview.up.railway.app/account) and branded provider sites. Open **Account settings → Agreements** to review an accepted version or resume after choosing **Not now**. Acceptance is per customer account across sites. A separate provider acceptance belongs to the business resolved by the authenticated dashboard session. Open the [dashboard](https://bookboll-admin-preview.up.railway.app/bookings) account menu and choose **Agreements**. Only a verified business owner can sign. Staff see that an owner needs to act.
 - Only effective customer and provider terms trigger a decision. Privacy notices and marketing permissions stay separate. The dialog shows the latest summary, earlier missed changes, the full version in English or Arabic, and links for support or sign-out. Change summaries display the text entered by the publisher, so include both languages in the summary where needed. The user can defer. New bookings, participation, membership purchases and protected business changes require the applicable version. Existing records, cancellation and refund routes remain accessible under their ordinary permissions.
@@ -94,6 +94,15 @@ Railway preview deployed `a57f03052b23740f64aa965cb2a017323071eb68`. Production 
 - Both frontend builds passed, along with 495 admin and 295 marketplace tests. The focused backend suite passed 35 tests with 278 assertions. Preview checks used authenticated test accounts and private rehearsal versions. They covered three concurrent submissions, stale versions, skipped summaries, a privacy-only release, separate customer and business decisions, owner approval, staff restrictions and branded site acceptance carrying over to the marketplace.
 - Chrome preview checks passed using both sign-in forms and fresh sessions after acceptance. For both customer and provider prompts the English matrix covered 390 and 1474 pixels in light and dark, and Arabic covered 320 pixels in dark and 1474 in light. Tested keyboard access, history, reading earlier versions, deferral, sign-out, a new version published while the prompt was open and first-visit location picker behavior. Final runs reported no layout overflow or page errors.
 - All test releases and linked agreements were removed. Available, processing, in-transfer and statement totals were unchanged. No general terms were published. Before a general rollout, complete the Arabic policy bodies, review both languages and publish the intended documents. No production deployment or approval is implied.
+
+## Batch 8 results · 20 December 2026
+
+See the [release checklist, deployment IDs, verification matrix and rollback guidance](ADMIN_RELEASE_CHECKS.md). Preview runs `532e46498a29` for admin, API and marketplace and `30d2cf52172f` for the business site.
+
+- Completed 45 Arabic policy sections. The earlier translation task is closed. Check the [English and Arabic drafts](https://bookboll-admin-preview.up.railway.app/platform-policies) before approving any wording. Saved drafts keep their own text.
+- Verified desktop, mobile, narrow screens, light and dark themes, Arabic reading direction, touch and keyboard use. Fixed provider terms dark mode, language menu contrast and timestamps in Arabic.
+- 795 frontend tests passed. All 3,302 backend cases passed across the full run and rerun of 17 affected suites. Test policy versions and associated agreements were removed. Wallet balances were unchanged.
+- **Hold publication** until the event payment wording and acceptance rules agree across both languages and all audiences. No general policy release or production change took place.
 
 ## Original investigation before Batch 1
 

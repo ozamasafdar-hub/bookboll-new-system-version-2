@@ -10,6 +10,9 @@ beforeEach(function () {
     // An in-memory schema keeps this cache test independent of shared MySQL.
     config(['database.default'=>'sqlite', 'database.connections.sqlite.database'=>':memory:', 'cache.default'=>'array']);
     DB::purge('sqlite');
+    // Completing a refund queues a receipt. Its migration also adds a booking revision.
+    Schema::create('bookings', fn (Blueprint $table) => $table->id());
+    (require database_path('migrations/2026_12_19_000004_create_notification_deliveries.php'))->up();
     Cache::flush();
     Http::preventStrayRequests();
     Schema::create('payment_refunds', function (Blueprint $table) {

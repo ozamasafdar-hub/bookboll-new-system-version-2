@@ -49,6 +49,8 @@ beforeEach(function () {
     config(['database.default' => 'sqlite', 'database.connections.sqlite.database' => ':memory:', 'cache.default' => 'array', 'activitylog.enabled' => false,
         'payments.minimum_charge.QAR' => 2, 'app.timezone' => 'Asia/Qatar']);
     DB::purge('sqlite');
+    (require database_path('migrations/2026_12_20_200000_create_platform_policies.php'))->up();
+    (require database_path('migrations/2026_12_20_210000_create_policy_agreements.php'))->up();
     Schema::create('bookings', fn (Blueprint $t) => $t->id());
     (require database_path('migrations/2026_12_19_000004_create_notification_deliveries.php'))->up();
     Schema::drop('bookings');
