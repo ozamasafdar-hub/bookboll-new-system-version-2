@@ -27,6 +27,23 @@ beforeEach(function () {
     $this->payload = ['scope'=>'filtered','expected'=>1,'format'=>'csv','columns'=>['customer','venue','resources','total','creator']];
 });
 
+it('links treasury receipts and credit use to their own bookings without counting a funding receipt twice',function(){
+    $source = reportBooking($this);
+    $use = reportBooking($this);
+    $payment = \App\Models\Payment::create(['booking_id'=>$source->id,'user_id'=>$source->user_id,'payment_id'=>'QA-'.Str::uuid(),
+        'status'=>'paid','method'=>'online','currency'=>'QAR','amount'=>100,'type'=>'full']);
+    $wallet = \App\Models\BookbollTreasuryAccount::firstOrCreate(['mode'=>'recorded']);
+    $entry = ['payment_id'=>$payment->id,'description'=>'QA','amount_minor'=>10];
+    $sale = $wallet->entries()->create($entry+['type'=>'wise_deposit_share','event_key'=>'test-sale']);
+    $spent = $wallet->entries()->create($entry+['type'=>'booking_credit_income','event_key'=>'test-spent','metadata'=>['booking_id'=>$use->id]]);
+    foreach ([[$source,$sale],[$use,$spent]] as [$booking,$expected]) {
+        $ticket = $this->postJson($this->base.'prepare',['scope'=>'selected','ids'=>[$booking->id],
+            'columns'=>['id','treasury','treasury_entries']]+$this->payload)->assertOk()->json('data');
+        $csv = $this->postJson($this->base.'download',$ticket)->assertOk()->streamedContent();
+        expect(trim($csv))->toEndWith($booking->id.','.$wallet->id.','.$expected->id);
+    }
+});
+
 function reportBooking($test, array $extra = []) {
     return Booking::create($extra + ['venue_id'=>$test->venue->id,'user_id'=>$test->customer->id,'date'=>'2026-12-10',
         'start_time'=>'18:00','end_time'=>'19:00','subtotal'=>100,'total_price'=>100,'currency'=>'QAR',

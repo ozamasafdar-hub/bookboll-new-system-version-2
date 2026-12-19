@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\{Business, BusinessWalletEntry, BookbollTreasuryEntry};
+use App\Models\{Business, BusinessWalletEntry, BookbollTreasuryAccount, BookbollTreasuryEntry};
 use App\Support\{AccessScope, BookingActivity, BookingPaymentSummary, BusinessSupport, Capabilities as C, ComplimentaryPlanExpiry, Money, ReceiptRefundEvidence, PremiumPlan, RoleGrantGuard};
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -113,10 +113,24 @@ final class BookingReport extends BookingService
             ? BusinessWalletEntry::whereIn('booking_id',$ids)
                 ->when(!$platform,fn($q)=>$q->whereHas('wallet',fn($w)=>$w->where('business_id',$businessId)))
                 ->get(['id','booking_id','wallet_id'])->groupBy('booking_id') : [];
-        $treasury = $platform && array_intersect($columns,['treasury','treasury_entries'])
-            ? BookbollTreasuryEntry::whereIn('booking_id',$ids)->get(['id','booking_id','account_id'])->groupBy('booking_id') : [];
-        $receipts = $platform && in_array('treasury_refs',$columns)
-            ? app(BookbollEarnings::class)->query()->withoutEagerLoads()->whereIn('booking_id',$ids)->get(['id','booking_id'])->groupBy('booking_id') : [];
+        $account = null;
+        $receipts = $treasury = [];
+        if ($platform && array_intersect($columns,['treasury','treasury_entries','treasury_refs'])) {
+            // Bookboll balance combines projected receipts with actual ledger entries.
+            // For credit reuse, the payment belongs to the funding booking, while the
+            // booking recorded on the entry identifies where the credit was spent.
+            $account = BookbollTreasuryAccount::where('mode','recorded')->value('id');
+            $receipts = app(BookbollEarnings::class)->query()->withoutEagerLoads()
+                ->whereIn('booking_id',$ids)->get(['id','booking_id'])->groupBy('booking_id');
+            $payments = $bookings->flatMap(fn($b)=>$b->payments)->pluck('booking_id','id');
+            if ($account) {
+                $treasury = BookbollTreasuryEntry::where('account_id',$account)
+                    ->where(fn($q)=>$q->whereIn('booking_id',$ids)->orWhereIn('metadata->booking_id',$ids)
+                        ->orWhereIn('payment_id',$payments->keys()))
+                    ->orderBy('id')->get(['id','booking_id','payment_id','metadata','account_id'])
+                    ->groupBy(fn($entry)=>$entry->booking_id ?? $entry->metadata['booking_id'] ?? $payments[$entry->payment_id] ?? null);
+            }
+        }
         $join = fn($items,$field)=>$items->pluck($field)->filter()->unique()->implode(' | ');
         $items = fn($list)=>$list->map(fn($v)=>$v->name.' × '.($v->pivot->quantity ?? 1))->implode(' | ');
         $result = [];
@@ -165,8 +179,10 @@ final class BookingReport extends BookingService
                         ($b->payments->isEmpty() ? ($b->payment_status==='fully_paid' ? $b->total_price : 0) : null),
                     'refund'=>$refund ? Money::toMajor($refund,$b->currency) : ($b->refunded_amount ?? 0),
                     'wallet'=>$join($entries[$id] ?? collect(),'wallet_id'),'entries'=>$join($entries[$id] ?? collect(),'id'),
-                    'treasury_refs'=>($receipts[$id] ?? collect())->map(fn($p)=>'payment:'.$p->id)->implode(' | '),
-                    'treasury'=>$join($treasury[$id] ?? collect(),'account_id'),'treasury_entries'=>$join($treasury[$id] ?? collect(),'id'),
+                    'treasury_refs'=>($receipts[$id] ?? collect())->map(fn($p)=>'payment:'.$p->id)
+                        ->concat(($treasury[$id] ?? collect())->map(fn($e)=>'entry:'.$e->id))->implode(' | '),
+                    'treasury'=>isset($receipts[$id]) || isset($treasury[$id]) ? $account : null,
+                    'treasury_entries'=>$join($treasury[$id] ?? collect(),'id'),
                 ];
             }
             $result[] = array_map(fn($field)=>$row[$field] ?? null,$columns);
