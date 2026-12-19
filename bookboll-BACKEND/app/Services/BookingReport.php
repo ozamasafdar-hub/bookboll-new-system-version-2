@@ -33,7 +33,7 @@ final class BookingReport extends BookingService
     {
         $u = auth()->user();
         $groups = [
-            'Booking'=>['reference'=>'Booking reference','id'=>'Booking ID','status'=>'Booking status','purpose'=>'Booking type',
+            'Booking'=>['reference'=>'Booking reference','id'=>'Booking ID','status'=>'Booking status','kind'=>'Booking type','purpose'=>'Record purpose',
                 'creator'=>'Booked by','channel'=>'Creation channel','players'=>'Players'],
             'Date and time'=>['date'=>'Booking date','start'=>'Start time','end'=>'End time','zone'=>'Time zone',
                 'created_date'=>'Creation date','created_time'=>'Creation time'],
@@ -50,8 +50,10 @@ final class BookingReport extends BookingService
             if ($u->hasCapability(C::EXPORT_PAYMENTS)) {
                 $groups['Payment'] += ['payments'=>'Payment IDs','payment_refs'=>'Payment references'];
                 if (isset($groups['Customer'])) $groups['Payment']['payer'] = 'Payer account IDs';
-                if ($u->hasCapability(C::VIEW_WALLET) && !AccessScope::pinnedVenueIds($u)
-                    && !AccessScope::pinnedListingIds($u) && !AccessScope::pinnedProgramIds($u)) {
+                // Owners can have legacy venue pivots. Honour the effective scope used by the wallets.
+                $wholeWallet = AccessScope::isPlatform($u) ? AccessScope::isGlobal($u) :
+                    (!AccessScope::pinnedVenueIds($u) && !AccessScope::pinnedListingIds($u) && !AccessScope::pinnedProgramIds($u));
+                if ($wholeWallet && $u->hasCapability(C::VIEW_WALLET)) {
                     $groups['Wallets'] = ['wallet'=>'Provider wallet IDs','entries'=>'Provider wallet entry IDs'];
                     if (AccessScope::isPlatform($u) && AccessScope::isGlobal($u)
                         && in_array(RoleGrantGuard::primaryTeamRole($u),['super_admin','admin','country_admin'],true)) {
@@ -100,13 +102,13 @@ final class BookingReport extends BookingService
             $this->applyDashboardScope($financial,false);
             $readable = array_flip($financial->reorder()->select('bookings.id')->toBase()->pluck('id')->all());
         }
-        $batch->with(['venue:id,name,timezone_override']);
+        $batch->with(['venue:id,name,timezone_override,business_id,operator_type']);
         if (in_array('resources',$columns)) $batch->with('resourcesAllocated');
         if (array_intersect($columns,['extras','extras_total'])) $batch->with('addOns');
         if (in_array('refund',$columns)) $batch->with('payments.paymentRefund');
         $bookings = $batch->selectRaw(BookingActivity::statusSql().' as effective_status')->get()->keyBy('id');
         abort_unless(count($ids) === count($bookings),409,'Bookings changed. Refresh and try again.');
-        $names = Business::whereIn('id',$bookings->pluck('financial_context.business_id')->filter()->unique())->pluck('name','id');
+        $names = Business::whereIn('id',$bookings->pluck('financial_context.business_id')->merge($bookings->pluck('venue.business_id'))->filter()->unique())->pluck('name','id');
         $entries = array_intersect($columns,['wallet','entries'])
             ? BusinessWalletEntry::whereIn('booking_id',$ids)
                 ->when(!$platform,fn($q)=>$q->whereHas('wallet',fn($w)=>$w->where('business_id',$businessId)))
@@ -124,7 +126,9 @@ final class BookingReport extends BookingService
             $created = $b->created_at?->copy()->setTimezone($zone);
             $ctx = $b->creation_context ?? [];
             $row = [
-                'reference'=>$b->booking_id ?: '#'.$id,'id'=>$id,'status'=>$b->effective_status,'purpose'=>$b->activity_purpose,
+                'reference'=>$b->booking_id ?: '#'.$id,'id'=>$id,'status'=>$b->effective_status,
+                'kind'=>match($b->origin) { 'customer_game'=>'Event','class_program'=>'Membership',default=>'Venue' },
+                'purpose'=>ucfirst(str_replace('_',' ',$b->activity_purpose)),
                 'channel'=>$b->activity_channel,'players'=>$b->players,
                 'creator'=>match($ctx['dashboard_origin'] ?? $ctx['actor_kind'] ?? '') {
                     'platform_dashboard'=>'Platform','provider_dashboard'=>'Provider','customer'=>'Customer','system'=>'System',default=>'Unknown'
@@ -139,20 +143,23 @@ final class BookingReport extends BookingService
             // A new operator can fulfil a booking without seeing a previous operator's finances.
             if ($platform || isset($readable[$id])) {
                 $facts = $b->financial_context ?? [];
-                $business = $facts['business_id'] ?? null;
+                $business = $facts['business_id'] ?? (!$facts ? $b->venue?->business_id : null);
                 $summary = array_intersect($columns,['paid','payment_status']) ? BookingPaymentSummary::fromBooking($b) : null;
                 $tax = $b->payment_breakdown['tax']['tax_minor'] ?? null;
                 $refund = in_array('refund',$columns) ? $b->payments->where('method','online')
                     ->where('currency',$b->currency)->whereIn('type',['full','remaining','deposit','commission'])
                     ->sum(fn($p)=>Money::toMinor(ReceiptRefundEvidence::forPayment($p)['amount'] ?? 0,$b->currency)) : 0;
                 $row += [
-                    'business_id'=>$business,'business'=>$facts['business_name'] ?? $names[$business] ?? (($facts['operator'] ?? '')==='bookboll' ? 'Bookboll' : ''),
+                    'business_id'=>$business,'business'=>$facts['business_name'] ?? $names[$business] ?? (($facts['operator'] ?? $b->venue?->operator_type)==='bookboll' ? 'Bookboll' : ''),
                     'price'=>$b->subtotal,'extras_total'=>$b->payment_breakdown['addon_total'] ?? ($b->relationLoaded('addOns') ? $b->addOns->sum('pivot.subtotal') : 0),
                     'total'=>$b->total_price,'discount'=>$b->discount_amount,'loyalty'=>$b->loyalty_discount,
                     'discount_type'=>implode(' + ',array_filter([$b->promocode?->discount_type, $b->loyalty_discount>0 ? 'Loyalty' : null,
                         $b->discount_amount>0 && !$b->promocode && !$b->loyalty_discount ? 'Other' : null])),
                     'promo'=>$b->promocode?->code,'tax'=>$tax===null ? null : Money::toMajor($tax,$b->currency),'currency'=>$b->currency,
-                    'payment_status'=>$summary['status'] ?? $b->payment_status,'method'=>$join($b->payments,'method') ?: $b->payment_method,
+                    'payment_status'=>$summary['status'] ?? ($b->refunded_at ? 'Refunded' : match($b->payment_status) {
+                        'fully_paid'=>'Paid','payment_skipped'=>'Skipped',default=>ucfirst(str_replace('_',' ',(string)$b->payment_status))
+                    }),
+                    'method'=>$join($b->payments,'method') ?: $b->payment_method,
                     'payments'=>$join($b->payments,'id'),'payment_refs'=>$b->payments->map(fn($p)=>sprintf('PAY-%06d',$p->id))->implode(' | '),'payer'=>$join($b->payments,'user_id'),
                     'paid'=>$summary ? ($summary['currency']===$b->currency ? $summary['paid'] : null) :
                         ($b->payments->isEmpty() ? ($b->payment_status==='fully_paid' ? $b->total_price : 0) : null),

@@ -34,6 +34,8 @@ function reportBooking($test, array $extra = []) {
 }
 
 it('matches filtered totals, masks previews and streams one safe row per booking', function () {
+    DB::table('user_venue')->insert(['user_id'=>$this->admin->id,'venue_id'=>$this->venue->id]);
+    $this->postJson($this->base.'options',['scope'=>'all'])->assertOk()->assertJsonStructure(['data'=>['groups'=>['Wallets'=>['treasury']]]]);
     $b = reportBooking($this);
     reportBooking($this,['status'=>'cancelled']);
     foreach (['Left','Right'] as $name) {
@@ -87,6 +89,19 @@ it('prevents cross-business selection, forged treasury fields, expired plans and
     $this->postJson($this->base.'prepare',['columns'=>['treasury']]+$this->payload)->assertForbidden();
     $this->postJson($this->base.'prepare',['scope'=>'selected','ids'=>[$outside->id]]+$this->payload)->assertForbidden();
     $ticket = $this->postJson($this->base.'prepare',$this->payload)->assertOk()->json('data');
+    $this->postJson($this->base.'download',$ticket)->assertOk()->assertStreamed();
+    $transfer = reportBooking($this);
+    $transfer->forceFill(['financial_context'=>['operator'=>'bookboll']])->saveQuietly();
+    DB::table('financial_contracts')->updateOrInsert(['subject_type'=>'booking','subject_id'=>$transfer->id],
+        ['original_operator'=>'bookboll','original_business_id'=>null,'snapshot'=>'{}']);
+    $contract = DB::table('financial_contracts')->where('subject_id',$transfer->id)->where('subject_type','booking')->value('id');
+    DB::table('financial_contract_assignments')->insert(['contract_id'=>$contract,'version'=>2,'business_id'=>$business->id,
+        'operator'=>'provider','effective_at'=>now()->subDay(),'terms'=>'{"service_from":"2026-01-01"}']);
+    $handover = $this->postJson($this->base.'prepare',['scope'=>'selected','ids'=>[$transfer->id],
+        'columns'=>['id','total','paid','payments']]+$this->payload)->assertOk()->json('data');
+    $csv = $this->postJson($this->base.'download',$handover)->assertOk()->streamedContent();
+    expect(trim($csv))->toEndWith($transfer->id.',,,');
+    $ticket = $this->postJson($this->base.'prepare',['expected'=>2]+$this->payload)->assertOk()->json('data');
     $business->forceFill(['plan'=>'premium','plan_override'=>'premium','plan_override_expires_on'=>now()->subDay()->toDateString()])->saveQuietly();
     $this->postJson($this->base.'download',$ticket)->assertStatus(402);
     $this->getJson('/api/admin/bookings/export')->assertStatus(402);

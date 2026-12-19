@@ -17,7 +17,7 @@ const icons = {Booking:Ticket,'Date and time':CalendarDays,'Location and extras'
 const ar = {
   'Export bookings':'تصدير الحجوزات', Booking:'الحجز', 'Date and time':'التاريخ والوقت','Location and extras':'الموقع والإضافات',
   Customer:'العميل','Price and discounts':'السعر والخصومات',Payment:'الدفع',Wallets:'المحافظ',
-  'Booking reference':'مرجع الحجز','Booking ID':'رقم الحجز','Booking status':'حالة الحجز','Booking type':'نوع الحجز','Booked by':'أنشأ الحجز',
+  'Booking reference':'مرجع الحجز','Booking ID':'رقم الحجز','Booking status':'حالة الحجز','Booking type':'نوع الحجز','Record purpose':'غرض السجل','Booked by':'أنشأ الحجز',
   'Creation channel':'قناة الإنشاء',Players:'اللاعبون','Booking date':'تاريخ الحجز','Start time':'وقت البدء','End time':'وقت الانتهاء',
   'Time zone':'المنطقة الزمنية','Creation date':'تاريخ الإنشاء','Creation time':'وقت الإنشاء',Business:'النشاط التجاري','Business ID':'رقم النشاط التجاري',
   Venue:'المكان','Venue ID':'رقم المكان',Listing:'العرض','Listing ID':'رقم العرض',Resources:'الموارد','Add-ons':'الإضافات',
@@ -26,7 +26,7 @@ const ar = {
   'Loyalty discount':'خصم الولاء',Tax:'الضريبة','Booking total':'إجمالي الحجز',Currency:'العملة','Payment status':'حالة الدفع',
   'Payment method':'طريقة الدفع','Total paid':'إجمالي المدفوع','Refund amount':'مبلغ الاسترداد','Payment IDs':'أرقام المدفوعات',
   'Payment references':'مراجع المدفوعات','Payer account IDs':'أرقام حسابات الدافعين','Provider wallet IDs':'أرقام محافظ مقدم الخدمة',
-  'Provider wallet entry IDs':'أرقام قيود محافظ مقدم الخدمة','Bookboll balance IDs':'أرقام أرصدة بوكبول','Bookboll balance entry IDs':'أرقام قيود رصيد بوكبول'
+  'Provider wallet entry IDs':'أرقام قيود محافظ مقدم الخدمة','Bookboll balance IDs':'أرقام أرصدة بوكبول','Bookboll balance entry IDs':'أرقام قيود رصيد بوكبول','Bookboll transaction references':'مراجع معاملات بوكبول'
 }
 const label = value => tr(value,ar[value] || value)
 const groups = computed(()=>matchingGroups(options.value?.groups || {},search.value,label))
@@ -34,7 +34,7 @@ const labels = computed(()=>Object.assign({},...Object.values(options.value?.gro
 const columns = computed(()=>Object.keys(labels.value).filter(key=>fields.value.includes(key)))
 const chips = computed(()=>Object.entries(props.filters).filter(([k,v])=>
   !['sort','sort_dir'].includes(k) && !(k==='date_basis' && v==='booking') && !(k==='record_view' && v==='latest')
-).map(([k,v])=>[k.replaceAll('_',' '),String(v).replaceAll('_',' ')]))
+).map(([k,v])=>[k.replaceAll('_',' '),String(v).replaceAll('_',' ').replaceAll(',',', ')]))
 const count = computed(()=>scope.value==='selected' ? ids.value.length : options.value?.count || 0)
 const preference = computed(()=>'bb.report.'+options.value.identity)
 const controller = new AbortController()
@@ -118,7 +118,7 @@ async function save(){
             <span v-for="[key,value] in chips" :key="key">{{ key }} · {{ value }}</span>
           </div>
           <p class="matches" aria-live="polite"><Table2 :size="15"/>
-            {{ loading ? tr('Counting records…','جارٍ عدّ السجلات…') : count.toLocaleString()+' '+(scope==='selected'?tr('selected','محدد'):tr('records across all pages','سجل في جميع الصفحات')) }}
+            {{ loading ? tr('Counting records…','جارٍ عدّ السجلات…') : count.toLocaleString()+' '+(scope==='selected'?tr('selected','محدد'):tr(count===1?'record across all pages':'records across all pages','سجل في جميع الصفحات')) }}
           </p>
           <template v-if="options">
             <div class="line"><h3>{{ tr('Fields','الحقول') }} <small>{{ columns.length }} / {{ Object.keys(labels).length }}</small></h3>
@@ -152,7 +152,7 @@ async function save(){
         <footer>
           <div v-if="error" role="alert">{{ error }} <button @click="load">{{ tr('Refresh','تحديث') }}</button></div>
           <div class="line"><span aria-live="polite">{{ busy ? tr('Preparing…','جارٍ التحضير…')+' '+ready.toLocaleString()+' / '+count.toLocaleString() :
-            columns.length ? count.toLocaleString()+' '+tr('rows','صفوف')+' · '+columns.length+' '+tr('fields','حقول') : tr('Select a field','حدد حقلاً') }}</span>
+            columns.length ? count.toLocaleString()+' '+tr(count===1?'row':'rows','صفوف')+' · '+columns.length+' '+tr(columns.length===1?'field':'fields','حقول') : tr('Select a field','حدد حقلاً') }}</span>
             <button class="save" :disabled="!options || busy || loading || !columns.length || !count" @click="save">
               <LoaderCircle v-if="busy" :size="17"/><Download v-else :size="17"/>{{ tr('Download','تنزيل') }} {{ format.toUpperCase() }}
             </button>
