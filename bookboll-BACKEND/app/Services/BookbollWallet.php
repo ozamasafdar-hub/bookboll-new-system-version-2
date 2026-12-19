@@ -69,7 +69,16 @@ class BookbollWallet
             'event_join', 'hosted_game' => 'Event',
             default => 'Booking',
         };
+        // A gateway reversal can affect the platform share without a customer refund.
+        $processor = $p->processor_adjustment ?? [];
+        $dispute = !empty($processor['dispute_id']) && $loss > 0;
+        $reason = $refundStatus ?? (!$dispute ? 'Payment reversal' : match ($processor['dispute_status'] ?? '') {
+            'lost' => 'Dispute lost',
+            'needs_response', 'under_review' => 'Dispute in progress',
+            default => 'Dispute adjustment',
+        });
         return array_replace($row,[
+            'adjustment_reason'=>$reversed > 0 ? $reason : null,
             'refund_status'=>$refundStatus, 'product'=>$product,
             'key'=>'payment:'.$p->id, 'type'=>'receipt', 'income_minor'=>$confirmed?$basis:null,
             'description'=>$p->source_type === 'hosted_game' ? 'Events fee' : $row['description'],
@@ -168,6 +177,7 @@ class BookbollWallet
         $sales=(int)$rows->sum('amount_minor')+(int)$local->whereIn('type',self::CREDIT_EARNINGS)->sum('amount_minor');
         $debts=\App\Models\BusinessWalletDebt::where('type','credit_refund_advance')->whereNull('voided_at')
             ->get(['amount_minor','conversion']);
+        $adjustedCount=$rows->filter(fn($r)=>$r['reversal_minor']>0)->count();
         $advanced=(int)$debts->sum('amount_minor');
         $advances=(int)$debts->sum(fn($d)=>max(0,$d->amount_minor-(int)($d->conversion['collected_minor']??0)));
         return [
@@ -184,7 +194,8 @@ class BookbollWallet
             'customer_credit_pool'=>$creditPool,
             'adjustment_hold_minor'=>$hold+(int)$rows->sum('adjustment_hold_minor'),
             'pending_evidence_count'=>$rows->whereNull('amount_minor')->count(),
-            'review_count'=>$rows->filter(fn($r)=>$r['reversal_minor']>0)->count(),
+            'adjusted_payment_count'=>$adjustedCount,
+            'review_count'=>$adjustedCount, // Compatibility with earlier dashboards.
             'sent_minor'=>(int)$a->transfers()->where('status','sent')->sum(DB::raw('debit_minor-fee_minor')),
             'transfer_fees_minor'=>-(int)$local->where('type','transfer_fee')->sum('amount_minor'),
         ] + $this->availability->forecastAmounts($pending,$states)

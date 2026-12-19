@@ -1,6 +1,6 @@
 <script setup>
 import {computed,ref,watch} from 'vue'
-import {Wallet, CalendarClock, ChevronDown, ArrowUpRight, Clock3, Landmark, CircleCheck, HandCoins, FileText} from 'lucide-vue-next'
+import {Wallet, ChevronDown, ArrowUpRight, Clock3, Landmark, CircleCheck, HandCoins, FileText} from 'lucide-vue-next'
 import {walletMoney as money} from '../lib/walletDirectory.js'
 import WalletDrawer from './WalletDrawer.vue'
 
@@ -19,7 +19,6 @@ const date=v=>new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'sho
 const estimate=n=>money(n*rate.value.originalMinor/rate.value.audMinor,rate.value.currency,rate.value.factor)
 const schedule=computed(()=>props.balances.payout_schedule)
 const localDate=(v,year=false)=>new Date(v+'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:year?'numeric':undefined})
-const frequency=v=>v==='twice_monthly'?'Twice monthly':'Monthly'
 const ready=computed(()=>props.bank.bank_last4 && props.bank.auto_payout!==false && !schedule.value?.paused)
 // Available already excludes pending requests. Add them back only for the opening line.
 const cleared=computed(()=>{
@@ -70,21 +69,11 @@ function open(id){panel.value='';emit('entry',id)}
         Next payout request
         <time :datetime="card.requestDate">{{localDate(card.requestDate,true)}}</time>
       </small>
-      <small v-if="card.hint" :class="{'pw-blocker':card.requestDate}">{{card.hint}}</small>
+      <small v-if="card.hint" :class="card.requestDate ? 'pw-blocker' : 'pw-action'">{{card.hint}}</small>
     </button>
   </div>
   <div v-if="reviewable" class="pw-review">
     <button class="btn btn-primary" @click="emit('review')">Review payout <ArrowUpRight :size="15"/></button>
-  </div>
-  <div v-if="schedule" class="pw-schedule">
-    <CalendarClock :size="19" aria-hidden="true"/>
-    <div>
-      <b>Next payout period · {{Number(schedule.period_start.slice(-2))}}–{{localDate(schedule.period_end,true)}}</b>
-      <small>{{frequency(schedule.frequency)}} · {{schedule.frequency==='twice_monthly'?'Requests on the 1st and 16th':'Requests on the 1st'}}</small>
-      <small v-if="schedule.minimum_minor">Balances below {{money(schedule.minimum_minor)}} carry forward.</small>
-    </div>
-    <button class="pw-included" v-if="wallet.id!=='unsettled'" @click="emit('available')">View cleared entries <ArrowUpRight :size="15"/></button>
-    <span v-if="schedule.next_frequency!==schedule.frequency">{{frequency(schedule.next_frequency)}} from {{localDate(schedule.effective_month+'-01',true)}}</span>
   </div>
   <div class="pw-toolbar">
     <button @click="activate('calculation')" :aria-expanded="panel==='calculation'">Payout calculation <ChevronDown :size="15"/></button>
@@ -101,6 +90,7 @@ function open(id){panel.value='';emit('entry',id)}
       <div v-if="balances.awaiting_payout_minor"><span>Reserved for payouts</span><b class="negative">{{money(-balances.awaiting_payout_minor)}}</b></div>
       <div class="pw-total"><span>Available for payout</span><b>{{money(balances.month_end_minor)}}</b></div>
       <p class="pw-note">{{payoutNote}}</p>
+      <button class="pw-included" v-if="wallet.id!=='unsettled'" @click="emit('available')">View cleared entries <ArrowUpRight :size="15"/></button>
       <details v-if="overview && Object.keys(overview.summary||overview.lines||{}).length">
         <summary>How your balance adds up <ChevronDown :size="16"/></summary>
         <div v-for="(amount,label) in (overview.summary||overview.lines)" :key="label"><span>{{label}}</span><b :class="{negative:amount<0}">{{money(amount)}}</b></div>
@@ -139,13 +129,14 @@ function open(id){panel.value='';emit('entry',id)}
 .pw-summary{background:var(--surface);border:1px solid var(--border);border-radius:14px;overflow:hidden;margin:10px 0 18px}
 .pw-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--border)}
 .pw-summary button,.pw-debts button{color:var(--info-ink);font:inherit;cursor:pointer;border:0;background:transparent;display:flex;align-items:center;gap:6px;padding:0;text-align:start}
-.pw-cards button{background:var(--surface);padding:19px 15px;flex-direction:column;align-items:stretch;color:var(--text);gap:9px;overflow-wrap:anywhere}
-.pw-cards .calculation,.pw-cards button:hover{background:color-mix(in srgb,var(--primary) 7%,var(--surface))}
-.pw-cards span{display:flex;align-items:center;gap:6px;font-weight:600;font-size:12px;min-height:32px}
+.pw-cards button{background:var(--surface);padding:20px 16px;flex-direction:column;align-items:stretch;color:var(--text);gap:10px;min-width:0;overflow-wrap:anywhere}
+.pw-cards .calculation{border-inline-start:3px solid var(--primary);background:color-mix(in srgb,var(--primary) 4%,var(--surface))}
+.pw-cards button:hover{background:color-mix(in srgb,var(--primary) 8%,var(--surface))}
+.pw-cards button:focus-visible{outline:2px solid var(--info-ink);outline-offset:-3px}
+.pw-cards .pw-action{font-weight:600;color:var(--info-ink);margin-top:auto}
+.pw-cards span{display:flex;align-items:center;gap:7px;font-weight:600;font-size:13px;min-height:22px;color:var(--text-secondary)}
 .pw-cards svg{color:var(--info-ink);flex:none}.pw-cards svg:last-child{margin-inline-start:auto}
-.pw-cards .processing svg:first-child,.pw-cards .debt svg:first-child{color:var(--warning-ink)}
-.pw-cards .sent svg:first-child{color:var(--positive-ink)}
-.pw-cards strong,.pw-outstanding strong{font-size:clamp(17px,1.5vw,24px);font-variant-numeric:tabular-nums;letter-spacing:-.5px}
+.pw-cards strong,.pw-outstanding strong{font-size:clamp(20px,2vw,27px);font-variant-numeric:tabular-nums;letter-spacing:-.5px}
 .negative{color:var(--danger-ink,#c33737)}
 .pw-summary small,.pw-summary p,.pw-debts p,.pw-debts small{color:var(--text-muted);font-size:12px;line-height:1.55}
 .pw-next-request{display:flex;flex-wrap:wrap;gap:0 6px;align-items:baseline}
@@ -185,7 +176,11 @@ function open(id){panel.value='';emit('entry',id)}
 .pw-debts h3{margin-top:25px}.pw-debts progress{width:100%;height:5px;accent-color:var(--positive-ink);margin:8px 0 16px}
 .pw-review{padding:0 15px 14px;background:var(--surface)}
 .pw-review .btn{background:var(--primary);color:white;min-height:42px;padding:8px 15px}
-.pw-schedule .pw-included{color:var(--info-ink);margin-inline-start:auto;min-height:42px}
+.pw-calculation .pw-included{font-size:13px;font-weight:600;min-height:42px}
+.pw-cards .pw-next-request{margin-top:auto;color:var(--text-secondary)}
+.pw-cards .pw-blocker{margin-top:-4px}
+@media(max-width:480px){.pw-cards strong{font-size:clamp(16px,4.6vw,21px)}.pw-cards span{font-size:12px;min-height:32px}}
+@media(max-width:359px){.pw-summary .pw-cards{grid-template-columns:1fr}}
 @media(max-width:1200px){.pw-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:800px){.pw-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.pw-cards button{padding:14px 11px}.pw-toolbar button{min-height:42px}.pw-toolbar{gap:4px 14px;padding:9px 12px}}
 @media(max-width:600px){
@@ -195,7 +190,4 @@ function open(id){panel.value='';emit('entry',id)}
  .pw-toolbar select{min-height:42px}.pw-toolbar{gap:6px;font-size:12px}
  .pw-debts nav button{padding-inline:6px;gap:4px}
 }
-.pw-schedule{display:flex;gap:10px;align-items:center;padding:14px 18px;border-top:1px solid var(--border);font-size:13px;color:var(--text);line-height:1.5}
-.pw-schedule svg{color:var(--info-ink);flex:none}.pw-schedule small{display:block}.pw-schedule span{font-size:12px;color:var(--info-ink);background:var(--info-bg);padding:5px 10px;border-radius:8px;margin-left:auto}
-@media(max-width:620px){.pw-schedule .pw-included{grid-column:2;margin:0}.pw-schedule{display:grid;grid-template-columns:auto 1fr;padding:12px;align-items:start}.pw-schedule span{grid-column:2;margin-left:0;justify-self:start}}
 </style>

@@ -15,6 +15,24 @@ beforeEach(function() {
     $this->account=$this->treasury->account('recorded');
     Http::preventStrayRequests();Http::fake([]);
 });
+it('lists adjusted payments individually and keeps the ordinary checkout grouped',function(){
+    $a=bwPayment($this);
+    $b=bwPayment($this);
+    $a->forceFill(['processor_adjustment'=>['loss_minor'=>1000,'state'=>'refunded']])->saveQuietly();
+    $b->forceFill(['charge_id'=>$a->charge_id,'processor_adjustment'=>['loss_minor'=>10000,'dispute_id'=>'dp_test','dispute_status'=>'lost']])->saveQuietly();
+    bwPayment($this);
+    $path='/api/admin/bookboll-balance';
+    $this->getJson($path)->assertOk()->assertJsonPath('data.balances.adjusted_payment_count',2);
+    $this->getJson($path.'/statement')->assertOk()->assertJsonPath('data.entries.total',2);
+    $query=$path.'/statement?movement=adjusted';
+    $this->getJson($query)->assertOk()->assertJsonPath('data.entries.total',2);
+    $this->getJson($query.'&search=Payment%20%23'.$a->id)->assertOk()
+        ->assertJsonPath('data.entries.total',1)->assertJsonPath('data.entries.data.0.adjustment_reason','Partially refunded');
+    $this->getJson($query.'&status=Dispute%20lost')->assertOk()
+        ->assertJsonPath('data.entries.total',1)->assertJsonPath('data.entries.data.0.payment_id',$b->id)
+        ->assertJsonPath('data.entries.data.0.reversal_minor',1000);
+    $this->getJson($path.'/statement?movement=evidence')->assertOk()->assertJsonPath('data.entries.total',0);
+});
 function bwPayment($t,string $operator='provider',string $payer='provider',string $source='booking',string $channel='marketplace',string $type='full'):Payment {
     $id=uniqid();
     return Payment::withoutEvents(fn()=>Payment::forceCreate(['user_id'=>$t->actor->id,'payment_id'=>'QA-BW-'.$id,

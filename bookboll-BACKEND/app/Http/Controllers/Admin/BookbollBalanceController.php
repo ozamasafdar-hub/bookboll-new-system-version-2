@@ -41,6 +41,16 @@ class BookbollBalanceController extends Controller
                 : min($balances['available_minor'], max(0, $review['remaining_minor'])));
         }
         if (!\App\Support\CustomerWalletScope::canViewPool($r->user())) unset($balances['customer_credit_pool']);
+        // Advances and historic offline fees are different receivables. Never mix currencies.
+        $recoveries = $a->mode !== 'recorded' ? collect() : BusinessWalletDebt::query()
+            ->whereNull('voided_at')->whereNull('conversion->collected_at')
+            ->get(['type','currency','amount_minor','conversion'])
+            ->groupBy(fn($debt) => $debt->type.'|'.$debt->currency)
+            ->map(function ($group) {
+                $remaining = $group->map(fn($debt) => max(0, $debt->amount_minor - (int)($debt->conversion['collected_minor'] ?? 0)));
+                return ['type'=>$group->first()->type, 'currency'=>$group->first()->currency,
+                    'count'=>$remaining->filter()->count(), 'remaining_minor'=>$remaining->sum()];
+            })->where('remaining_minor','>',0)->values();
         return sendSuccess('Bookboll balance', [
             'payout_review' => $review,
             'can_pay_out'=>AccountAdministration::isSuperAdmin($r->user()) && (bool)config('preview.workspace') && (bool)config('bookboll_balance.wallet_payouts_enabled'), 'account'=>$a, 'bank'=>($a->bank['removed'] ?? false) ? null : $a->bank, 'real_transfers_enabled'=>false,
@@ -49,7 +59,8 @@ class BookbollBalanceController extends Controller
                 || ((bool) config('preview.workspace') && BookbollTreasuryAccount::where('mode','wise_sandbox')->whereNotNull('bank')->exists()),
             'balances'=>$balances + ['awaiting_minor'=>$rows->where('state','Awaiting Wise reconciliation')->sum('amount_minor'),
                 'pending_evidence_count'=>$rows->where('state','Awaiting Stripe evidence')->count(), 'review_count'=>$rows->where('state','Refund / adjustment review')->count(),
-                'offline_debt_count'=>$a->mode === 'recorded' ? BusinessWalletDebt::whereNull('voided_at')->whereNull('conversion->collected_at')->count() : 0],
+                'provider_recoveries'=>$recoveries,
+                'offline_debt_count'=>$recoveries->whereIn('type',['offline_fee','membership_fee'])->sum('count')],
             'checked_at'=>now()->toIso8601String(), 'connection_status'=>$a->mode === 'simulation' ? 'simulation' : ($a->mode === 'wise_sandbox' && $a->bank ? 'sandbox_connected' : 'not_connected'),
         ]);
     }
@@ -178,19 +189,27 @@ class BookbollBalanceController extends Controller
     public function statement(Request $r, BookbollTreasury $service, BookbollWallet $wallet)
     {
         $this->authorizeActor($r); $d=$this->filters($r);
-        $d+=$r->validate(['movement'=>'nullable|in:credit,issued,spent,returned,bank,advance']);
+        $d+=$r->validate(['movement'=>'nullable|in:credit,issued,spent,returned,bank,advance,adjusted,evidence']);
         $pool=in_array($d['movement']??null,['credit','issued','spent','returned','bank'],true);
         if ($pool) abort_unless(\App\Support\CustomerWalletScope::canViewPool($r->user()), 403);
-        $rows=$wallet->statement($service->account('recorded'),$pool)->filter(function ($x) use ($d) {
-            if (!empty($d['movement']) && (empty($x['credit_kind']) || ($d['movement']!=='credit' && $x['credit_kind']!==$d['movement']))) return false;
+        // The balance counts individual payments. A checkout can combine several of them.
+        $movement = $d['movement'] ?? '';
+        $individual = in_array($movement, ['adjusted','evidence'], true);
+        $source = $individual ? $wallet->rows() : $wallet->statement($service->account('recorded'),$pool);
+        $rows=$source->filter(function ($x) use ($d, $movement, $individual) {
+            if ($movement==='adjusted' && $x['reversal_minor']<=0) return false;
+            if ($movement==='evidence' && $x['amount_minor']!==null) return false;
+            if (!$individual && !empty($d['movement']) && (empty($x['credit_kind']) || ($d['movement']!=='credit' && $x['credit_kind']!==$d['movement']))) return false;
             $date=\Carbon\CarbonImmutable::parse($x['created_at'])->toDateString();
             return $this->matchesPaymentSearch($x, $d['search'] ?? null)
                 && (empty($d['from']) || $date >= $d['from']) && (empty($d['to']) || $date <= $d['to'])
                 && (empty($d['channel']) || $x['channel'] === $d['channel'])
-                && (empty($d['status']) || ($d['status']==='held' ? $x['under_process_minor'] > 0 : ($x['state']===$d['status'] || ($x['refund_status']??null)===$d['status'])));
+                && (empty($d['status']) || ($d['status']==='held' ? $x['under_process_minor'] > 0 : ($x['state']===$d['status'] || ($x['refund_status']??null)===$d['status'] || ($individual && $x['adjustment_reason']===$d['status']))));
         })->values();
         $sort=['date'=>'created_at','amount'=>'amount_minor','transaction'=>'description','balance'=>'balance_after_minor','status'=>'state'][$d['sort']??'date'];
         $direction=$d['direction']??'desc';
+        if ($individual && $sort==='balance') $sort='reversal_minor';
+        if ($movement==='adjusted' && $sort==='state') $sort='adjustment_reason';
         $rows=$rows->sortBy([[$sort,$direction],['key',$direction]])->values();
         $page=(int)($d['page']??1);
         return sendSuccess('Bookboll wallet transactions',['entries'=>new LengthAwarePaginator($rows->forPage($page,25)->values(),$rows->count(),25,$page)]);
