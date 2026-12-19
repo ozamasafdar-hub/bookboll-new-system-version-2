@@ -298,4 +298,26 @@ const SECTIONS = [
   .pt-toc { gap:10px; }
   .pt-toc a { padding:2px 0; }
 }
+/* The public business site has no dashboard theme switch. */
+@media (prefers-color-scheme: dark) {
+  .pt {
+    color-scheme:dark;
+    --ink:#f1f5fb;
+    --surface:#0e1522;
+    --text:#e2e8f0;
+    --border:#334155;
+    --text-muted:#b2c2d5;
+    --primary-ink:#71e1cf;
+  }
+  .pt :deep(.bh) {
+    --bh-ink:var(--ink);
+    --bh-muted:var(--text-muted);
+    background:#172233;
+    border-color:var(--border);
+  }
+  .pt-doc section :is(p, li, a), .pt-toc a { color:var(--text) }
+  .pt-doc section a, .pt-toc a:hover { color:var(--primary-ink) }
+  .pt-doc h2 { border-color:var(--border) }
+  .pt-callout { background:#133631; border-color:#256c61 }
+}
 </style>

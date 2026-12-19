@@ -197,7 +197,7 @@ onUnmounted(()=>clearTimeout(timer))
       <div v-else-if="mode==='history'" class="read">
         <p v-if="!state.history.length">{{tr('No releases yet. The existing page is still live.','لا توجد إصدارات بعد. لا تزال الصفحة الحالية منشورة.')}}</p>
         <details v-for="(item,i) in state.history" :key="item.version">
-          <summary>v{{item.version}} · {{i===0 && state.scheduled?tr('Scheduled','مجدول'):tr('Effective','تاريخ السريان')}} · {{item.effective_at}}<strong>{{item.summary}}</strong></summary>
+          <summary>v{{item.version}} · {{i===0 && state.scheduled?tr('Scheduled','مجدول'):tr('Effective','تاريخ السريان')}} · <bdi dir="ltr">{{item.effective_at}}</bdi><strong>{{item.summary}}</strong></summary>
           <p>{{tr('Drafted by','المحرر')}} #{{item.editor}} · {{tr('Approved by','المعتمد')}} #{{item.publisher}} · {{item.published_at}}</p>
           <section v-for="(s,id) in item.sections" :key="id" :dir="lang==='ar'?'rtl':'ltr'"><h3>{{title(s)}}</h3><div>{{s[lang]}}</div></section>
         </details>

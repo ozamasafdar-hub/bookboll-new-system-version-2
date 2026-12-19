@@ -137,7 +137,7 @@ onUnmounted(()=>{
         }}</h2>
         <p v-if="state?.subject.business" class="business">{{state.subject.business}}</p>
         <template v-if="view==='text' && reading">
-          <p>{{t('Version','الإصدار')}} {{reading.version}} · {{reading.effective_at}}</p>
+          <p>{{t('Version','الإصدار')}} {{reading.version}} · <bdi dir="ltr">{{reading.effective_at}}</bdi></p>
           <section v-for="(s,key) in reading.sections" :key="key">
             <h3>{{ar?s.title_ar:s.title}}</h3>
             <div class="copy">{{s[language]}}</div>

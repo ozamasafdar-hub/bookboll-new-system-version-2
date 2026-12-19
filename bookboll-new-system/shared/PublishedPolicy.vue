@@ -50,7 +50,7 @@ onUnmounted(()=>{ clearTimeout(timer); request?.abort(); document.removeEventLis
       <button @click="locale=ar?'en':'ar'">{{ ar?'English':'العربية' }}</button>
       <strong>Bookboll · {{ ar?'الإصدار':'Version' }} {{ current.version }}</strong>
       <h1>{{ titles[policy][ar?1:0] }}</h1>
-      <p>{{ ar?'ساري من':'Effective from' }} {{ current.effective_at }}</p>
+      <p>{{ ar?'ساري من':'Effective from' }} <bdi dir="ltr">{{ current.effective_at }}</bdi></p>
       <a v-if="version" :href="link()">{{ ar?'النسخة الحالية':'Current version' }}</a>
       <a v-if="current.version>1" :href="link(current.version-1)">{{ ar?'النسخة السابقة':'Previous version' }}</a>
     </header>
