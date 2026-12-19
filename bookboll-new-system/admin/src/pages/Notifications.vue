@@ -9,24 +9,26 @@ import { pushToast } from '../lib/toast.js'
 import { markDirty, clearDirty } from '../lib/unsavedGuard.js'
 import { builtinSettings, deepMerge, NOTIFICATION_EVENTS as events, renderPreview, TEMPLATE_VARS } from '../lib/notificationTemplates.js'
 import { teamPreview, overrides } from '../lib/notificationCenter.js'
+import DeliveryHistory from '../components/DeliveryHistory.vue'
 import ChatNotificationSettings from '../components/ChatNotificationSettings.vue'
 
 const route=useRoute()
 const endpoint='/admin/notifications/center'
+const attention=ref(false)
 const tab=ref('mine'), data=ref(null), loading=ref(true), busy=ref(false), error=ref('')
 const prefs=ref({}), routes=ref({}), settings=ref({}), defaults=ref({}), saved=ref('')
 const expanded=ref(''), query=ref(''), audience=ref('client'), channel=ref('email')
 const copy=x=>JSON.parse(JSON.stringify(x))
-const icons={payout_ready:Landmark,payout_updates:Landmark,payout_pdf:FileText,CalendarCheck,CalendarClock,CalendarX,Clock,Receipt,booking_new:CalendarCheck,booking_cancelled:CalendarX,
+const icons={daily_digest:CalendarClock,payout_ready:Landmark,payout_updates:Landmark,payout_pdf:FileText,CalendarCheck,CalendarClock,CalendarX,Clock,Receipt,booking_new:CalendarCheck,booking_cancelled:CalendarX,
   payment_received:Receipt,member_new:GraduationCap,platform_approval:ClipboardCheck,platform_provider:Building2}
 const roles={owner:'Owner',facility_admin:'Manager',provider_supervisor:'Supervisor',staff:'Staff',provider_viewer:'Viewer',provider_admin:'Admin'}
-const status={pending:'Scheduled',checking:'Checking',sending:'Sending',accepted:'Accepted by sender',failed:'Failed',preview:'Preview only',retry:'Retry scheduled',uncertain:'Check delivery',suppressed:'Skipped'}
+watch(()=>route.query.tab,id=>{if(data.value && tabs.value.some(t=>t[0]===id))switchTab(id)})
 const tabs=computed(()=>[
   ['mine','My alerts',Bell],
   ...(data.value.manage ? [['messages',data.value.platform?'Defaults':'Customer messages',Mail]] : []),
   ...(data.value.team ? [['team','Team alerts',Users]] : []),
   ...(data.value.operations ? [['operations','Operations',SlidersHorizontal]] : []),
-  ['history','Delivery history',History],
+  ...(!data.value.readOnly ? [['history','Delivery history',History]] : []),
 ])
 const path=computed(()=>data.value.platform?'/admin/notification-templates':'/business/notification-templates')
 const state=computed(()=>JSON.stringify([prefs.value,routes.value,settings.value]))
@@ -49,7 +51,7 @@ const roleList=computed(()=>[...new Set(data.value.people.map(p=>p.role))])
 const availableKeys=['customer_name','customer_first_name','business_name','venue','venue_address','listing','date','start_time','end_time','booking_code','players','amount','currency','deposit_amount','balance_due','payment_method','booking_link','cancel_link']
 const tokens=TEMPLATE_VARS.flatMap(g=>g.vars).filter(v=>availableKeys.includes(v.code.slice(1,-1)))
 const groups=computed(()=>[
-  ['Inbox',data.value.personal,Bell],['Payouts',data.value.finance||{},Landmark],['Email',data.value.emails,Mail]
+  ['Inbox',{...data.value.personal,daily_digest:'Group routine inbox updates by day'},Bell],['Payouts',data.value.finance||{},Landmark],['Email',data.value.emails,Mail]
 ].map(([name,list,icon])=>[name,Object.entries(list).filter(([,v])=>matches(v)),icon]).filter(([,list])=>list.length))
 function preview(key){
   const emailOnly=['booking_changed','booking_reminder'].includes(key)
@@ -64,6 +66,7 @@ function reset(){const k=expanded.value;settings.value.events[k][audience.value]
 function switchTab(id){
   if (id===tab.value) return
   if (dirty.value) { pushToast('Save or discard changes before switching tabs.','error');return }
+  attention.value=false
   tab.value=id; expanded.value='';query.value='';error.value='';channel.value='email';audience.value='client'
 }
 async function load(initial=false){
@@ -123,17 +126,9 @@ const muted=k=>k==='payout_pdf' ? prefs.value.payout_updates===false : prefs.val
       <button v-for="[id,label,icon] of tabs" :key="id" :aria-pressed="id===tab" @click="switchTab(id)"><component :is="icon"/>{{label}}</button>
     </nav>
     <p v-if="error" class="bad" role="alert">{{error}}</p>
-    <section v-if="tab==='history'" class="panel">
-      <h2><History/> Recent deliveries</h2>
-      <p v-if="data.preview">Preview records delivery attempts without sending messages.</p>
-      <div v-if="!data.history.length" class="empty"><Inbox/> No recent deliveries</div>
-      <div v-for="(row,i) in data.history" :key="i" class="line">
-        <span class="glyph"><Mail v-if="row.channel==='email'"/><MessageCircle v-else/></span>
-        <div class="grow"><b>{{ events.find(e=>e.key===row.event)?.label || row.event.replaceAll('_',' ') }}</b><small>{{row.channel==='email'?'Email':'WhatsApp'}} · {{row.updated_at}}</small></div>
-        <span class="tag" :class="{bad:['failed','uncertain'].includes(row.state)}">{{status[row.state]||row.state}}</span>
-      </div>
-    </section>
+    <DeliveryHistory v-if="tab==='history'" :attention="attention" :preview="data.preview" :key="'history'" />
     <section v-else-if="tab==='operations'">
+      <DeliveryHistory operations :preview="data.preview" :key="'operations'" @history="key=>{switchTab('history');attention=key==='messages'}"/>
       <ChatNotificationSettings/>
     </section>
     <template v-else>

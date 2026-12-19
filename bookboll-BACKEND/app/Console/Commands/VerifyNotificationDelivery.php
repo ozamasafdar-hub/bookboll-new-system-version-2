@@ -24,6 +24,8 @@ final class VerifyNotificationDelivery extends Command
         $level = DB::transactionLevel();
         DB::beginTransaction();
         try {
+            // Roll back all controls with the QA fixtures, even when preview has paused a category.
+            DB::table('notification_controls')->where('paused',true)->update(['paused'=>false]);
             $check = function ($condition, $label) {
                 if (!$condition) throw new \RuntimeException('Notification check failed for '.$label);
             };
@@ -86,6 +88,16 @@ final class VerifyNotificationDelivery extends Command
             $worker->attempt($change->value('id'));
             $worker->attempt($change->value('id'));
             $check($change->value('state')==='uncertain' && $lost->calls===1,'uncertain handoff');
+            $check(!in_array('retry',\App\Services\DeliveryOperations::actions($change->first()),true),'uncertain retry blocked');
+            $confirm->update(['state'=>'failed']);
+            $check(\App\Services\DeliveryOperations::actions($confirm->first())===['retry'],'definite failure recovery');
+            DB::table('notification_controls')->where('category','bookings')->update(['paused'=>true]);
+            $confirm->update(['state'=>'retry','attempts'=>0]);
+            $test->attempt($confirm->value('id'));
+            $check($mock->calls===2 && $confirm->value('state')==='pending','category paused');
+            DB::table('notification_controls')->where('category','bookings')->update(['paused'=>false]);
+            $test->attempt($confirm->value('id'));
+            $check($mock->calls===3 && $confirm->value('state')==='preview','category resumed');
             Booking::whereKey($b->id)->update(['status'=>'cancelled']);
             $reminder->update(['due_at'=>now()->timestamp]);
             $outbox->attempt($reminder->value('id'));
@@ -96,7 +108,7 @@ final class VerifyNotificationDelivery extends Command
             $check($cancel->value('state')==='preview','preview transport');
             $this->serviceChecks($b,$user,$v,$check);
             self::eventChecks($check);
-            $this->info('Event notices passed. Private invitations, decisions, waitlist, reminder changes and cancellation verified.');
+            $this->info('Delivery controls and isolated email capture passed. Event notices passed. Private invitations, decisions, waitlist, reminder changes and cancellation verified.');
             $this->payoutChecks($business,$user,$check);
             $this->info('Notification delivery checks passed. Duplicate, schedule, retry, uncertain handoff, access, cancellation and outbound isolation verified.');
             return self::SUCCESS;
@@ -133,7 +145,14 @@ final class VerifyNotificationDelivery extends Command
         }
         $check(!$inbox($host)->has('event_request') && $row($player,'event_confirmed')->count()===1,'approval closes action');
         $delivery=$row($player,'event_confirmed')->first();
-        $check(!str_contains(json_encode(\App\Services\EventNotices::resolve($delivery)),$token),'private link omitted');
+        $message=\App\Services\EventNotices::resolve($delivery);
+        $check($message && !str_contains(json_encode($message),$token),'private link omitted');
+        $capture=new \Illuminate\Mail\Transport\ArrayTransport();
+        $mail=new \Illuminate\Mail\Mailer('capture',app('view'),$capture);
+        $mail->raw($message['body'],fn($m)=>$m->from('capture@example.com')->to($message['to'])->subject($message['subject']));
+        $sent=$capture->messages()->sole()->getOriginalMessage();
+        $check($sent->getTo()[0]->getAddress()===$player->email && str_contains($sent->getTextBody(),'/games/'.$g->uuid)
+            && !str_contains($sent->getTextBody(),$token),'isolated email capture');
         app(NotificationOutbox::class)->attempt($delivery->id);
         $check($row($player,'event_confirmed')->value('state')==='preview','confirmation isolated');
         $links->settings($host,$g->uuid,['auto_approve'=>true]);

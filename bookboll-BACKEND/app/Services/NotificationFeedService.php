@@ -70,6 +70,9 @@ class NotificationFeedService
                 (!($pins=AccessScope::pinnedProgramIds($user)) || in_array((int)$b->program_id,$pins,true));
         });
         return sendSuccess('Notifications', [
+            'digest'=>(bool)($user->notification_preferences['daily_digest']??false),
+            'operations'=>DeliveryOperations::operator($user) ? DB::table(NotificationOutbox::TABLE)
+                ->whereIn('state',DeliveryOperations::ATTENTION)->count() : 0,
             'items'  => $rows->map(fn ($n) => [
                 'id'    => (string) $n->id,
                 'kind'  => $n->data['kind'] ?? 'info',

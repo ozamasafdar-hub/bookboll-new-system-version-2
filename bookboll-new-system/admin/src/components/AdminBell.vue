@@ -6,7 +6,7 @@
  * (private-refresh.{userId}) for live updates; falls back to a slow poll.
  */
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
-import { visibleNotices } from '../lib/notificationCenter.js'
+import { visibleNotices, groupNotices } from '../lib/notificationCenter.js'
 import { apiFetch } from '../lib/api.js'
 import { supportSession } from '../lib/businessSupport.js'
 import { Settings2, CreditCard } from 'lucide-vue-next'
@@ -24,7 +24,9 @@ const open = ref(false)
 const items = ref([])
 const filter = ref('all')
 const support = Boolean(supportSession())
+const digest = ref(false), operations = ref(0)
 const visible = computed(() => visibleNotices(items.value,filter.value))
+const groups = computed(()=>groupNotices(visible.value,digest.value && filter.value==='all'))
 async function openItem(n) {
   open.value = false
   if (!support && !n.read && (await apiFetch('/admin/notifications/read/'+n.id,{ method:'POST' })).success) refresh()
@@ -40,6 +42,8 @@ async function refresh() {
   busy = true
   try {
     const feed = await loadBellFeed()
+    digest.value = feed.digest
+    operations.value = feed.operations
     items.value = feed.items
     unread.value = feed.unread
   } finally { busy = false }
@@ -133,6 +137,7 @@ function ago(ts) {
       <div class="ab-tabs" aria-label="Inbox filters">
         <button v-for="(label,k) in {all:'All',unread:'Unread',action:'Action needed'}" :key="k" :aria-pressed="filter===k" @click="filter=k">{{ label }}</button>
       </div>
+      <router-link v-if="operations" class="ab-settings" to="/notifications?tab=operations" @click="open=false"><AlertTriangle :size="16"/>Delivery issues ({{operations}})</router-link>
       <div v-if="!visible.length" class="ab-empty">
         <Inbox :size="26" />
         <span>You're all caught up</span>
@@ -140,7 +145,9 @@ function ago(ts) {
       </div>
 
       <div v-else class="ab-list">
-        <router-link v-for="n in visible" :key="n.id" :to="n.to" class="ab-item" :class="{ unread: isUnread(n) }" @click="openItem(n)">
+        <component v-for="group in groups" :key="group.key" :is="group.day?'details':'div'">
+          <summary v-if="group.day">{{new Date(group.rows[0].ts).toLocaleDateString()}} · {{ group.rows.length }} routine updates</summary>
+        <router-link v-for="n in group.rows" :key="n.id" :to="n.to" class="ab-item" :class="{ unread: isUnread(n) }" @click="openItem(n)">
           <span class="ab-ico" :class="n.tone"><component :is="iconFor(n)" :size="15" /></span>
           <span class="ab-body">
             <span class="ab-title">{{ n.title }}</span>
@@ -149,6 +156,7 @@ function ago(ts) {
           </span>
           <span v-if="isUnread(n)" class="ab-dot"></span>
         </router-link>
+        </component>
       </div>
       <router-link class="ab-settings" to="/notifications" @click="open=false"><Settings2 :size="16"/>Notification settings</router-link>
     </div>
@@ -156,6 +164,7 @@ function ago(ts) {
 </template>
 
 <style scoped>
+.ab-list summary {color:var(--text);font-size:13px;font-weight:650;padding:14px;cursor:pointer;border-block-start:1px solid var(--border)}
 .ab { position: relative; display: flex; }
 .ab-btn { position: relative; }
 .ab-badge {
@@ -165,7 +174,7 @@ function ago(ts) {
   border: 2px solid var(--card, #fff);
 }
 .ab-panel {
-  position: absolute; top: 46px; right: 0; width: 360px; max-width: 90vw;
+  position: absolute; top: 46px; inset-inline-end: 0; width: 360px; max-width: 90vw;
   background: var(--card, #fff); border: 1px solid var(--border, #e2e8f0); border-radius: 14px;
   box-shadow: 0 16px 40px rgba(0,0,0,.16); overflow: hidden; z-index: 1200;
 }

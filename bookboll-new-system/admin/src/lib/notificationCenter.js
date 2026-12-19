@@ -21,3 +21,26 @@ export function overrides(current, parent) {
 export function visibleNotices(items, filter) {
   return items.filter(row => filter === 'all' || (filter === 'action' ? row.action : !row.read))
 }
+
+// A digest only groups routine notices. Decisions keep their individual links.
+export function groupNotices(items, digest) {
+  if (!digest) return [{ key: 'all', rows:items }]
+  const groups = new Map()
+  for (const n of items) {
+    const date = new Date(n.ts)
+    const day = !n.action && n.tone !== 'warn' && !isNaN(date) ? date.toDateString() : ''
+    if (!groups.has(day)) groups.set(day,[])
+    groups.get(day).push(n)
+  }
+  return Array.from(groups, ([key,rows]) => ({key,rows,day:key})).sort((a,b)=>Number(!b.day)-Number(!a.day))
+}
+
+export function deliveryCsv(rows) {
+  const columns = ['id','reference','label','recipient','channel','state','at','attempts','recoveries']
+  function cell(value) {
+    const text = String(value ?? '')
+    const safe = /^[\s]*[=+@-]/.test(text) ? "'" + text : text
+    return '"' + safe.replaceAll('"','""') + '"'
+  }
+  return [columns.join(','),...rows.map(row=>columns.map(k=>cell(row[k])).join(','))].join('\r\n')
+}

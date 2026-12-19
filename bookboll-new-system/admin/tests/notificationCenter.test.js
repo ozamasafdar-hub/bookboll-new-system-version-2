@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { teamPreview, overrides, visibleNotices } from '../src/lib/notificationCenter.js'
+import { teamPreview, overrides, visibleNotices, groupNotices, deliveryCsv } from '../src/lib/notificationCenter.js'
 
 test('role and personal assignments overlap only once and honour opt-outs',()=>{
   const members=[{id:1,role:'owner',eligible:['booking'],email:['booking']},{id:2,role:'staff',eligible:['booking'],email:[]},{id:3,role:'staff',eligible:[],email:[]}]
@@ -18,4 +18,17 @@ test('resetting one override keeps other changes and inherits future defaults',(
   const parent={email:{on:true,body:'Hi'},whatsapp:{on:false}}
   assert.deepEqual(overrides({...parent,whatsapp:{on:true}},parent),{whatsapp:{on:true}})
   assert.equal(overrides(parent,parent),undefined)
+})
+test('daily digest keeps actions separate and preserves every link',()=>{
+  const base={ts:'2026-12-17T10:00:00Z',to:'/bookings'}
+  const items=[base,{...base,action:true},base]
+  assert.equal(groupNotices(items,false)[0].rows.length,3)
+  const groups=groupNotices(items,true)
+  assert.equal(groups[0].rows[0].action,true)
+  assert.equal(groups[1].rows.length,2)
+})
+test('delivery export only includes masked display data and escapes cells',()=>{
+  const csv=deliveryCsv([{id:1,label:'=1+1',recipient:'Team ••11',email:'private@example.com',body:'hidden'}])
+  assert.match(csv,/'=1/)
+  assert.doesNotMatch(csv,/example|hidden/)
 })

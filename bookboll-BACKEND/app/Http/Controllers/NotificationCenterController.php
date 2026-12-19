@@ -52,7 +52,7 @@ class NotificationCenterController extends Controller
             if ($biz->owner_id!=$u->id) $finance['payout_updates']='Payout status and bank updates';
             if ($u->email_verified_at && $u->hasCapability(C::EXPORT_PAYMENTS)) $finance['payout_pdf']='Attach a PDF summary to payout emails';
         }
-        $values = [];
+        $values = ['daily_digest'=>(bool)($prefs['daily_digest']??false)];
         foreach ($personal+$emails as $k=>$label) $values[$k]=(bool)($prefs[$k] ?? true);
         foreach ($finance as $k=>$label) $values[$k]=(bool)($prefs[$k] ?? false);
         $people = [];
@@ -65,13 +65,10 @@ class NotificationCenterController extends Controller
                 'programs'=>AccessScope::pinnedProgramIds($person),
             ];
         }
-        $history = DB::table(NotificationOutbox::TABLE)->where('channel','!=','prepare')
-            ->when(!$platform,fn($q)=>$q->where('business_id',$biz->id))
-            ->when(!($platform ? $manage : $team),fn($q)=>$q->where('recipient_id',$u->id)->where('audience','provider'))
-            ->latest('id')->limit(30)->get(['event','channel','state','updated_at','due_at']);
+        $history = $support ? [] : \App\Services\DeliveryOperations::scope($u)->latest('id')->limit(30)->get(['event','channel','state','updated_at','due_at']);
         $preview = config('preview.enabled') || config('preview.workspace');
         return [
-            'platform'=>$platform,'operations'=>$u->hasRole('super_admin') && !$support,'manage'=>$manage,'team'=>$team,'readOnly'=>$support,
+            'platform'=>$platform,'operations'=>\App\Services\DeliveryOperations::operator($u),'manage'=>$manage,'team'=>$team,'readOnly'=>$support,
             'personal'=>$personal,'emails'=>$emails,'finance'=>$finance,'preferences'=>$values,'people'=>$people,
             'routes'=>$team ? ($biz->notification_routes ?? []) : [],'channels'=>$channels,
             'history'=>$support ? [] : $history,'preview'=>(bool)$preview,

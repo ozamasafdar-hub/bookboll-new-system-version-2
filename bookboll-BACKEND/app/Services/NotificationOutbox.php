@@ -162,7 +162,9 @@ final class NotificationOutbox
                 ->update(['state'=>$next,'reason'=>'worker_interrupted','lease'=>null,'lease_until'=>null,'updated_at'=>now()]);
         }
         foreach ($interrupted as $row) RefundNotifications::failed($row);
+        $blocked=DeliveryOperations::events(DeliveryOperations::paused());
         $ids = DB::table(self::TABLE)->whereIn('state',['pending','retry'])->where('due_at','<=',$now)
+            ->where(fn($q)=>$q->where('channel','prepare')->orWhereNotIn('event',$blocked))
             ->orderBy('due_at')->orderBy('id')->limit($limit)->pluck('id');
         foreach ($ids as $id) $this->attempt($id);
         return $ids->count();
@@ -187,6 +189,9 @@ final class NotificationOutbox
                     ? RefundNotifications::prepare($row->source_id,$row->revision)
                     : app(DocumentDelivery::class)->prepare($row->source,$row->source_id));
                 $state = 'prepared';
+            } elseif (in_array(DeliveryOperations::category($row->event),DeliveryOperations::paused(),true)) {
+                $state='pending';
+                $reason='category_paused';
             } elseif (!($context = $this->resolve($row))) {
                 $state = 'suppressed';
                 $reason = 'ineligible_or_outdated';
@@ -199,6 +204,7 @@ final class NotificationOutbox
                 $handoff = true;
                 $state = $this->transport->send($row, $context);
                 if (!in_array($state, ['accepted','preview','retry','failed','uncertain'], true)) $state = 'uncertain';
+                if ($state==='failed') $reason='sender_rejected';
             }
         } catch (\Throwable $e) {
             $state = $handoff ? 'uncertain' : 'retry';
