@@ -315,7 +315,13 @@ const SECTIONS = [
     background:#172233;
     border-color:var(--border);
   }
-  .pt-doc section :is(p, li, a), .pt-toc a { color:var(--text) }
+  .pt :deep(.lang) { --brand:var(--primary-ink); --danger-ink:#fda4af }
+  .pt :deep(.lang-trigger), .pt :deep(.lang-opt) { color:var(--text) }
+  .pt :deep(.lang-opt.sel), .pt :deep(.lang-opt:hover), .pt :deep(.lang-trigger:hover) {
+    background:#133631;
+    color:var(--primary-ink);
+  }
+  .pt-doc section :is(p, li), .pt-toc a { color:var(--text) }
   .pt-doc section a, .pt-toc a:hover { color:var(--primary-ink) }
   .pt-doc h2 { border-color:var(--border) }
   .pt-callout { background:#133631; border-color:#256c61 }
