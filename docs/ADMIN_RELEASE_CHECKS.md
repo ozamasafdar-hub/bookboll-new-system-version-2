@@ -2,27 +2,35 @@
 
 [Eight-batch roadmap](ADMIN_EXPORTS_POLICIES_WALLETS_ALERTS_PLAN.md) · [Policy editor on preview](https://bookboll-admin-preview.up.railway.app/platform-policies)
 
-**Preview only.** Both wording issues were corrected in English and Arabic. The main preview workspace had 45 Arabic defaults, no saved draft revisions and no released versions. Test releases and agreements were confined to private rehearsal workspaces. Production and general publication remain separate steps.
+**Preview only.** Customer terms, provider terms and privacy are English only. This supersedes the earlier bilingual release plan. The main workspace has no general policy release. No production service was changed.
 
 ## Policy corrections and publication
 
 1. **Event payments.** Customer §8 and provider §9 now explain that Bookboll processes both full online payments and deposits. Any remainder after the fee becomes non-withdrawable booking credit in the event currency once the event ends and funds are verified. Card payments require confirmation of receipt in Wise. Players pay any balance on arrival directly to the host. The venue booking is separate.
 2. **Agreement.** Customers accept for themselves. An authorised owner accepts for the business. Signing in or continuing to use the site does not record agreement. Deferring keeps existing records and permitted cancellation and refund options accessible. Privacy updates are notices and leave marketing preferences unchanged.
-3. **Publication.** Review the Arabic and English text side by side, including current fee rates, cancellation windows and payout rules. Check the change summary in both languages. The editor has a single summary field, so include both languages when preparing the release. Obtain separate approval for production and for publishing the reviewed text.
+3. **Publication.** Review the English terms, change summary, fee rates, cancellation windows and payout rules before publishing. Controls may use Arabic. The policy body and headings stay in English. Obtain separate approval for production and general publication.
 
 ## Preview revisions
 
-The `codex/payments-railway-preview` branch includes the policy and regression changes in `146f0d62fed8`. Follow-up `d70d4c0964ff` connects the three public pages to the active site language. Preview testing found that the previous locale variable remained English even when the page switched to right-to-left Arabic.
+The `codex/payments-railway-preview` branch uses `569b915eb44d` on all three services. It supersedes the bilingual reader from `146f0d62fed8` and `d70d4c0964ff`.
 
 | Railway preview service | Running source | Deployment ID |
 |---|---|---|
-| [bookboll-admin](https://railway.com/project/b06ae313-6155-4840-8d56-eb85b129dea3/service/45ae9d65-41a7-4694-b2ad-4b3b5be119a7?environmentId=4e93ebf7-420e-4390-8c47-51cf198e98dd&id=f2a1c666-4fab-4545-b082-d3012e7d9e59) | `146f0d62fed8` | `f2a1c666-4fab-4545-b082-d3012e7d9e59` |
-| [bookboll-marketplace](https://railway.com/project/b06ae313-6155-4840-8d56-eb85b129dea3/service/eaea175b-f4cf-4faa-bf2e-3c0d3966d692?environmentId=4e93ebf7-420e-4390-8c47-51cf198e98dd&id=ced2e5f5-767c-44c9-85ef-fb74f0d94cc6) | `d70d4c0964ff` | `ced2e5f5-767c-44c9-85ef-fb74f0d94cc6` |
-| [bookboll-business](https://railway.com/project/b06ae313-6155-4840-8d56-eb85b129dea3/service/466bb8c9-adf2-40b5-963f-72518b02df43?environmentId=4e93ebf7-420e-4390-8c47-51cf198e98dd&id=e5c6cc63-6f88-4827-9ab6-05fa283288b4) | `d70d4c0964ff` | `e5c6cc63-6f88-4827-9ab6-05fa283288b4` |
+| [bookboll-admin](https://railway.com/project/b06ae313-6155-4840-8d56-eb85b129dea3/service/45ae9d65-41a7-4694-b2ad-4b3b5be119a7?environmentId=4e93ebf7-420e-4390-8c47-51cf198e98dd&id=f6e8f257-e172-4701-b12c-aadd1674d205) | `569b915eb44d` | `f6e8f257-e172-4701-b12c-aadd1674d205` |
+| [bookboll-marketplace](https://railway.com/project/b06ae313-6155-4840-8d56-eb85b129dea3/service/eaea175b-f4cf-4faa-bf2e-3c0d3966d692?environmentId=4e93ebf7-420e-4390-8c47-51cf198e98dd&id=482ea519-db70-433d-8f32-6ef2a4f9bf1c) | `569b915eb44d` | `482ea519-db70-433d-8f32-6ef2a4f9bf1c` |
+| [bookboll-business](https://railway.com/project/b06ae313-6155-4840-8d56-eb85b129dea3/service/466bb8c9-adf2-40b5-963f-72518b02df43?environmentId=4e93ebf7-420e-4390-8c47-51cf198e98dd&id=41222064-e91a-4c8b-9d7d-70379c6321a5) | `569b915eb44d` | `41222064-e91a-4c8b-9d7d-70379c6321a5` |
 
 The admin service returned transient HTTP 502 responses during replacement. The interrupted checks passed after Railway reported success. Check readiness before running sign-in tests or starting any publication.
 
-## Verification
+## English-only policy verification
+
+All three frontend builds succeeded. All 795 frontend tests passed. The 84 focused backend tests passed with 806 assertions. The policy tests cover all 45 English topics, resolved rules, older bilingual snapshots, duplicate releases, scheduled publication, Arabic field rejection and agreement permissions. Existing versions and acceptance records remain stored as originally signed. The reader only returns English. If an old change note contains Arabic, it directs readers to the full terms. A publisher needs an English summary for any new release.
+
+Chrome tested desktop (1474 px), mobile (390 px) and narrow mobile (320 px) layouts. The 36 checks before publication and 40 isolated release views covered customer terms, provider terms, privacy and branded customer terms under English and Arabic site settings. Both desktop and mobile ran in light and dark mode. The narrow checks used dark mode. Automatic translation was blocked during testing. The policy body remained English and left-to-right. The editor covered editing, search, required rule values, saving, comparison, review, scheduling controls, isolated publication, history and denied provider access. The agreement API checks covered stale versions, concurrent requests, skipped updates and role restrictions.
+
+Customer and provider sign-in, deferral, history, owner-only acceptance and repeat sessions passed. English was recorded as the policy language for all new test agreements, including those accepted through Arabic controls. A branded-site agreement carried across to the marketplace. Temporary releases and their agreements were removed. All 45 main draft topics were English only. No general release was issued. The four company balance figures and both checked provider wallets were unchanged.
+
+## Earlier Batch 8 verification
 
 Chrome used desktop and phone viewports at 1474 and 390 CSS pixels in light and dark mode. Narrow checks included 320 pixels, touch emulation and Arabic right-to-left layout. These were browser tests with QA accounts. No physical device certification is implied.
 
@@ -38,7 +46,7 @@ Chrome used desktop and phone viewports at 1474 and 390 CSS pixels in light and 
 
 The company’s available, processing, in-transfer and statement balances and both checked provider wallets stayed unchanged across comparison reads. The QA scripts removed their isolated releases and linked agreements. No QA plan changes were made. Preview checks used a Super Admin, Free provider owners, facility managers, restricted staff, a viewer, a support session and customers. Successful Premium exports, plan expiry and scoped platform permissions were checked with isolated backend fixtures. Repeat those paths on preview with dedicated accounts before a production sign-off.
 
-### Policy regression checks
+### Earlier bilingual policy checks
 
 Chrome passed 36 public page checks across customer terms, provider terms, privacy and branded customer terms. The checks compared each revised paragraph in English and Arabic at 1474 and 390 pixels in both themes, plus Arabic at 320 pixels in dark mode. External automatic translation was blocked to verify the built-in wording independently. Some surrounding text on the older pages still relies on automatic translation. The isolated release reader used all 45 bilingual sections. Repeated customer and owner logins showed no second prompt after acceptance. Cleanup and the wallet comparison passed.
 
@@ -49,11 +57,11 @@ All three builds succeeded. The 795 frontend tests passed, including the 300 mar
 - Admin, marketplace and business builds succeeded. All 795 frontend tests passed (495 admin, 295 marketplace and 5 business). The builds reported non-blocking bundle-size and import warnings.
 - All 3,302 backend tests passed across the full run and targeted rerun. The first pass had 3,133 passes and 169 failures across 17 suites. After enabling PDO SQLite, restoring the payment rules and both preview routing files to the isolated checkout and updating the two fixtures, all 185 cases in those same 17 suites passed with 946 assertions. That gives 3,117 unaffected passes plus 185 verified rerun cases. The total includes the 139 SQLite tests.
 - Use a dedicated disposable MariaDB database with the PHP PDO SQLite extension enabled. The accounting, event, credit and refund tests also create in-memory SQLite tables. The [invitation](../bookboll-BACKEND/tests/Feature/EventJoinPaymentTest.php) and [refund report](../bookboll-BACKEND/tests/Feature/PaymentRefundReportCacheTest.php) fixtures now include the policy and notification migrations they depend on. No assertions were removed.
-- [Policy regression coverage](../bookboll-BACKEND/tests/Feature/PlatformPolicyTest.php) now uses the actual Arabic defaults and checks all section headings and bodies, numeric references, placeholders, paragraph and bullet counts, support addresses and the resolved public response. [Agreement tests](../bookboll-BACKEND/tests/Feature/PolicyAgreementTest.php) cover subject and release boundaries.
+- [Policy regression coverage](../bookboll-BACKEND/tests/Feature/PlatformPolicyTest.php) now verifies the English-only workflow. [Agreement tests](../bookboll-BACKEND/tests/Feature/PolicyAgreementTest.php) cover subject and release boundaries.
 
 ## Release and rollback checklist
 
 - Before release, capture a database backup and confirm the intended revision, environment, migration status, access scopes, customer-review pause and messaging safeguards. Batch 8 adds no schema changes. Check the earlier platform policy and agreement migrations on a recent copy.
 - Deploy the reviewed application only after separate approval. Verify health, a read-only wallet comparison, export access and the existing public pages before publishing terms. Existing saved drafts keep their own contents. Compare them with the translated defaults before publishing.
-- For each approved publication, check the audience, language pair, effective time, resolved rules and summary. Verify one prompt per affected customer or business and no repeat after acceptance. Monitor failed requests, agreement errors and unexpected access denials.
+- For each approved publication, check the audience, English text, effective time, resolved rules and summary. Verify one prompt per affected customer or business and no repeat after acceptance. Monitor failed requests, agreement errors and unexpected access denials.
 - If a release causes problems, stop further publication. Roll back application code to a known compatible build with the agreement checks intact. Retain policy versions and acceptance records. Correct published text through a newly reviewed version. Never delete agreements to undo a release.
