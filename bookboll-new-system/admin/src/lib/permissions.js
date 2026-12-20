@@ -234,12 +234,14 @@ export const PAGE_CAP = {
   '/audit-logs':    CAP.PLATFORM_ADMIN,
   '/venue-requests':CAP.APPROVE_LISTINGS,
   '/settings':      null,
+  '/commercial-terms': [CAP.VIEW_PAYMENTS, CAP.VIEW_WALLET],
   '/service-rules': null, // Everyone can read. The server decides who may change global rules.
 }
 
 /** Can `role` (+ overrides) open the page at `path`? */
 export function canAccessPage(path, role, overrides = null) {
   if (path === '/platform-policies') return role === 'super_admin' || (role === 'admin' && can(CAP.DRAFT_POLICIES, role, overrides))
+  if (path === '/commercial-terms' && ![...PROVIDER_ROLES, 'senior_employee', 'junior_employee', 'guard'].includes(role)) return false
   if (path === '/provider-rewards' && !PROVIDER_ROLES.includes(role)) return false
   if (role==='data_room') return path==='/dashboard'
   if (path==='/admin') return !['platform_staff','platform_viewer'].includes(role)

@@ -100,6 +100,7 @@ const router = createRouter({
     admin('/tracking', Tracking),
     admin('/notifications', Notifications),
     admin('/service-rules', () => import('./pages/ServiceRules.vue')),
+    admin('/commercial-terms', () => import('./pages/CommercialTerms.vue')),
     admin('/platform-policies', () => import('./pages/PlatformPolicies.vue')),
     admin('/email-sender', EmailSender),
     admin('/whatsapp', WhatsAppPage),

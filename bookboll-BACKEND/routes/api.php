@@ -619,6 +619,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
         // page. WRITING them is the Brand page, gated as the dashboard gates it.
         Route::get('settings', [SettingController::class, 'index'])->name('settings.index');
         Route::get('service-rules', [\App\Http\Controllers\ServiceRuleController::class, 'show'])->name('settings.service-rules');
+        Route::get('commercial-terms', \App\Http\Controllers\ProviderCommercialTermsController::class)
+            ->middleware('capability:view_payments,view_wallet')->name('settings.commercial-terms');
         Route::prefix('customer-wallets')->middleware(\App\Http\Middleware\WalletAccess::class.':customer')->group(function () {
             Route::match(['get','post'],'payments/{id}/reconciliation', [\App\Http\Controllers\Admin\CustomerWalletController::class,'reconciliation'])->whereNumber('id')->middleware('throttle:30,1');
             Route::get('',[\App\Http\Controllers\Admin\CustomerWalletController::class,'index']);
