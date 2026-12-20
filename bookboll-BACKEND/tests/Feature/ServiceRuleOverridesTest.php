@@ -34,6 +34,35 @@ beforeEach(function () {
     $this->actingAs($this->admin,'sanctum');
 });
 
+it('isolates simultaneous overrides by scope AND target even when numeric IDs coincide',function(){
+    $first = $this->business;
+    $second = Business::create(['name'=>'Second club','username'=>'second-club','owner_id'=>User::factory()->create()->id,'plan'=>'free','status'=>'active']);
+    $a = ['booking_hold_minutes'=>16,'membership_checkout_notice'=>'First club','event_join_notice'=>'First event'];
+    $b = ['booking_hold_minutes'=>18,'membership_checkout_notice'=>'Second club','event_join_notice'=>'Second event'];
+    $this->postJson($this->url,ruleBatch($this,'business',$a))->assertOk();
+    $this->business = $second;
+    $this->postJson($this->url,ruleBatch($this,'business',$b))->assertOk();
+    expect(Rules::venue($this->venue))->toMatchArray($a);
+    $program = (new ClassProgram)->forceFill(['operator_type'=>'provider','operating_business_id'=>$first->id])->setRelation('venue',null);
+    expect(Rules::membership($program)['membership_checkout_notice'])->toBe('First club');
+    $program->operating_business_id = $second->id;
+    expect(Rules::membership($program)['membership_checkout_notice'])->toBe('Second club');
+    $game = (new HostedGame)->setRelation('eventVenue',$this->venue);
+    expect(Rules::event($game)['event_join_notice'])->toBe('First event');
+
+    $defaults = \App\Support\BookingPolicies::published();
+    foreach (['country','city'] as $scope) {
+        $this->postJson($this->url,ruleBatch($this,$scope,$a))->assertOk();
+        $id = $this->$scope->id;
+        $different = [$scope=>$id+9000000];
+        expect(Rules::resolve($different)['rules'])->toBe($defaults);
+        $other = $scope === 'city' ? 'country' : 'city';
+        expect(Rules::resolve($different + [$other=>$id])['sources']['event_join_notice'])->not->toBe($scope);
+    }
+    $this->actingAs($this->owner,'sanctum')->getJson($this->url)
+        ->assertOk()->assertJsonPath('data.rules.membership_checkout_notice','First club');
+});
+
 it('can withdraw a scheduled change without deleting the approval or altering live terms', function () {
     $batch = ruleBatch($this,'city',['trial_cancel_policy'=>'Scheduled trial'],[
         'start'=>now('UTC')->addHours(3)->format('Y-m-d\TH:i:s\Z'),

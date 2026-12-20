@@ -28,7 +28,9 @@ final class ServiceRuleOverrides
             $now = CarbonImmutable::now('UTC');
             $rows = DB::table(self::TABLE)->where(function ($q) use ($targets) {
                 foreach ($targets as $scope => $id) {
-                    $q->orWhere(['scope' => $scope, 'target_id' => $id]);
+                    // An array passed directly to orWhere also ORs its entries.
+                    // Each alternative must match both the scope and its exact target.
+                    $q->orWhere(fn ($target) => $target->where('scope', $scope)->where('target_id', $id));
                 }
             })->whereNull('revoked_at')->where('starts_at', '<=', $now)
                 ->where(fn ($q) => $q->whereNull('ends_at')->orWhere('ends_at', '>', $now))
@@ -40,6 +42,7 @@ final class ServiceRuleOverrides
                 $parentSources = $sources;
                 $own = [];
                 foreach ($rows->get($scope, []) as $row) {
+                    if ((int) $row->target_id !== (int) $targets[$scope]) continue;
                     $key = $row->rule_key;
                     if (!in_array($key, BookingPolicies::PUBLIC_KEYS, true)) continue;
                     $rules[$key] = is_int($rules[$key]) ? (int) $row->value : $row->value;
