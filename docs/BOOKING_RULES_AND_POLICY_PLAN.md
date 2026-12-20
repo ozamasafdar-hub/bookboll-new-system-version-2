@@ -1,15 +1,15 @@
-# Bookboll booking rules and policy plan
+# Bookboll service rules and policy plan
 
 ## Scope
 
-Use this roadmap for work on booking rules, regional rates and provider exceptions. The [earlier admin plan](ADMIN_EXPORTS_POLICIES_WALLETS_ALERTS_PLAN.md) covers the original policy editor and acceptance rollout. Policies remain in English. Railway preview is the only release target for Batch 1.
+Use this roadmap for work on booking, membership and event rules, regional rates and provider exceptions. The [earlier admin plan](ADMIN_EXPORTS_POLICIES_WALLETS_ALERTS_PLAN.md) covers the original policy editor and acceptance rollout. Policies remain in English. Railway preview is the only release target for Batches 1 and 2.
 
 ## Batches
 
 | Batch | Work | Completion check |
 | --- | --- | --- |
 | 1 | Audit published terms and correct misleading ownership, rates, deadlines and refund wording. Rename the Payments navigation item to Payment Records. | Rehearse publication, verify version 3 for both audiences and preserve earlier signatures. |
-| 2 | Centralise the platform booking settings, checkout preview and explanation of who controls each rule. | Platform staff can preview the customer experience without saving. Providers can read the applicable rules. |
+| 2 | Centralise settings and checkout previews for bookings, memberships and events. Show who controls each rule. | Platform staff can preview the customer experience without saving. Providers can read the applicable rules. |
 | 3 | Add platform-managed regional and business exceptions for eligible rules. | Show the inherited value, any override, the effective date and who approved it. Test activation, expiry and fallback across countries, cities and businesses. |
 | 4 | Give providers a read-only view of their applicable commercial terms. | Show the source of each fee by channel, including venue and listing exceptions. Keep rates separate from customer deposits and provider tax. |
 | 5 | Make checkout, booking details, cancellation previews, receipts and messages consistent on both storefronts. | The displayed cutoff, currency and refund outcome agree with the recorded booking. |
@@ -38,7 +38,7 @@ On 20 December 2026, the starting copies on preview were customer v2 (16 topics)
 - The [English defaults](../bookboll-BACKEND/resources/policy-sections.json) and [required placeholders](../bookboll-BACKEND/app/Support/PlatformPolicies.php) apply to new drafts. Compare any existing draft with the current release before editing. Retired placeholders must be removed before publishing. Preserve custom edits and earlier signed snapshots.
 - The [shared checkout notices](../bookboll-new-system/shared/bookingPolicies.js) display current timings. Changing general agreement text does not change the underlying payment, commission, refund or access rules. Regional cancellation overrides are future work.
 
-## Railway preview verification
+## Batch 1 Railway preview verification
 
 The preview branch `codex/payments-railway-preview` deployed application commit `a717d8e7` to the admin, marketplace and business services. The first admin build encountered HTTP 429 from the base image registry. Retrying the same commit succeeded.
 
@@ -53,3 +53,27 @@ The preview branch `codex/payments-railway-preview` deployed application commit 
 - After publication, every customer and provider topic matched the reviewed English text. The previous version links still opened v2. The privacy text matched v1.
 - Both QA accounts were blocked before acceptance. Protected reads and writes returned HTTP 428. Escape and clicking the backdrop left the prompt open. The customer and business owner each accepted once. Fresh sign-ins restored access without prompting again. Staff saw the owner’s business acceptance. The history viewer matched all three signed versions, including their effective times.
 - No layout or script errors appeared in these checks. Four company balance totals stayed unchanged. No production settings, financial records or signed copies were edited. The QA accounts retain their legitimate preview v3 acceptance history.
+
+## Batch 2 · Service rules
+
+Open **Settings → Service rules** at `/service-rules`. Old General settings links for policies lead here. This page controls the working rules. **Platform policies** remains the separate editor for signed documents. Changing a service rule does not republish or rewrite an agreement.
+
+| Service | Platform controls | Other decisions |
+| --- | --- | --- |
+| Bookings | Slot hold, online payment deadline, internal payment grace, refund deadline and no-show notice. | The venue deadline applies to new bookings on both storefronts. Customer cancellation forfeits an online deposit. The processing grace is visible only to authorised platform admins. |
+| Memberships | Separate guidance for paid enrolment and free trials. | The selected plan sets the price, trial length, renewal method, pauses and when access ends. The preview uses examples. The customer's actual plan determines checkout and existing enrolments keep their terms. |
+| Events | Time to hold the host's venue and a notice for paid players. | Hosts set spot prices, payment options and joining deadlines. The host's booking follows the venue rules. The player refund deadline stays fixed at 48 hours for full payments. A player who leaves loses their deposit. A whole-event cancellation returns eligible deposits. Private invitations require no payment. |
+
+Only a global Platform Admin or Super Admin with platform administration access can change these settings. Providers can inspect the rules and switch between examples. A business support session cannot edit them. Previewing a change does not save it. Save reviews the changed fields in the selected tab. Switching tabs with edits offers to keep or discard them.
+
+- [Service rules page](../bookboll-new-system/admin/src/pages/ServiceRules.vue) and [checkout messages](../bookboll-new-system/shared/serviceRules.js) share wording with the customer screens.
+- [Rule resolution](../bookboll-BACKEND/app/Support/BookingPolicies.php) serves the dashboard at `GET /api/admin/service-rules` and the public checkout at `GET /api/marketplace/booking-policies`. [Settings writes](../bookboll-BACKEND/app/Services/SettingService.php) validate the submitted values, enforce edit permissions and synchronise the older slot lock key.
+- Batch 3 remains the place to introduce geographic and business exceptions. Keep existing pricing, plan choices and accepted policy versions intact.
+
+### Preview verification for Batch 2
+
+- Railway preview deployed `d7eae5d5` to all three services and `a684074b` to admin and marketplace for layout and contrast. The rule, checkout, cancellation, membership and event suites passed locally with 341 backend tests. The admin and marketplace builds passed with 500 admin tests and 295 marketplace tests.
+- Railway preview returned the same public rules to providers and customers. Only the platform admin response contained processing grace. Invalid values were rejected and provider updates were denied. The exact editor save API is the bulk settings endpoint. Railway preview blocks the single-setting URL containing `membership_checkout_notice` because its integration guard matches `checkout` in the path. The editor uses the working bulk route. Both write paths were tested against a disposable local database.
+- Platform admin and provider owner accounts checked all ten preview scenarios at 1474 and 390 pixels in light and dark mode in Chrome. Also checked the menu at 320 pixels, validation, unsaved edits, reset, discard and the confirmation review. Browser-only save responses tested failure and retry without changing shared settings.
+- Customer checks used a preview venue listing, paid plan and cancelled deposit event. Browser-only holds and optional sample notices allowed tests without reserving inventory or publishing messages. Browser fixtures also covered full payment for an event, expiring and automatically renewing trials, and switching to paid enrolment. The booking terms link measured 7.34 to 1 in light mode and 7.20 to 1 in dark mode. No purchase, enrolment, join or payment was submitted.
+- Existing customer and provider v3 documents remain in force. Both QA accounts still had access without a new acceptance prompt. Four Bookboll wallet totals were unchanged. No policy was published or accepted as part of this batch. No production changes.
