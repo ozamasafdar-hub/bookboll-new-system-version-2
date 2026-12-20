@@ -40,6 +40,7 @@ class OnlineMembershipController extends Controller
             }
             abort_if($orders->whereIn('status', ['paid','settling','open','subscribed'])->exists(), 409, 'Trials are for new members before their first checkout.');
             $terms['sale_quote'] = $quote;
+            $terms['service_terms'] = \App\Support\TransactionTerms::membership($program, MembershipListingPolicy::business($program), $quote['timezone']);
             $terms['accepted_at'] = now()->toIso8601String();
             $member = ProviderMember::create(['program_id'=>$program->id, 'name'=>$user->name, 'email'=>$user->email,
                 'plan_name'=>'Free trial', 'status'=>'active', 'agreed_fee'=>0, 'billing_interval'=>'once', 'currency'=>$program->currency,
@@ -92,7 +93,7 @@ class OnlineMembershipController extends Controller
 
             $visible = MembershipListingPolicy::visible($member->program, $brand);
             $trial = $order->status === 'trial';
-            $savedZone = $order->terms['sale_quote']['timezone'] ?? null;
+            $savedZone = $order->terms['sale_quote']['timezone'] ?? $order->terms['service_terms']['timezone'] ?? null;
             $status = $trial && !empty($order->terms['converted_member_id']) ? 'converted' : $member->effectiveStatus($savedZone);
             $action = null;
             $nextDue = null;
@@ -208,13 +209,14 @@ class OnlineMembershipController extends Controller
                     'Your prepaid access continues through its included dates or visits. There are no future payments to cancel.');
             }
             abort_if(MembershipCollection::where('member_id',$id)->where('status','open')->exists(), 409, 'Finish or close the outstanding payment link before changing this membership.');
-            $today = $ledger->today($member);
+            $zone = $order->terms['sale_quote']['timezone'] ?? $order->terms['service_terms']['timezone'] ?? null;
+            $today = $zone ? now($zone)->toDateString() : $ledger->today($member);
             $allowedStates = $action === 'cancel' && $member->access_terms ? ['active','paused','upcoming'] : ['active','paused'];
-            abort_unless(in_array($member->effectiveStatus($order->terms['sale_quote']['timezone'] ?? null), $allowedStates, true), 409, 'This membership is outside its active dates.');
+            abort_unless(in_array($member->effectiveStatus($zone), $allowedStates, true), 409, 'This membership is outside its active dates.');
             $member = $ledger->sync($member);
             if ($action === 'cancel') {
                 $end = null;
-                if ($order->status !== 'trial' && ($order->terms['cancel_mode'] ?? '') === 'period_end') {
+                if ($order->status !== 'trial' && ($order->terms['sale_quote']['cancel_mode'] ?? $order->terms['cancel_mode'] ?? '') === 'period_end') {
                     $end = $ledger->summary($member)['charges']->where('status','paid')->max('period_end');
                 }
                 if ($end && $end >= $today && $member->status === 'active') {

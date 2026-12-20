@@ -153,6 +153,7 @@ it('opens the exact offline receipt and downloads a scoped PDF after a retried p
     expect($pdf->getContent())->toStartWith('%PDF-');
     $this->get('/api/admin/provider-members/'.$other->id.'/payments/'.$receipt->id.'/receipt')->assertNotFound();
     $stranger=User::factory()->create(['status'=>'active']);$stranger->assignRole('provider_admin');
+    Business::create(['name'=>'Separate business','username'=>'other-'.Str::random(10),'owner_id'=>$stranger->id,'status'=>'active']);
     $this->actingAs($stranger)->getJson($path.'/payments/'.$receipt->id.'/receipt')->assertNotFound();
     $this->getJson('/api/admin/offline-membership-receipts')->assertOk()->assertJsonCount(0,'data.data');
 });
@@ -227,6 +228,7 @@ it('reports offline collections once and links assessed system fees back to thei
     $this->actingAs($admin)->getJson($fees)->assertOk()->assertJsonPath('data.payments.data.0.status','voided')
         ->assertJsonPath('data.summary.0.platform_fees',0);
     $stranger=User::factory()->create(['status'=>'active']);$stranger->assignRole('provider_admin');
+    Business::create(['name'=>'Separate business','username'=>'other-'.Str::random(10),'owner_id'=>$stranger->id,'status'=>'active']);
     $this->actingAs($stranger)->getJson($report.'&presentation=payments')->assertOk()->assertJsonPath('data.payments.total',0);
 });
 it('rejects date inversions currency changes after receipts and programme moves',function(){

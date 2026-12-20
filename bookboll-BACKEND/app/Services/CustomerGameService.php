@@ -335,7 +335,9 @@ class CustomerGameService
                     'charge'                  => $charge,
                     'payment_model_version' => isset($charge['policyVersion']) ? 2 : 1,
                     'payment_mode' => $charge['paymentMode'] ?? null,
-                    'payment_policy' => isset($charge['policyVersion']) ? $charge : null,
+                    'payment_policy' => isset($charge['policyVersion']) ? $charge + [
+                        'service_terms' => \App\Support\TransactionTerms::event($venue, $data),
+                    ] : null,
                     'community_id'            => $community?->id,
                     'community_public'        => $community ? (bool) ($data['community_public'] ?? false) : false,
                     'moderation_status'       => 'active',
@@ -880,8 +882,11 @@ class CustomerGameService
         $courtNow = $split['now'];
 
         $allConfirmed = count($data['manual_participants'] ?? []) === (int)($data['max_players'] ?? 0) && (int)($data['max_players'] ?? 0)>0;
+        $eventRates = app(\App\Support\MarketSettings::class)->config($venue?->country_id,
+            $venue?->city_id ? \Nnjeim\World\Models\City::find($venue->city_id) : null);
         $policy = $allConfirmed ? \App\Support\EventPaymentPolicy::quote('full_online', 0, $currency, 0, true)
-            : \App\Support\EventPaymentPolicy::quote($data['payment_mode'] ?? 'full_online', $data['price_per_person'] ?? 0, $currency, $listing->base_price, false, $data['deposit_per_person'] ?? null, $this->seatFeePct($listing));
+            : \App\Support\EventPaymentPolicy::quote($data['payment_mode'] ?? 'full_online', $data['price_per_person'] ?? 0, $currency, $listing->base_price, false, $data['deposit_per_person'] ?? null, (float) $eventRates['effective']['event']);
+        $policy['eventFeeSource'] = $allConfirmed ? 'no_fee' : $eventRates['sources']['event'];
         if ($allConfirmed) $policy['manual_only'] = true;
         // Guests pay the event fee when joining; hosting only pays for the court.
         $serviceFee = 0;
@@ -897,7 +902,9 @@ class CustomerGameService
         $charge['paymentMethod']  = $method;
         $charge['paymentMethods'] = $plan['methods'];
         $charge = array_merge($charge, $policy);
-        $charge['courtFeeRate'] = app(BookingWalletService::class)->courtCommissionPct($listing);
+        $courtRate = \App\Support\CommissionPolicy::resolve($listing, 'marketplace');
+        $charge['courtFeeRate'] = $courtRate['rate'];
+        $charge['courtFeeSource'] = $courtRate['source'];
 
         return $charge;
     }
@@ -1171,6 +1178,7 @@ class CustomerGameService
             'origin'         => 'customer_game',
             'commission_channel' => 'marketplace',
             'commission_effective_pct' => $charge['courtFeeRate'] ?? null,
+            'commission_rate_source' => $charge['courtFeeSource'] ?? null,
             'commission_currency' => $charge['currency'],
             'commission_fee_minor' => isset($charge['courtFeeRate']) ? \App\Support\Money::percentOf(
                 \App\Support\Money::toMinor($charge['courtTotal'], $charge['currency']), (float) $charge['courtFeeRate']) : null,
@@ -1675,7 +1683,7 @@ class CustomerGameService
         try {
             $venue       = $booking->venue_id ? Venue::find($booking->venue_id) : null;
             if (($booking->financial_context['operator'] ?? $venue?->operator_type) === 'bookboll') return;
-            $ownerUserId = $venue?->owner_user_id;
+            $ownerUserId = $booking->financial_context['venue_owner_id'] ?? $venue?->owner_user_id;
 
             if (! $ownerUserId || $courtPrice <= 0) {
                 return;   // Bookboll-run venue — there is no provider to pay
@@ -1686,10 +1694,10 @@ class CustomerGameService
             $wallets->recordBookingOnlinePayment([
                 'bookingId'     => $booking->id,
                 'ownerUserId'   => $ownerUserId,
-                'countryId'     => $wallets->countryIdForVenue($venue),
+                'countryId'     => $booking->financial_context['country_id'] ?? $wallets->countryIdForVenue($venue),
                 'total'         => $courtPrice,
-                'currency'      => $this->venueCurrency($venue),
-                'ratePct'       => $booking->commission_effective_pct ?? $wallets->courtCommissionPct($booking->listing),
+                'currency'      => $booking->commission_currency ?: ($booking->currency ?: $this->venueCurrency($venue)),
+                'ratePct'       => \App\Support\RecordedBookingFee::rate($booking),
                 'receiptIds'    => $receiptIds,
                 'customerLabel' => $booking->user?->name ?: 'Hosted event',
                 // Capped at the platform fee inside the ledger, which leaves
@@ -1697,6 +1705,7 @@ class CustomerGameService
                 'loyaltyRedeem' => $reward,
             ]);
         } catch (\Throwable $e) {
+            \App\Support\RecordedBookingFee::flagForReview($booking, $receiptIds, $e);
             // A booking is paid whether or not the ledger writes; never roll the
             // host's payment back over an accounting error.
             Log::error('Hosted game provider wallet credit failed', [
@@ -1760,7 +1769,9 @@ class CustomerGameService
             ? GameJoinRequest::where('game_id', $game->id)->where('joiner_customer_id', $viewer->uuid)->orderByDesc('id')->first()
             : null;
 
-        $decorated['serviceRules'] = \App\Support\ServiceRuleOverrides::event($game);
+        $decorated['serviceRules'] = isset($game->payment_policy['service_terms']['values'])
+            ? \Illuminate\Support\Arr::only($game->payment_policy['service_terms']['values'], ['event_credit_hours', 'event_join_notice'])
+            : \App\Support\ServiceRuleOverrides::event($game);
         $decorated['leaving_terms'] = \App\Support\CustomerServiceTerms::event($game, $game->payment_mode);
         return sendSuccess('Event', [
             'game'      => $decorated,
@@ -2188,10 +2199,11 @@ class CustomerGameService
             if ($financialFields && GameJoinRequest::where('game_id', $game->id)->exists()) {
                 return sendError('Payment terms cannot change after someone joins or enters the waitlist. Cancel the event to refund paid guests, then create a new game.', [], 422);
             }
-            if (array_key_exists('price_per_person', $patch) || array_key_exists('payment_mode', $patch) || array_key_exists('deposit_per_person', $patch)) {
+            if ($financialFields) {
                 $listing = Listing::find($game->listing_id);
                 try {
-                    $patch['payment_policy'] = \App\Support\EventPaymentPolicy::quote($patch['payment_mode'] ?? $game->payment_mode, $patch['price_per_person'] ?? $game->price_per_person, $game->currency, $listing?->base_price ?? 0, false, $patch['deposit_per_person'] ?? ($game->payment_mode === 'deposit' ? ($game->payment_policy['onlineDue'] ?? null) : null), (float)($game->payment_policy['eventFeeRate'] ?? $this->seatFeePct($listing)));
+                    $patch['payment_policy'] = \App\Support\EventPaymentPolicy::quote($patch['payment_mode'] ?? $game->payment_mode, $patch['price_per_person'] ?? $game->price_per_person, $game->currency, $listing?->base_price ?? 0, false, $patch['deposit_per_person'] ?? ($game->payment_mode === 'deposit' ? ($game->payment_policy['onlineDue'] ?? null) : null), (float)($game->payment_policy['eventFeeRate'] ?? $this->seatFeePct($listing)))
+                        + \Illuminate\Support\Arr::only($game->payment_policy ?? [], ['service_terms', 'eventFeeSource']);
                 } catch (\RuntimeException $e) { return sendError($e->getMessage(), [], 422); }
             }
             if (array_key_exists('max_players', $patch) && (int)$patch['max_players'] > (int)$game->max_players && (float)$game->price_per_person <= 0) return sendError('This game has only host-added players. Create a priced game before opening paid spots.', [], 422);
@@ -2368,10 +2380,10 @@ class CustomerGameService
             'id'                 => $r->uuid,
             'game_id'            => $r->game?->uuid,
             'paid_mode' => $paidMode,
-            'leaving_terms' => $paymentState === 'paid' && $r->game ? \App\Support\CustomerServiceTerms::event($r->game, $paidMode) : null,
+            'leaving_terms' => $paymentState === 'paid' && $r->game ? \App\Support\CustomerServiceTerms::event($r->game, $paidMode, $r) : null,
             'credit_deadline' => $paymentState === 'paid' && $r->game && EventJoinPaymentService::uses($r->game)
                 && $paidMode === 'full_online'
-                ? app(EventJoinPaymentService::class)->creditDeadline($r->game)->toIso8601String() : null,
+                ? app(EventJoinPaymentService::class)->creditDeadline($r->game, $r)->toIso8601String() : null,
             'joiner_customer_id' => $r->joiner_customer_id,
             'host_added' => (bool)$r->host_added,
             'private_invite' => ($r->payment_snapshot['source'] ?? null) === 'player_link',
@@ -2494,7 +2506,10 @@ class CustomerGameService
                     'charge'              => $charge,
                     'payment_model_version' => 2,
                     'payment_mode' => $charge['paymentMode'],
-                    'payment_policy' => $charge,
+                    'payment_policy' => $charge + [
+                        'service_terms' => \App\Support\TransactionTerms::event($firstListing ? $this->venueFor($firstListing) : null,
+                            ['game_date'=>$first['date'], 'start_time'=>$first['start_time']] + $data),
+                    ],
                     'community_id'        => $community?->id,
                     'community_public'    => $community ? (bool) ($data['community_public'] ?? false) : false,
                     'moderation_status'   => 'active',
@@ -2634,7 +2649,9 @@ class CustomerGameService
             $line = $this->charge($currency, $courtTotal, $courtNow, 0, $method === 'online', 0);
             $line['rewardCap'] = $rewardCap;
             $line['paymentMethod'] = $method;
-            $line['courtFeeRate'] = app(BookingWalletService::class)->courtCommissionPct($listing);
+            $courtRate = \App\Support\CommissionPolicy::resolve($listing, 'marketplace');
+            $line['courtFeeRate'] = $courtRate['rate'];
+            $line['courtFeeSource'] = $courtRate['source'];
             $lines[] = $line;
         }
 
@@ -2968,7 +2985,7 @@ class CustomerGameService
             'currency'                => $g->currency ?? '',
             'payment_model_version' => (int) ($g->payment_model_version ?: 1),
             'payment_mode' => $g->payment_mode,
-            'payment_summary' => $g->payment_policy,
+            'payment_summary' => $g->payment_policy ? \Illuminate\Support\Arr::except($g->payment_policy, ['service_terms']) : null,
             'max_players'             => (int) $g->max_players,
             'skill_level'             => $g->skill_level ?? 'all',
             'description'             => $g->description ?? '',

@@ -374,6 +374,10 @@ it('preserves the resolved membership fee at checkout through later rate changes
         $this->actingAs($this->buyer)->postJson($this->publicPath, $data+['request_id'=>(string)Str::uuid()])->assertOk();
     }
     $order = MembershipCollection::sole();
+    $rules = $order->terms['service_terms'];
+    expect($rules['module'])->toBe('membership')->and($rules['targets']['business'])->toEqual($this->business->id)
+        ->and($rules['sources']['trial_cancel_policy'])->toBe('platform');
+    $this->program->venue->forceFill(['timezone_override'=>'Pacific/Honolulu'])->save();
     $this->program->forceFill(['marketplace_commission_rate'=>25,'website_commission_rate'=>26])->save();
     $pi = membershipSession($order)['payment_intent'];
     app(MembershipCollections::class)->settle($order, $pi);
@@ -383,6 +387,8 @@ it('preserves the resolved membership fee at checkout through later rate changes
     expect((float)$receipt->platform_fee_rate)->toBe((float)$rate)->and($receipt->platform_fee_source)->toBe($source)
         ->and((int)$receipt->platform_fee_minor)->toBe($fee)
         ->and(Payment::sole()->financial_context['fee_minor'])->toBe($fee)
+        ->and(Payment::sole()->financial_context['terms_version'])->toBe($rules['version'])
+        ->and($order->fresh()->terms['service_terms'])->toEqual($rules)
         ->and((int)BusinessWalletEntry::where('type','platform_fee')->sum('amount_minor'))->toBe(-(int)round(42*$rate))
         ->and((int)BusinessWalletEntry::where('type','processing_fee')->sum('amount_minor'))->toBe(-213);
 })->with([['marketplace',8,'venue'],['provider_site',7.5,'business'],['dashboard',0,'listing']]);
@@ -1541,6 +1547,7 @@ it('rejects hidden listings, unrelated storefronts and another provider’s memb
     $this->postJson($this->publicPath, $body + ['brand_owner' => '0000000'])->assertNotFound();
     $other = User::factory()->create(['status' => 'active']);
     $other->assignRole('provider_admin');
+    Business::create(['name'=>'Separate business', 'username'=>'separate-member-test', 'owner_id'=>$other->id, 'status'=>'active']);
     $this->actingAs($other)->postJson('/api/admin/provider-members/'.$member->id.'/online-link', ['charge_id' => $member->charges()->sole()->id])->assertNotFound();
     expect(MembershipCollection::count())->toBe(0);
 });

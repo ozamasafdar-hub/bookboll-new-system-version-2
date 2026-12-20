@@ -333,11 +333,12 @@ class Booking extends Model
             }
             if (auth()->check()) $booking->created_by ??= auth()->id();
             if (\Illuminate\Support\Facades\Schema::hasColumn('bookings', 'creation_context')) {
-                $rules = \App\Support\ServiceRuleOverrides::venue($booking->venue);
+                $terms = \App\Support\TransactionTerms::booking($booking->venue);
+                $rules = $terms['values'];
                 $booking->creation_context = \App\Support\BookingProvenance::forNew($booking) + [
                     'payment_minutes' => $rules['deposit_payment_timeout_minutes'],
                     'refundable_window' => ['hours' => $rules['cancellation_hours'],
-                        'timezone' => $booking->venue?->timezone_override ?: config('app.timezone')],
+                        'timezone' => $terms['timezone']],
                 ];
                 if ($booking->creation_context['channel'] === 'admin') {
                     $booking->origin = 'manual_admin';
@@ -347,7 +348,8 @@ class Booking extends Model
                 }
             }
             if (\Illuminate\Support\Facades\Schema::hasColumn('bookings', 'financial_context')) {
-                $booking->financial_context = \App\Support\PaymentFinancialContext::forNewBooking($booking);
+                $booking->financial_context = \App\Support\PaymentFinancialContext::forNewBooking($booking)
+                    + (isset($terms) ? ['service_terms' => $terms] : []);
             }
             if (auth()->check()) {
                 $booking->created_by = $booking->created_by ?? auth()->id();

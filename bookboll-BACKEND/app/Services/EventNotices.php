@@ -167,7 +167,7 @@ final class EventNotices
                 break;
             case 'event_confirmed':
                 if ($status==='accepted') $body=$r->host_added?'You joined by invitation. No payment is needed.'
-                    :($r->payment_status==='paid'?(($mode==='deposit'?'Deposit paid. Pay the rest on arrival. ':'Paid online. ').CustomerServiceTerms::event($g, $mode)):'No payment is needed.');
+                    :($r->payment_status==='paid'?(($mode==='deposit'?'Deposit paid. Pay the rest on arrival. ':'Paid online. ').CustomerServiceTerms::event($g, $mode, $r)):'No payment is needed.');
                 break;
             case 'event_waitlist':
                 if ($active && $status==='waitlisted') $body='No payment taken. We’ll let you know when a spot opens.';

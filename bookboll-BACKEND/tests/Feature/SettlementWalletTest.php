@@ -436,6 +436,7 @@ it('saves an encrypted owner-only bank profile before Stripe determines wallet c
     $this->actingAs($admin)->putJson($url, $body)->assertForbidden();
     $other = User::factory()->create(['status' => 'active']);
     $other->assignRole('provider_admin');
+    Business::create(['name'=>'Separate wallet', 'username'=>'other-wallet-owner', 'owner_id'=>$other->id, 'status'=>'active']);
     $this->actingAs($other)->putJson($url, $body)->assertForbidden();
     $this->getJson('/api/admin/business-wallets')->assertOk()->assertJsonCount(0, 'data.pending_debts');
 });

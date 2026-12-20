@@ -124,6 +124,11 @@ it('resolves all three modules per field and uses the venue instead of the visit
     expect(Rules::membership($program)['membership_checkout_notice'])->toBe('National membership');
     $game = (new HostedGame)->setRelation('eventVenue',$this->venue);
     expect(Rules::event($game)['event_join_notice'])->toBe('Club');
+    $event = \App\Support\TransactionTerms::event($this->venue, ['game_date'=>'2027-07-01', 'start_time'=>'12:00']);
+    expect($event['values']['event_join_notice'])->toBe('Club')
+        ->and($event['sources']['event_hold_minutes'])->toBe('city')
+        ->and($event['values']['event_credit_hours'])->toBe(48)
+        ->and($event['sources']['event_credit_hours'])->toBe('platform');
     $game->setRelation('eventVenue',null)->forceFill(['city_id'=>$this->city->id]);
     expect(Rules::event($game)['event_join_notice'])->toBe('Local');
     $expires = $this->postJson('/api/lock-slot',['listing_id'=>$this->pool['listings']['court']->id,'date'=>$this->pool['date'],
@@ -144,6 +149,14 @@ it('resolves all three modules per field and uses the venue instead of the visit
     expect(Rules::venue($this->venue)['cancellation_hours'])->toBe(24)
         ->and($booking->fresh()->creation_context['refundable_window']['hours'])->toBe(0)
         ->and($booking->fresh()->creation_context['payment_minutes'])->toBe(8);
+    $terms = $booking->fresh()->financial_context['service_terms'];
+    expect($terms['values']['cancellation_hours'])->toBe(0)
+        ->and($terms['sources']['booking_hold_minutes'])->toBe('country')
+        ->and($terms['sources']['cancellation_hours'])->toBe('business')
+        ->and($terms['override_ids']['cancellation_hours'])->toEqual($result['own']['cancellation_hours'])
+        ->and($terms['override_ids']['booking_hold_minutes'])->toBeGreaterThan(0)
+        ->and($terms['version'])->not->toBe(\App\Support\TransactionTerms::booking($this->venue)['version']);
+    $this->venue->forceFill(['timezone_override'=>'Pacific/Auckland'])->save();
     $booking->refresh()->forceFill(['payment_method'=>'online_payment'])->saveQuietly();
     $deadline = $checkout['deadlines'][0]['deadline'];
     expect(\App\Support\CustomerServiceTerms::booking($booking))->toContain($deadline);

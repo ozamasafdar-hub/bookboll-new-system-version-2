@@ -280,6 +280,7 @@ class AutomaticMembershipBilling
                 abort_unless($sum === $invoiceTerms['tax']['total_minor'], 409, 'Invoice does not match the agreed tax-inclusive price.');
             }
             // Existing invoice orders keep their captured owner; only new invoices use a reviewed assignment.
+            if (isset($contract->terms['service_terms'])) $invoiceTerms['service_terms'] = $contract->terms['service_terms'];
             $invoiceTerms['contract_owner'] = $owner;
             if ($initialCredit) $invoiceTerms['credit']=$initialCredit;
             $invoiceTerms['platform_fee'] = $owner['platform_fee'] ?? $invoiceTerms['platform_fee'];

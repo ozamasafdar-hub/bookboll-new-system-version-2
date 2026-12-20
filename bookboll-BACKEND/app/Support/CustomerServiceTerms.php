@@ -16,9 +16,12 @@ final class CustomerServiceTerms
     public static function booking(Booking $booking, bool $payingOnline = false): ?string
     {
         $timing = CustomerBookingCancellation::timing($booking);
-        if (!$timing['cutoff']) return null;
-        $deadline = self::deadline($timing['cutoff'], $timing['timezone']);
         $deposit = $booking->payment_method === 'deposit_remaining_on_arrival' || ($booking->relationLoaded('payments') && $booking->hasPaidDeposit());
+        if (!$timing['cutoff']) {
+            if ($deposit) return 'Your deposit is non-refundable if you cancel.';
+            return $booking->payment_method === 'online_payment' ? 'Contact Bookboll to verify your original refund terms.' : null;
+        }
+        $deadline = self::deadline($timing['cutoff'], $timing['timezone']);
         if (!$payingOnline && !$deposit && $booking->payment_method === 'cash_on_arrival') {
             return 'For any payment made directly at the venue, contact the venue about repayment.';
         }
@@ -59,13 +62,13 @@ final class CustomerServiceTerms
             ($request->payment?->financial_context['event_payment_mode'] ?? $request->payment_snapshot['paymentMode'] ?? $request->game?->payment_mode);
     }
 
-    public static function event(HostedGame $game, ?string $mode): ?string
+    public static function event(HostedGame $game, ?string $mode, ?GameJoinRequest $request = null): ?string
     {
         if (!EventJoinPaymentService::uses($game)) return null;
         if ($mode === 'deposit') return 'If you leave, your deposit is non-refundable.';
         if ($mode !== 'full_online' || !$game->game_date || !$game->start_time) return null;
         $service = app(EventJoinPaymentService::class);
-        $deadline = self::deadline($service->creditDeadline($game)->toIso8601String(), $service->startsAt($game)->timezoneName);
+        $deadline = self::deadline($service->creditDeadline($game, $request)->toIso8601String(), $service->startsAt($game, $request)->timezoneName);
         return 'Leave by '.$deadline.' for a full refund. No refund for leaving later or missing the event.';
     }
 

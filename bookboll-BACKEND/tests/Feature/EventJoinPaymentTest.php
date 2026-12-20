@@ -460,6 +460,28 @@ it('denies both host removal routes and credits a full payment exactly 48 hours 
     $this->travelBack();
 });
 
+it('keeps the original spot, fee and refund cutoff after a venue changes its time zone', function () {
+    DB::table('venues')->insert(['id'=>8, 'timezone_override'=>'Asia/Qatar']);
+    $this->game->update(['location_id'=>8]);
+    $this->service->join($this->joiner, $this->game, ['non_refundable_accepted'=>true]);
+    $request = GameJoinRequest::sole();
+    $payment = Payment::sole();
+    $request->update(['status'=>'accepted','payment_status'=>'paid']);
+    $payment->update(['status'=>'paid']);
+    $deadline = $this->service->creditDeadline($this->game, $request);
+    DB::table('venues')->where('id',8)->update(['timezone_override'=>'America/Toronto']);
+    $this->game->update(['payment_policy'=>EventPaymentPolicy::quote('full_online', 150, 'QAR', 500, false, null, 15)]);
+    expect($this->service->creditDeadline($this->game->fresh(), $request)->equalTo($deadline))->toBeTrue()
+        ->and($payment->financial_context['event_credit_deadline'])->toBe($deadline->toIso8601String())
+        ->and($payment->financial_context['platform_fee_minor'])->toBe(2000)
+        ->and($payment->financial_context['host_credit_minor'])->toBe(8000)
+        ->and($payment->financial_context['leaving_terms'])->toContain('Asia/Qatar');
+    $this->travelTo($deadline->copy()->addSecond());
+    $this->service->cancelRequest($this->joiner, $request);
+    expect($request->fresh()->refund_state)->toBe('non_refundable');
+    $this->travelBack();
+});
+
 it('keeps deposits on voluntary cancellation even a week early', function () {
     $this->game->update(['payment_mode'=>'deposit','payment_policy'=>EventPaymentPolicy::quote('deposit',100,'QAR',500,false,40,10)]);
     $this->service->join($this->joiner, $this->game, ['non_refundable_accepted' => true]);

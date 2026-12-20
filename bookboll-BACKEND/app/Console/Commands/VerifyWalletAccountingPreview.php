@@ -241,7 +241,7 @@ class VerifyWalletAccountingPreview extends Command
             } finally {
                 config(['refund_decisions.enabled'=>$previousPolicy]);
             }
-            $this->info(json_encode(['wallet_accounting'=>'passed','credit_reuse'=>'passed','assertions'=>$this->checks,
+            $this->info(json_encode(['wallet_accounting'=>'passed','credit_reuse'=>'passed','historical_terms'=>'passed','assertions'=>$this->checks,
                 'environment'=>'Railway preview','processor_evidence'=>'simulated','writes'=>'rolled back','external_money_moved'=>false]));
             return self::SUCCESS;
         } catch (\Throwable $e) {
@@ -276,16 +276,33 @@ class VerifyWalletAccountingPreview extends Command
             'base_price'=>40,'capacity'=>2,'slot_duration'=>60,'payment_options'=>[]]);
         $ctx=['wallet_version'=>2,'operator'=>'provider','business_id'=>$business->id,'channel'=>'marketplace',
             'total_minor'=>4000,'net_fee_minor'=>400,'currency'=>'QAR'];
+        // All changes below are to the disposable seller inside this command's rollback.
+        $override = DB::table('service_rule_overrides')->insertGetId([
+            'scope'=>'business','target_id'=>$business->id,'rule_key'=>'cancellation_hours','value'=>'31',
+            'starts_at'=>now('UTC')->subMinute(),'approved_at'=>now('UTC'),'approved_by'=>$admin->id,
+        ]);
+        $listing->forceFill(['commission_rate'=>10])->saveQuietly();
         $makeBooking=function(User $customer)use($venue,$listing,$ctx): Booking {
             $booking=Booking::create(['user_id'=>$customer->id,'venue_id'=>$venue->id,'listing_id'=>$listing->id,
                 'date'=>now()->addMonths(2)->toDateString(),'start_time'=>'17:00','end_time'=>'18:00','subtotal'=>40,
-                'total_price'=>40,'currency'=>'QAR','status'=>'pending','origin'=>'bookboll_web','payment_method'=>'online_payment']);
-            $booking->forceFill(['financial_context'=>$ctx])->saveQuietly();
+                'total_price'=>40,'currency'=>'QAR','status'=>'pending','origin'=>'bookboll_web','payment_method'=>'online_payment',
+                'commission_channel'=>'marketplace','commission_effective_pct'=>10,'commission_rate_source'=>'listing',
+                'commission_fee_minor'=>400,'commission_currency'=>'QAR']);
+            $booking->forceFill(['financial_context'=>$ctx+['service_terms'=>$booking->financial_context['service_terms']]])->saveQuietly();
             Payment::create(['payment_id'=>'QA-REUSE-'.Str::uuid(),'booking_id'=>$booking->id,'user_id'=>$customer->id,
                 'amount'=>40,'currency'=>'QAR','status'=>'pending','method'=>'online','type'=>'full','financial_context'=>$ctx]);
             return $booking;
         };
         $booking=$makeBooking($buyer);
+        $cutoff=\App\Services\CustomerBookingCancellation::timing($booking);
+        $this->same($cutoff['hours'],31,'Business override applied at sale');
+        $this->same((int)$booking->financial_context['service_terms']['override_ids']['cancellation_hours'],(int)$override,'Original rule revision');
+        DB::table('service_rule_overrides')->where('id',$override)->update(['revoked_at'=>now('UTC'),'revoked_by'=>$admin->id]);
+        $listing->forceFill(['commission_rate'=>22,'base_price'=>75])->saveQuietly();
+        $venue->forceFill(['timezone_override'=>'America/Toronto'])->saveQuietly();
+        $this->same(\App\Services\CustomerBookingCancellation::timing($booking->fresh()),$cutoff,'Original cancellation deadline after rule change');
+        $this->same(\App\Support\RecordedBookingFee::rate($booking->fresh()),10.0,'Original booking commission');
+        $this->same((float)$booking->fresh()->total_price,40.0,'Original booking price');
         $credits->reserve($buyer,[$booking->id],$quotes->create($buyer,'QAR',4000)['id']);
 
         $processor=clone $gateway;
@@ -335,7 +352,11 @@ class VerifyWalletAccountingPreview extends Command
             'mapped_owner_user_id'=>$admin->id,'status'=>'active','currency'=>'QAR','monthly_price'=>60,'billing_interval'=>'once']);
         $order=MembershipCollection::create(['reference'=>(string)Str::uuid(),'program_id'=>$program->id,'customer_id'=>$buyer->id,
             'business_id'=>$business->id,'channel'=>'marketplace','title'=>'QA credit membership','currency'=>'QAR',
-            'amount_minor'=>6000,'interval'=>'once','status'=>'open','terms'=>['platform_fee'=>['rate'=>10,'source'=>'default']]]);
+            'amount_minor'=>6000,'interval'=>'once','status'=>'open','terms'=>['platform_fee'=>['rate'=>10,'source'=>'default'],
+                'service_terms'=>\App\Support\TransactionTerms::membership($program,$business,null)]]);
+        $program->forceFill(['monthly_price'=>88,'marketplace_commission_rate'=>19])->saveQuietly();
+        $venue->forceFill(['timezone_override'=>'Asia/Qatar'])->saveQuietly();
+        $this->same($order->fresh()->terms['service_terms']['timezone'],'America/Toronto','Enrolment time zone retained');
         $memberships=app(\App\Services\MembershipCreditPayments::class);
         $memberships->reserve($order,$buyer,$quotes->create($buyer,'QAR',6000)['id']);
         foreach ([1,2] as $attempt) {
@@ -380,9 +401,18 @@ class VerifyWalletAccountingPreview extends Command
         $game=\App\Models\HostedGame::create(['host_customer_id'=>$host->uuid,'host_name'=>$host->name,'title'=>'QA credit transfer',
             'game_date'=>now()->addWeek()->toDateString(),'start_time'=>'18:00:00','end_time'=>'19:00:00','max_players'=>4,
             'price_per_person'=>100,'currency'=>'QAR','payment_model_version'=>2,'payment_mode'=>'full_online','published_at'=>now(),
-            'payment_policy'=>\App\Support\EventPaymentPolicy::quote('full_online',100,'QAR')]);
+            'payment_policy'=>\App\Support\EventPaymentPolicy::quote('full_online',100,'QAR') + [
+                'service_terms'=>\App\Support\TransactionTerms::event(null,['game_date'=>now()->addWeek()->toDateString(),'start_time'=>'18:00:00'])
+            ]]);
         $events->join($buyer,$game,['non_refundable_accepted'=>true,'credit_quote_id'=>$quotes->create($buyer,'QAR',10000)['id']]);
         $join=$game->joinRequests()->sole();
+        $deadline=$events->creditDeadline($game);
+        $changed=$game->replicate();
+        $changed->payment_policy=\App\Support\EventPaymentPolicy::quote('deposit',160,'QAR',0,false,60,20);
+        $changed->start_time='13:00:00';
+        $this->same($events->creditDeadline($changed,$join)->timestamp,$deadline->timestamp,'Paid player cutoff survives offer change');
+        $this->same((int)$join->payment_snapshot['platform_fee_minor'],1000,'Original event commission');
+        $this->same((int)$join->payment_snapshot['online_minor'],10000,'Original event price');
         $this->same($join->payment->method,'account_credit','Event join paid entirely with restored credit');
         $this->same($credits->statement($buyer)['balances'][0]['available_minor'],0,'Player credit consumed');
         $earnings=\App\Models\CustomerBookingCredit::where('payment_id',$join->payment_id)->where('source_type','event_earnings')->sole();

@@ -1190,7 +1190,7 @@ class StripeService
         try {
             $venue = $booking->venue;
             if (($booking->financial_context['operator'] ?? $venue?->operator_type) === 'bookboll') return;
-            $ownerUserId = $venue?->owner_user_id;
+            $ownerUserId = $booking->financial_context['venue_owner_id'] ?? $venue?->owner_user_id;
             if (! $ownerUserId || $collected + $loyaltyRedeem <= 0) {
                 return;   // Bookboll-run venue — no provider to pay
             }
@@ -1201,7 +1201,7 @@ class StripeService
             $wallets->recordBookingOnlinePayment([
                 'bookingId'     => $booking->id,
                 'ownerUserId'   => $ownerUserId,
-                'countryId'     => $wallets->countryIdForVenue($venue),
+                'countryId'     => $booking->financial_context['country_id'] ?? $wallets->countryIdForVenue($venue),
                 // The gross the customer was quoted: what Stripe collected plus the
                 // reward Bookboll funded. The wallet takes its fee from that gross
                 // and the reward out of the fee, so the venue's share is the same
@@ -1212,7 +1212,7 @@ class StripeService
                 // that skipped the venue's country currency and fell through to
                 // a hard-coded 'QAR', crediting a Pakistani provider's wallet in
                 // riyals. See Booking::currencyForVenue().
-                'currency'      => $booking->currency ?: Booking::currencyForVenue($booking->venue_id),
+                'currency'      => $booking->commission_currency ?: ($booking->currency ?: Booking::currencyForVenue($booking->venue_id)),
                 // The rate this booking was QUOTED at, not today's. Resolving it
                 // live would let a later upgrade, cancellation or country-rate
                 // change rewrite what a confirmed booking charged, and would
@@ -1223,13 +1223,7 @@ class StripeService
                 'customerLabel' => $booking->user?->name ?: 'QR payment',
             ]);
         } catch (\Throwable $e) {
-            if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface && $e->getStatusCode() === 409) {
-                $review = ['fee_review_required'=>true,'fee_review_reason'=>$e->getMessage()];
-                $booking->forceFill(['financial_context'=>array_merge($booking->financial_context ?? [],$review)])->saveQuietly();
-                foreach (Payment::whereIn('id',$receiptIds)->get() as $receipt) {
-                    $receipt->forceFill(['financial_context'=>array_merge($receipt->financial_context ?? [],$review)])->saveQuietly();
-                }
-            }
+            \App\Support\RecordedBookingFee::flagForReview($booking, $receiptIds, $e);
             Log::error('Provider wallet credit failed', [
                 'booking_id' => $booking->id ?? null,
                 'error'      => $e->getMessage(),

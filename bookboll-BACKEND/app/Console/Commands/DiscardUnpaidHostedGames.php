@@ -38,16 +38,18 @@ class DiscardUnpaidHostedGames extends Command
             return self::SUCCESS;
         }
 
-        $cutoff = now()->subMinutes(1 + $grace);
+        $cutoff = now()->subMinutes(1);
         $pending = HostedGame::withUnpublished()
             ->whereNull('published_at')
             ->where('created_at', '<=', $cutoff)
             ->orderBy('id')
             ->get();
         $bookings = \App\Models\Booking::whereIn('id', $pending->pluck('booking_id')->filter())
-            ->get(['id','creation_context'])->keyBy('id');
+            ->get(['id','creation_context','financial_context'])->keyBy('id');
         $pending = $pending->filter(function ($game) use ($bookings, $timeout, $grace) {
-            $minutes = $bookings->get($game->booking_id)?->creation_context['payment_minutes'] ?? $timeout;
+            $booking = $bookings->get($game->booking_id);
+            $minutes = $booking?->creation_context['payment_minutes'] ?? $timeout;
+            $grace = $booking?->financial_context['service_terms']['values'][BookingPolicies::GRACE] ?? $grace;
             return $game->created_at->lte(now()->subMinutes((int) $minutes + $grace));
         });
 

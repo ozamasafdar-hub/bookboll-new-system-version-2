@@ -21,6 +21,15 @@ it('keeps a deposit distinct from a separate balance and never invents missing d
     expect(Terms::booking($b))->toBeNull();
 });
 
+it('never uses a new global window to decide an undocumented old sale', function () {
+    $booking = new Booking;
+    $booking->setRawAttributes(['date'=>'2027-01-10','start_time'=>'10:30','payment_method'=>'online_payment'], true);
+    expect(CustomerBookingCancellation::timing($booking)['early'])->toBeNull()
+        ->and(Terms::booking($booking))->toContain('verify your original refund terms');
+    $booking->payment_method = 'deposit_remaining_on_arrival';
+    expect(Terms::booking($booking))->toContain('non-refundable');
+});
+
 it('honours the paid event mode even if the public offer changes', function () {
     $game = (new HostedGame)->forceFill(['location_id'=>100,'game_date'=>'2027-04-05','start_time'=>'09:30',
         'payment_mode'=>'full_online','payment_model_version'=>2])->setRelation('eventVenue', (new Venue)->forceFill(['timezone_override'=>'Asia/Qatar']));

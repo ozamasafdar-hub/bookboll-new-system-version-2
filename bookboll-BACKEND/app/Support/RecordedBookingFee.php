@@ -6,6 +6,16 @@ use App\Models\Booking;
 /** Historical collections must never inherit today's commercial terms. */
 final class RecordedBookingFee
 {
+    public static function flagForReview(Booking $booking, array $receiptIds, \Throwable $error): void
+    {
+        if (!$error instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface || $error->getStatusCode() !== 409) return;
+        $review = ['fee_review_required'=>true, 'fee_review_reason'=>$error->getMessage()];
+        $booking->forceFill(['financial_context'=>array_merge($booking->financial_context ?? [], $review)])->saveQuietly();
+        foreach ($booking->payments()->whereIn('id', $receiptIds)->get() as $receipt) {
+            $receipt->forceFill(['financial_context'=>array_merge($receipt->financial_context ?? [], $review)])->saveQuietly();
+        }
+    }
+
     public static function rate(Booking $booking): float
     {
         if ($booking->commission_effective_pct !== null) return (float)$booking->commission_effective_pct;
@@ -13,7 +23,7 @@ final class RecordedBookingFee
         $evidence = [];
         if (isset($context['fee_rate'])) $evidence[] = (float)$context['fee_rate'];
         $currency = $booking->commission_currency ?: $booking->currency;
-        $basis = (int)($context['total_minor'] ?? ($currency ? Money::toMinor($booking->total_price,$currency) : 0));
+        $basis = (int)($context['fee_basis_minor'] ?? $context['total_minor'] ?? ($currency ? Money::toMinor($booking->total_price,$currency) : 0));
         $fee = $context['fee_minor'] ?? $booking->commission_fee_minor;
         if ($fee !== null && $basis > 0) $evidence[] = (int)$fee * 100 / $basis;
         $amount = $booking->payment_breakdown['commission_amount'] ?? null;

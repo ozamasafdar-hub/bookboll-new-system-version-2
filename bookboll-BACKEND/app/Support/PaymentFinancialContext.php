@@ -58,6 +58,7 @@ final class PaymentFinancialContext
             'currency' => $booking->commission_currency,
             'payment_method' => $booking->payment_method,
             'merchant_share_minor' => $booking->merchant_share_minor,
+            'venue_owner_id' => $venue?->owner_user_id,
             'country_id' => $venue?->country_id, 'city_id' => $venue?->city_id,
             'venue_id' => $booking->venue_id,
             'recorded_at' => now()->toIso8601String(),

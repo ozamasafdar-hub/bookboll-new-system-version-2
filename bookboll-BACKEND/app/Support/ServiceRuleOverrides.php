@@ -20,6 +20,7 @@ final class ServiceRuleOverrides
         $targets = array_filter($targets);
         $rules = $staff ? BookingPolicies::forStaff() : BookingPolicies::published();
         $sources = array_fill_keys(array_keys($rules), 'platform');
+        $versions = [];
         $own = [];
         $parents = $rules;
         $parentSources = $sources;
@@ -47,11 +48,11 @@ final class ServiceRuleOverrides
                     if (!in_array($key, BookingPolicies::PUBLIC_KEYS, true)) continue;
                     $rules[$key] = is_int($rules[$key]) ? (int) $row->value : $row->value;
                     $sources[$key] = $scope;
-                    $own[$key] = $row->id;
+                    $versions[$key] = $own[$key] = $row->id;
                 }
             }
         }
-        return compact('rules', 'sources', 'parents', 'parentSources', 'own');
+        return compact('rules', 'sources', 'parents', 'parentSources', 'own', 'versions');
     }
 
     public static function area(?int $country, ?int $city): array

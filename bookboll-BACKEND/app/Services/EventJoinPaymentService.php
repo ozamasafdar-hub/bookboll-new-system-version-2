@@ -17,15 +17,26 @@ class EventJoinPaymentService
 
     public static function uses(HostedGame $game): bool { return (int) $game->payment_model_version === 2; }
 
-    public function startsAt(HostedGame $game): Carbon
+    // A paid spot takes precedence over its public offer. Older games without
+    // recorded times use the original 48-hour rule until a new spot is reserved.
+    public function times(HostedGame $game, ?GameJoinRequest $request = null): array
     {
-        $timezone = $game->location_id ? $game->eventVenue?->timezone_override : null;
-        return Carbon::parse($game->game_date->format('Y-m-d').' '.$game->start_time, $timezone ?: config('app.timezone'));
+        $terms = $request?->payment_snapshot['service_terms'] ?? $game->payment_policy['service_terms'] ?? [];
+        if (isset($terms['starts_at'], $terms['credit_deadline'], $terms['timezone'])) return $terms;
+        $zone = $game->location_id ? $game->eventVenue?->timezone_override : null;
+        return \App\Support\TransactionTerms::eventTimes($game->game_date->format('Y-m-d'),
+            $game->start_time, $zone ?: config('app.timezone'));
     }
 
-    public function creditDeadline(HostedGame $game): Carbon
+    public function startsAt(HostedGame $game, ?GameJoinRequest $request = null): Carbon
     {
-        return $this->startsAt($game)->utc()->subHours(self::CREDIT_HOURS);
+        $terms = $this->times($game, $request);
+        return Carbon::parse($terms['starts_at'])->setTimezone($terms['timezone']);
+    }
+
+    public function creditDeadline(HostedGame $game, ?GameJoinRequest $request = null): Carbon
+    {
+        return Carbon::parse($this->times($game, $request)['credit_deadline'])->utc();
     }
 
     public function assertRemovable(GameJoinRequest $request): void
@@ -64,6 +75,7 @@ class EventJoinPaymentService
             if ($existing && !in_array($existing->status, ['cancelled','rejected'], true)) return $existing;
             $policy = $game->payment_policy;
             abort_unless($policy, 409, 'This event needs its payment terms reviewed.');
+            $policy['service_terms'] ??= $this->times($game);
             $full = $this->occupied($game) >= (int) $game->max_players;
             abort_if($full && !$game->allow_waitlist, 422, 'This event is full.');
             $paid = (int) ($policy['online_minor'] ?? 0) > 0;
@@ -101,6 +113,11 @@ class EventJoinPaymentService
             abort_unless(in_array($request->payment_status, ['awaiting_payment','pending'], true), 409, 'This spot does not need another payment.');
             abort_if($this->occupied($game, $request->id) >= (int) $game->max_players, 409, 'This event is full. No payment was taken.');
             $policy = $request->payment_snapshot;
+            if (!isset($policy['service_terms'])) {
+                $policy['service_terms'] = $this->times($game);
+                $request->update(['payment_snapshot' => $policy]);
+            }
+            $mode = $policy['paymentMode'] ?? $game->payment_mode;
             abort_unless((int) ($policy['online_minor'] ?? 0) > 0, 422, 'This event has no online payment.');
             abort_if(!$creditQuoteId && StripeMinimumCharge::isBelowFloor($policy['onlineDue'], $policy['currency']), 422, 'This spot price is too low for online payment. Contact the host.');
             $payment = $request->payment_id ? Payment::find($request->payment_id) : null;
@@ -109,7 +126,7 @@ class EventJoinPaymentService
                 $payment = Payment::create([
                     'payment_id'=>'EVENT-'.\Illuminate\Support\Str::uuid(),
                     'user_id' => $user->id, 'source_type' => self::CHECKOUT_SOURCE,
-                    'type' => $game->payment_mode === 'deposit' ? 'deposit' : 'full', 'date' => today(),
+                    'type' => $mode === 'deposit' ? 'deposit' : 'full', 'date' => today(),
                     'amount' => $policy['onlineDue'], 'currency' => $policy['currency'], 'method' => 'online',
                     'recipient' => 'bookboll', 'status' => 'pending',
                     'notes' => 'Event spot: '.$game->title,
@@ -117,8 +134,11 @@ class EventJoinPaymentService
                         'operator' => 'event_host', 'channel' => 'marketplace', 'event_policy_version' => 2,
                         'hosted_game_id' => $game->id, 'hosted_game_uuid' => $game->uuid,
                         'event_join_request_id' => $request->id, 'host_customer_id' => $hostId,
-                        'event_title' => $game->title, 'event_payment_mode' => $game->payment_mode,
-                'leaving_terms' => \App\Support\CustomerServiceTerms::event($game, $game->payment_mode),
+                        'event_title' => $game->title, 'event_payment_mode' => $mode,
+                        'terms_version' => $policy['service_terms']['version'] ?? null,
+                        'event_credit_deadline' => $mode === 'full_online' ? $policy['service_terms']['credit_deadline'] : null,
+                        'fee_source' => $policy['eventFeeSource'] ?? null,
+                'leaving_terms' => \App\Support\CustomerServiceTerms::event($game, $mode, $request),
                         'event_fee_rate' => $policy['eventFeeRate'],
                         'currency' => $policy['currency'], 'total_minor' => $policy['online_minor'],
                         'net_fee_minor' => $policy['platform_fee_minor'], 'platform_fee_minor' => $policy['platform_fee_minor'],
@@ -197,9 +217,9 @@ class EventJoinPaymentService
                 MobileAppReturn::METADATA_KEY => MobileAppReturn::targetFromRequest(request()),
             ],
             'line_items' => [['quantity' => 1, 'price_data' => ['currency' => strtolower($policy['currency']), 'unit_amount' => Money::toMinor($payment->amount,$payment->currency),
-                'product_data' => ['name' => 'Spot: '.$game->title, 'description' => $game->payment_mode === 'deposit'
+                'product_data' => ['name' => 'Spot: '.$game->title, 'description' => $payment->type === 'deposit'
                     ? 'Deposit is non-refundable if you leave. Pay '.$policy['currency'].' '.$policy['arrivalDue'].' directly to the host on arrival.'
-                    : ($payment->financial_context['leaving_terms'] ?? \App\Support\CustomerServiceTerms::event($game, 'full_online'))]]]],
+                    : ($payment->financial_context['leaving_terms'] ?? \App\Support\CustomerServiceTerms::event($game, 'full_online', $request))]]]],
         ], ['idempotency_key' => 'event-spot-'.$payment->id]);
         StripeSession::firstOrCreate(['session_id' => $session->id], ['source' => self::CHECKOUT_SOURCE, 'booking_ids' => [], 'processed' => false,
             'settlement' => ['source' => self::CHECKOUT_SOURCE, 'event_join_request_id' => $request->id, 'payment_id' => $payment->id, 'amount_minor' => Money::toMinor($payment->amount,$payment->currency), 'currency' => $policy['currency']]]);
@@ -341,7 +361,9 @@ class EventJoinPaymentService
                 if ($payment?->status==='paid' && !$payment->payment_refund_id) {
                     $mode = $payment->financial_context['event_payment_mode'] ?? $request->payment_snapshot['paymentMode'] ?? $game->payment_mode;
                     if ($mode === 'full_online' && $payment->type !== 'deposit'
-                        && now()->lte($this->creditDeadline($game))) {
+                        && now()->lte(isset($payment->financial_context['event_credit_deadline'])
+                            ? Carbon::parse($payment->financial_context['event_credit_deadline'])
+                            : $this->creditDeadline($game, $request))) {
                         // A failed credit must leave both the seat and the original tenders intact.
                         $request->update(['status'=>'cancelled', 'seat_reserved_until'=>null, 'refund_state'=>'player_cancelled']);
                         abort_unless($this->refundRequest($request->id, 'player_cancelled') === 'succeeded',

@@ -218,7 +218,8 @@ class CommissionPolicy
     ): array {
         $standard  = self::standardRatePct($listing);
         $eligible  = false; // Retained snapshot field: no plan-based fee discount on new bookings.
-        $effective = self::effectiveRatePct($listing, $channel, $business);
+        $rate = self::resolve($listing, $channel, $business);
+        $effective = $rate['rate'];
 
         $split = Money::split(max(0, $totalMinor), $effective);
         $dueNow = max(0, $totalMinor);
@@ -236,7 +237,7 @@ class CommissionPolicy
             'channel'               => $channel,
             'standard_rate_pct'     => $standard,
             'effective_rate_pct'    => $effective,
-            'rate_source'           => self::resolve($listing, $channel, $business)['source'],
+            'rate_source'           => $rate['source'],
             'fee_type'              => 'percentage',
             'plan_eligible'         => $eligible,
             'currency'              => strtoupper($currency),

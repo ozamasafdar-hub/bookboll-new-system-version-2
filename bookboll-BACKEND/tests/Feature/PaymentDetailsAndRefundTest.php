@@ -50,7 +50,9 @@ beforeEach(function () {
         'payment_method'=>'online_payment','origin'=>'bookboll_web','commission_channel'=>'marketplace','commission_effective_pct'=>20]);
     $this->context = ['version'=>1,'operator'=>'bookboll','channel'=>'marketplace','fee_rate'=>20,'fee_minor'=>2000,
         'total_minor'=>10000,'currency'=>'QAR','payment_method'=>'online_payment'];
-    $this->booking->forceFill(['financial_context'=>$this->context,'creation_context'=>['version'=>1,'channel'=>'marketplace','actor_kind'=>'customer']])->saveQuietly();
+    // Keep the cancellation agreement when replacing the fixture's accounting data.
+    $this->booking->forceFill(['financial_context'=>$this->context,'creation_context'=>['version'=>1,'channel'=>'marketplace',
+        'actor_kind'=>'customer','refundable_window'=>$this->booking->creation_context['refundable_window']]])->saveQuietly();
     $this->payment = Payment::withoutEvents(fn () => Payment::create(['booking_id'=>$this->booking->id,'user_id'=>$this->customer->id,
         'type'=>'full','amount'=>100,'currency'=>'QAR','method'=>'online','status'=>'paid','date'=>'2026-11-11','paid_at'=>'2026-11-11 12:00:00',
         'payment_id'=>'PAY-REFUND-TEST','charge_id'=>'ch_refund_fixture','financial_context'=>$this->context]));
@@ -456,7 +458,10 @@ it('allows a platform admin and preserves original collection timestamps', funct
 
 it('applies the venue-local refundable window at its exact boundary and retains online deposits', function ($seconds, $type, $expected) {
     $this->venue->forceFill(['timezone_override'=>'Asia/Qatar'])->save();
-    $this->booking->forceFill(['date'=>'2026-12-20', 'start_time'=>'18:00:00'])->saveQuietly();
+    $this->booking->forceFill(['date'=>'2026-12-20', 'start_time'=>'18:00:00',
+        'creation_context'=>array_replace($this->booking->creation_context,
+            ['refundable_window'=>['hours'=>48,'timezone'=>'Asia/Qatar']])])->saveQuietly();
+    $this->venue->forceFill(['timezone_override'=>'America/Toronto'])->save();
     $this->payment->update(['type'=>$type]);
     $this->travelTo(\Carbon\Carbon::parse('2026-12-18 18:00:00', 'Asia/Qatar')->addSeconds($seconds));
     $this->actingAs($this->customer);
@@ -481,6 +486,18 @@ it('requires a new confirmation if the refundable deadline passed during review 
     $this->travel(2)->seconds();
     $this->postJson('/api/customer/bookings/cancel', ['booking_id'=>$this->booking->id,'fingerprint'=>$preview['fingerprint']])->assertConflict();
     expect($this->booking->fresh()->status)->toBe('confirmed')->and($this->gateway->calls)->toBe(0);
+});
+
+it('keeps a paid legacy booking and its funds intact if the refund agreement is missing', function () {
+    $this->booking->forceFill(['creation_context'=>['version'=>1,'channel'=>'marketplace']])->saveQuietly();
+    $this->actingAs($this->customer);
+    $request = ['booking_id'=>$this->booking->id];
+    $preview = $this->getJson('/api/customer/bookings/cancellation-preview?'.http_build_query($request))
+        ->assertOk()->assertJsonPath('data.review',true)->assertJsonPath('data.early',null)->json('data');
+    $this->postJson('/api/customer/bookings/cancel', $request+['fingerprint'=>$preview['fingerprint']])->assertConflict();
+    expect($this->booking->fresh()->status)->toBe('confirmed')
+        ->and($this->payment->fresh()->status)->toBe('paid')
+        ->and(PaymentRefund::count())->toBe(0)->and($this->gateway->calls)->toBe(0);
 });
 
 it('refunds only the cancelled slot on a shared charge and refunds its sibling independently', function () {

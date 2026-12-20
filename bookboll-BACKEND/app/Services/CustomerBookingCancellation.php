@@ -7,7 +7,6 @@ use App\Models\Payment;
 use App\Models\User;
 use App\Support\AccountAdministration;
 use App\Notifications\BookingCancelledUserNotification;
-use App\Support\BookingPolicies;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
@@ -22,10 +21,15 @@ final class CustomerBookingCancellation
     public static function timing(Booking $booking): array
     {
         $policy = $booking->creation_context['refundable_window'] ?? [];
-        $hours = (int) ($policy['hours'] ?? BookingPolicies::published()['cancellation_hours']);
-        $zone = $policy['timezone'] ?? ($booking->venue?->timezone_override ?: config('app.timezone'));
+        $terms = $booking->financial_context['service_terms'] ?? [];
+        $hours = $policy['hours'] ?? $terms['values']['cancellation_hours'] ?? null;
+        $zone = $policy['timezone'] ?? $terms['timezone'] ?? null;
+        // An undocumented legacy sale cannot be judged by today's settings.
+        if ($hours === null || !$zone) {
+            return ['hours' => $hours, 'timezone' => $zone, 'cutoff' => null, 'early' => null];
+        }
         $date = \App\Support\BookingDate::iso($booking->date);
-        return self::slotTiming($date, (string) $booking->getRawOriginal('start_time'), $hours, $zone);
+        return self::slotTiming($date, (string) $booking->getRawOriginal('start_time'), (int) $hours, $zone);
     }
 
     public static function slotTiming(?string $date, ?string $time, int $hours, string $zone): array
@@ -78,7 +82,7 @@ final class CustomerBookingCancellation
         $decision = $timing + ['currency' => $currency, 'refund_minor' => $amount, 'refund_amount' => Money::toMajor($amount, $currency),
             'booking_credit_refund_minor'=>$creditRefund, 'booking_credit_refund_amount'=>Money::toMajor($creditRefund,$currency),'booking_credit_currency'=>$currency,
             'deposit_amount' => Money::toMajor($deposit, $currency), 'deposit_paid' => $deposit > 0 || $booking->hasPaidDeposit(),
-            'gateway_fee' => 0, 'groups' => array_values($groups), 'review' => ($timing['early'] && $review) || ($timing['early'] === null && ($onlinePaid || $receipts->whereIn('type', ['remaining','full'])->isNotEmpty()))];
+            'gateway_fee' => 0, 'groups' => array_values($groups), 'review' => ($timing['early'] && $review) || ($timing['early'] === null && ($onlinePaid || $receipts->whereIn('type', ['remaining','full'])->isNotEmpty() || $creditReceipts->where('type','!=','deposit')->isNotEmpty() || $booking->gift_card_amount > 0))];
         $decision['fingerprint'] = hash('sha256', json_encode([$booking->id, $decision]));
         if ($amount>0 && !$decision['review']) {
             $decision['credit_refund']=app(CreditRefundFunding::class)->preview($receipts->whereIn('type',['full','remaining'])->values());
@@ -185,6 +189,8 @@ final class CustomerBookingCancellation
                 return [$booking->id, false];
             }
             $decision = $this->decision($booking);
+            abort_if($decision['early'] === null && $decision['review'], 409,
+                'Bookboll needs to verify the original refund terms before cancellation. Your booking and payment are unchanged.');
             if ($request->filled('fingerprint')) {
                 abort_unless(hash_equals($decision['fingerprint'], $request->input('fingerprint')), 409, 'Your refund estimate changed. Review it again before cancelling.');
             } else {

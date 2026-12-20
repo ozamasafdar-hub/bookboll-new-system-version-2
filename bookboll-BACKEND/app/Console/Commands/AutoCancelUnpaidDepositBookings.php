@@ -37,7 +37,7 @@ class AutoCancelUnpaidDepositBookings extends Command
         // the customer was actually shown.
         $graceMinutes = $rules[BookingPolicies::GRACE];
         // Scan from the shortest supported deadline. Old rows keep the global fallback.
-        $cutoff = now()->subMinutes(1 + $graceMinutes);
+        $cutoff = now()->subMinutes(1);
         $cancelledCount = 0;
         $stripeSecret = $this->resolveStripeSecret();
         $stripeClient = $stripeSecret ? new StripeClient($stripeSecret) : null;
@@ -54,7 +54,8 @@ class AutoCancelUnpaidDepositBookings extends Command
             ->chunkById(100, function ($bookings) use ($timeoutMinutes, $graceMinutes, &$cancelledCount, $stripeClient) {
                 foreach ($bookings as $booking) {
                     $minutes = (int) ($booking->creation_context['payment_minutes'] ?? $timeoutMinutes);
-                    if ($booking->created_at->gt(now()->subMinutes($minutes + $graceMinutes))) continue;
+                    $grace = $booking->financial_context['service_terms']['values'][BookingPolicies::GRACE] ?? $graceMinutes;
+                if ($booking->created_at->gt(now()->subMinutes($minutes + (int) $grace))) continue;
                     $reason = "The required payment was not completed within {$minutes} minutes, so the booking has been cancelled.";
                     try {
                         // Ask Stripe before we touch anything. Our own payment_status

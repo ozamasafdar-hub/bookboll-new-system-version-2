@@ -12,7 +12,9 @@ class MembershipContractOwner
         $business=$order ? ($order->business_id ? Business::find($order->business_id) : null) : MembershipListingPolicy::business($member->program);
         $channel=$order?->channel ?? 'dashboard';
         return ['business_id'=>$order?->business_id ?? $business?->id,'operator'=>($order ? $order->business_id : $business?->id) ? 'provider':'bookboll',
-            'business_name'=>$business?->name ?? 'Bookboll','platform_fee'=>$order?->terms['platform_fee'] ?? CommissionPolicy::membershipRate($member->program,$channel,$business),
+            'business_name'=>$business?->name ?? 'Bookboll','platform_fee'=>$order?->terms['platform_fee'] ?? ($order && $order->status !== 'trial'
+                ? ['rate'=>10.0, 'source'=>'historical']
+                : CommissionPolicy::membershipRate($member->program,$channel,$business)),
             'offline_platform_fee'=>CommissionPolicy::membershipRate($member->program,'offline',$business),
             'fee_payer'=>($order ? $order->business_id : $business?->id)?'provider':'bookboll','source_order_id'=>$order?->id,'channel'=>$channel,'captured_at'=>now()->toIso8601String()];
     }

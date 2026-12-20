@@ -154,6 +154,14 @@ it('accepts cent rounding but rejects conflicting historical fee evidence', func
         ->toThrow(Symfony\Component\HttpKernel\Exception\HttpException::class, 'Financial review is required');
 });
 
+it('recovers a fee from the discounted pre-tax amount, including a recorded zero', function () {
+    $booking = new Booking(['total_price'=>105,'currency'=>'QAR']);
+    $booking->financial_context = ['total_minor'=>10500, 'fee_basis_minor'=>10000, 'fee_minor'=>1250];
+    expect(App\Support\RecordedBookingFee::rate($booking))->toBe(12.5);
+    $booking->financial_context = ['total_minor'=>10500, 'fee_basis_minor'=>10000, 'fee_rate'=>0, 'fee_minor'=>0];
+    expect(App\Support\RecordedBookingFee::rate($booking))->toBe(0.0);
+});
+
 it('preserves an explicit historical zero fee', function () {
     $booking = new Booking(['total_price'=>100,'currency'=>'QAR','commission_fee_minor'=>0]);
     expect(App\Support\RecordedBookingFee::rate($booking))->toBe(0.0);

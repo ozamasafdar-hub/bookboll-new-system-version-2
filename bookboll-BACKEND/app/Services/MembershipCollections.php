@@ -237,6 +237,13 @@ class MembershipCollections
         abort_unless($minor > 0, 422, 'This membership is unavailable for online purchase.');
         $attributes['terms']['platform_fee'] = $contractOwner['platform_fee'] ?? \App\Support\CommissionPolicy::membershipRate($program, $attributes['channel'], $business);
         if ($contractOwner !== null) $attributes['terms']['contract_owner'] = $contractOwner;
+        // A subsequent instalment keeps the enrolment rules. A new payment link
+        // can have a separately agreed collection fee, recorded above.
+        $original = !empty($contractOwner['source_order_id'])
+            ? MembershipCollection::find($contractOwner['source_order_id']) : null;
+        $attributes['terms']['service_terms'] = $original?->terms['service_terms']
+            ?? \App\Support\TransactionTerms::membership($program, $business,
+                $original?->terms['sale_quote']['timezone'] ?? $attributes['terms']['sale_quote']['timezone'] ?? null);
 
         return MembershipCollection::create($attributes + ['business_id' => $business?->id, 'program_id' => $program->id,
             'title' => $program->name, 'currency' => strtoupper($currency), 'amount_minor' => $minor, 'interval' => $interval, 'status' => 'open']);
@@ -444,7 +451,8 @@ class MembershipCollections
                 $amount = Money::toMajor($order->amount_minor, $order->currency);
                 if (! $member) {
                     $access = PrepaidMembershipAccess::snapshot($order->terms['sale_quote'] ?? []);
-                    $zone = $access['timezone'] ?? (ClassProgram::findOrFail($order->program_id)->venue?->timezone_override ?: config('app.timezone'));
+                    $zone = $access['timezone'] ?? $order->terms['sale_quote']['timezone']
+                    ?? $order->terms['service_terms']['timezone'] ?? (ClassProgram::findOrFail($order->program_id)->venue?->timezone_override ?: config('app.timezone'));
                     $start = $access['term_starts_on'] ?? $paidAt->copy()->timezone($zone)->toDateString();
                     $packageMonths = $order->terms['sale_quote']['package_months'] ?? null;
                     $duration = $packageMonths ?: ($order->terms['duration_count'] ?? null);
@@ -502,6 +510,8 @@ class MembershipCollections
                     'stripe_receipt_url' => $charge['receipt_url'] ?? null, 'financial_context' => ['business_id' => $order->business_id,
                         'operator' => $order->business_id ? 'provider' : 'bookboll', 'business_name' => $business?->name, 'member_name' => $member->name,
                         'collection_fee' => $collectionFee,
+                    'membership_reference' => $order->reference,
+                    'terms_version' => $order->terms['service_terms']['version'] ?? null,
                         'dashboard_origin' => $order->channel === 'dashboard' ? ($order->terms['dashboard_origin'] ?? null) : null,
                         'member_email' => $member->email, 'customer_id' => $order->customer_id,
                         'venue_id' => $venue?->id, 'venue_name' => $venue?->name, 'listing_name' => $order->title, 'membership_title' => $order->title,
