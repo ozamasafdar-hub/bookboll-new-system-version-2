@@ -48,3 +48,30 @@ it('reuses normalized reports but invalidates committed writes and never caches 
         DB::beginTransaction();
     }
 });
+
+it('keeps binary report pages out of MySQL and coordinates rebuilds with shared short locks', function () {
+    DB::commit();
+    DB::connection()->setTransactionManager(new \Illuminate\Database\DatabaseTransactionsManager);
+    $path = storage_path('framework/testing/reports-'.bin2hex(random_bytes(8)));
+    config(['cache.default'=>'database','cache.stores.file.path'=>$path]);
+    \Illuminate\Support\Facades\Cache::forgetDriver('file');
+    try {
+        $key = str_repeat('a',64);
+        $scope = 'response:'.$key;
+        $calls = 0;
+        $build = function () use (&$calls) {
+            $locks = DB::table('cache_locks')->where('key','like','%payment-report:%:build')->get();
+            expect($locks)->toHaveCount(1)->and(strlen($locks->first()->key))->toBeLessThan(255);
+            return [++$calls, "\xFF\0".gzcompress('row')];
+        };
+        $first = PaymentReportCache::remember($key, $scope, $build);
+        expect(PaymentReportCache::remember($key, $scope, $build))->toBe($first);
+        DB::table('users')->where('id',-1)->update(['name'=>'Invalidate']);
+        expect(PaymentReportCache::remember($key, $scope, $build)[0])->toBe(2);
+        expect(DB::table('cache_locks')->where('key','like','%payment-report:%:build')->exists())->toBeFalse();
+    } finally {
+        \Illuminate\Support\Facades\Cache::forgetDriver('file');
+        \Illuminate\Support\Facades\File::deleteDirectory($path);
+        DB::beginTransaction();
+    }
+});

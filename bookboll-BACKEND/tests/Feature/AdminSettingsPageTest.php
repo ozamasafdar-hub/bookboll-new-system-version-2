@@ -346,6 +346,12 @@ it('separates editable platform rules from plan, host and staff details', functi
 it('shows published rules without permitting changes through either settings endpoint', function ($role) {
     Role::findOrCreate($role,'web');
     $user=User::factory()->create(['status'=>User::ACTIVE])->assignRole($role);
+    if ($role === 'provider_admin') {
+        $business = \App\Models\Business::create(['name'=>'Rules provider','username'=>'rules-provider',
+            'owner_id'=>$user->id,'plan'=>'free','status'=>'active']);
+        \App\Models\BusinessMembership::create(['business_id'=>$business->id,'user_id'=>$user->id,
+            'role'=>'owner','scope'=>'all','status'=>'active']);
+    }
     putSetting('payment_timeout_grace_minutes','3','integer');
     $this->actingAs($user,'sanctum')->getJson('/api/admin/service-rules')
         ->assertOk()->assertJsonPath('data.can_edit',false)->assertJsonMissingPath('data.rules.payment_timeout_grace_minutes')
@@ -355,3 +361,9 @@ it('shows published rules without permitting changes through either settings end
     $this->postJson('/api/admin/settings/membership_checkout_notice',['value'=>'Denied'])->assertForbidden();
     $this->postJson('/api/admin/settings/DEFAULT_BOOKINGS_SLOT_LOCK_TIME',['value'=>'12'])->assertForbidden();
 })->with(['provider_admin','country_admin','platform_viewer']);
+
+it('keeps a provider without a business out of service rules', function () {
+    Role::findOrCreate('provider_admin', 'web');
+    $user = User::factory()->create(['status'=>User::ACTIVE])->assignRole('provider_admin');
+    $this->actingAs($user,'sanctum')->getJson('/api/admin/service-rules')->assertForbidden();
+});

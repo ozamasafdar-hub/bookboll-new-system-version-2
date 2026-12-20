@@ -54,6 +54,23 @@ function roleWithCapabilities(string $name): Role
     return $role;
 }
 
+/** Exercise the role matrix inside a real business scope. */
+function assignPaymentRole(User $user, string $role): void
+{
+    $user->assignRole($role);
+    if (!in_array($role, Capabilities::providerRoles(), true)) return;
+
+    $owner = $role === 'provider_admin';
+    $business = \App\Models\Business::create([
+        'name'=>'Payment methods '.$user->id, 'username'=>'methods-'.$user->id,
+        'owner_id'=>$owner ? $user->id : User::factory()->create()->id, 'plan'=>'free','status'=>'active',
+    ]);
+    \App\Models\BusinessMembership::create([
+        'business_id'=>$business->id,'user_id'=>$user->id,'role'=>$owner ? 'owner' : (\App\Support\BusinessMembershipSync::LEGACY_ROLE_TO_MEMBERSHIP_ROLE[$role] ?? $role),
+        'scope'=>'all','status'=>'active',
+    ]);
+}
+
 /** Payment method values this role is offered. */
 function methodsFor($test, string $role): array
 {
@@ -64,12 +81,12 @@ function methodsFor($test, string $role): array
         'status'          => User::ACTIVE,
         'loyalty_tier_id' => $test->bronze,
     ]);
-    $user->assignRole($role);
+    assignPaymentRole($user, $role);
 
     return collect(
         $test->actingAs($user->fresh())
             ->getJson('/api/admin/bookings/payment-methods')
-            ->json('data.payment_methods') ?? []
+            ->assertOk()->json('data.payment_methods') ?? []
     )->pluck('value')->sort()->values()->all();
 }
 
@@ -150,7 +167,7 @@ it('narrows one person back when accept_payments is revoked for them', function 
         'loyalty_tier_id'    => $this->bronze,
         'custom_permissions' => ['revoke' => [Capabilities::ACCEPT_PAYMENTS]],
     ]);
-    $user->assignRole('staff');
+    assignPaymentRole($user, 'staff');
 
     $methods = collect($this->actingAs($user->fresh())
         ->getJson('/api/admin/bookings/payment-methods')
@@ -205,7 +222,7 @@ it('lets the roles that hold accept_payments reach mark-booking-paid', function 
             'status'          => User::ACTIVE,
             'loyalty_tier_id' => $this->bronze,
         ]);
-        $user->assignRole($role);
+        assignPaymentRole($user, $role);
 
         $status = $this->actingAs($user->fresh())
             ->postJson('/api/admin/payments/mark-booking-paid', [])
@@ -224,7 +241,7 @@ it('still refuses roles without accept_payments', function () {
             'status'          => User::ACTIVE,
             'loyalty_tier_id' => $this->bronze,
         ]);
-        $user->assignRole($role);
+        assignPaymentRole($user, $role);
 
         $this->actingAs($user->fresh())
             ->postJson('/api/admin/payments/mark-booking-paid', [])

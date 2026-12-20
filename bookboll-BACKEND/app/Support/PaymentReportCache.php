@@ -28,11 +28,15 @@ final class PaymentReportCache
     {
         // A transaction must see its own writes and must not publish uncommitted data.
         if (DB::transactionLevel() > 0) return $build();
-        $key = self::prefix().':'.self::version().':'.$scope.':'.$part;
-        if ($refresh) Cache::forget($key);
-        if (($cached = Cache::get($key)) !== null) return $cached;
+        // Bound lock keys even for nested response filters. A MySQL cache has
+        // 255-character keys and a text value column. Keep large compressed
+        // report pages local, with a shared version and rebuild lock.
+        $key = 'payment-report:'.hash('sha256', json_encode([self::prefix(), self::version(), $scope, $part], JSON_THROW_ON_ERROR));
+        $values = Cache::store(config('cache.stores.'.config('cache.default').'.driver') === 'database' ? 'file' : null);
+        if ($refresh) $values->forget($key);
+        if (($cached = $values->get($key)) !== null) return $cached;
         // Prevent simultaneous filters from rebuilding the same history twice.
-        return Cache::lock($key.':build', 120)->block(90, fn () => Cache::remember($key, now()->addMinutes(15), $build));
+        return Cache::lock($key.':build', 120)->block(90, fn () => $values->remember($key, now()->addMinutes(15), $build));
     }
 
     public static function written(QueryExecuted $event): void
