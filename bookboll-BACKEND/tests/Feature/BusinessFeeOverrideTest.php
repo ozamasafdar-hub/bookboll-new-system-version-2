@@ -337,7 +337,16 @@ it('reviews collection overrides at business venue and listing levels without ch
         expect(CommissionPolicy::resolve($this->listing->fresh(),'collection'))->toBe(['rate'=>(float)$step['rate'],'source'=>$step['source']]);
         expect((float)$program->fresh()->website_commission_rate)->toBe(9.0);
     }
-    $this->actingAs($this->owner)->putJson('/api/admin/listings/dashboard/'.$this->listing->id,['collection_commission_rate'=>1])->assertForbidden();
+    $edit = '/api/admin/listings/dashboard/'.$this->listing->id;
+    $this->actingAs($this->owner)->putJson($edit, ['collection_commission_rate'=>1])->assertStatus(428);
+    $path = '/api/business/agreements';
+    $current = $this->getJson($path)->assertOk()->assertJsonPath('data.pending', true)->json('data.current.id');
+    $this->postJson($path, [
+        'policy_id'=>$current, 'subject_id'=>$this->business->id, 'user_id'=>$this->owner->id,
+        'accepted'=>true, 'surface'=>'dashboard', 'locale'=>'en',
+    ])->assertOk()->assertJsonPath('data.pending', false);
+    $this->putJson($edit, ['collection_commission_rate'=>1])->assertForbidden();
+    expect((float)$this->listing->fresh()->collection_commission_rate)->toBe(0.0);
 });
 
 it('reviews and applies membership collection overrides without changing booking collection rates', function () {
