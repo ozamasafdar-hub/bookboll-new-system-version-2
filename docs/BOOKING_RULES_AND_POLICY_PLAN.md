@@ -2,7 +2,7 @@
 
 ## Scope
 
-Use this roadmap for work on booking, membership and event rules, regional rates and provider exceptions. The [earlier admin plan](ADMIN_EXPORTS_POLICIES_WALLETS_ALERTS_PLAN.md) covers the original policy editor and acceptance rollout. Policies remain in English. Railway preview is the only release target for Batches 1 through 6.
+Use this roadmap for work on booking, membership and event rules, regional rates and provider exceptions. The [earlier admin plan](ADMIN_EXPORTS_POLICIES_WALLETS_ALERTS_PLAN.md) covers the original policy editor and acceptance rollout. Policies remain in English. Railway preview is the only release target for Batches 1 through 7.
 
 ## Batches
 
@@ -181,4 +181,24 @@ Railway preview runs `2112cc45` with backend corrections `0bc93072` and `3913f15
 - Provider-site signatures were recorded as provider-site decisions. The QA brand uses a fixed light background. For the dark run, Chrome applied a dark background to its copy of the brand response. No site settings changed.
 - Rehearsal versions and signatures were removed. The original v3 signatures and global releases were checked after cleanup. No new charge, cancellation, refund, transfer or real rate change was made on preview.
 
-Batch 7 covers the transaction snapshots that protect historical pricing and refund rules.
+## Batch 7 · Historical prices, commissions and refunds
+
+Railway preview revision `e61f60e7`. New transactions keep the effective service rules alongside the agreed price and fee data. Each rule records its source and applicable override ID. The snapshot also includes the time zone, a version derived from the effective terms and the UTC capture time. No schema change, historical rewrite or new policy acceptance was required.
+
+- **Bookings.** Keep the quoted fee, its source, the checkout deadlines, payment grace period and cancellation window. When reconstructing a rate from a recorded fee, use the saved discounted amount before tax. Missing commission evidence requires review. If a paid reservation needs a refund decision and its original deadline cannot be verified, stop the cancellation for review and leave the booking and money unchanged.
+- **Memberships.** Preserve the enrolment terms, time zone and commission through payment, renewal and collection. A separate payment link may have its own agreed fee. For older paid orders that predate configurable commissions, the existing historical rate is 10%.
+- **Events.** A reserved spot keeps its price, payment method, host share, commission and departure deadline even if the public offer changes. For an older event without captured times, use the original 48-hour rule with the event's local start time. A missing historical time zone can still require the venue time zone.
+- **Deposits.** A customer cancelling a reservation or leaving an event gets no refund of the online deposit. If the host or Bookboll cancels the whole event, players get their online deposits back.
+
+### Verification on 20 December 2026
+
+- The final results across 28 backend suites were 771 passing tests. All 509 admin and 299 storefront tests passed. Both frontend builds completed.
+- Railway ran the wallet rehearsal inside a transaction that rolls back. A QAR 40 booking kept its 10% commission and 31-hour cutoff after the test listing moved to QAR 75 and 22%, the exception was revoked and the venue time zone changed. The rehearsal also changed a membership price and commission, then checked a paid event spot against a different offer and start time.
+- Before and after deployment, the selected financial and status fields matched for 69 bookings, 38 memberships and one archived event. The provider fee schedule and all four Bookboll wallet totals matched. Three deposit cancellation previews showed zero refundable. English v3 and earlier acceptance history remained intact.
+- Chrome at 1474 × 980 and 390 × 844 in light and dark mode passed 24 storefront and 16 history and cancellation checks. The provider site routes event details to the marketplace. The browser intercepted slot holds, used real preview quotes and applied a dark background locally for the fixed-light QA brand. No site settings changed.
+- The provider view checked 332 rates, including 79 overrides, and refreshed the selected venue. The admin payment drawers matched the refund totals for a booking, a membership, a full event payment and an event deposit in all four layouts. No new charge, cancellation, refund, bank transfer or shared rate change was made.
+- Traced the event payments to the corresponding cancelled events in the moderation register. The QAR 20 deposit on event 162 remained in customer credit. The QAR 50 full payment on event 161 had been returned to card with no credit left. Both host credits had been reversed.
+
+## Next · Batch 8
+
+Rehearse migration and rollback on a recent copy. Inventory missing historical evidence, including time zones, before any backfill. Check original links, acceptance history, wallet totals and reconciliation evidence. Production remains outside the preview rollout.
