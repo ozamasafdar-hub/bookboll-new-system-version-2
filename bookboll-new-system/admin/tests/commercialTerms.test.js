@@ -23,7 +23,7 @@ test('shows the actual source of each channel, including a 0% exception', () => 
   const rows = rateRows(venue,'bookings',waived)
   assert.deepEqual(rows.map(r => r.rate), ['0%','9.75%','5%','0%'])
   assert.deepEqual(rows.map(r => r.source), ['Listing exception','Venue exception','Business exception','No commission'])
-  assert.equal(rows[0].inherited, 'City · Doha · 12.5%')
+  assert.equal(rows[0].inherited, '12.5% · City · Doha')
   assert.equal(percent(null),'—')
   assert.deepEqual(exceptions(venue,'bookings'), [waived,siteOnly])
 })
@@ -31,7 +31,7 @@ test('shows the actual source of each channel, including a 0% exception', () => 
 test('membership prices inherit from membership rates and can have separate exceptions', () => {
   const rows = rateRows(venue,'memberships',waived)
   assert.equal(rows[0].source,'Membership exception')
-  assert.equal(rows[0].inherited,'Country · Qatar · 8%')
+  assert.equal(rows[0].inherited,'8% · Country · Qatar')
   assert.equal(rateRows(venue,'memberships')[0].rate,'8%')
 })
 

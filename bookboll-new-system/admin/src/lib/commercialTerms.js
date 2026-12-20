@@ -46,7 +46,7 @@ export function rateRows(venue, module, item) {
     return {
       key, label, source: sourceName(quote.source, venue, module), rate: percent(quote.rate),
       exception: ['listing','venue','business'].includes(quote.source),
-      inherited: parent && sourceName(parent.source, venue, module) + ' · ' + percent(parent.rate),
+      inherited: parent && percent(parent.rate) + ' · ' + sourceName(parent.source, venue, module),
     }
   })
 }

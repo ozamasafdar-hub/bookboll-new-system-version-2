@@ -8,7 +8,7 @@ import { apiFetch } from '../lib/api.js'
 import { catalogue, exceptions, rateRows } from '../lib/commercialTerms.js'
 
 const terms = ref(null), loading = ref(true), failed = ref(false)
-const venueId = ref(0), moduleKey = ref('bookings'), itemId = ref(null)
+const venueId = ref(null), moduleKey = ref('bookings'), itemId = ref(null)
 const modules = [
   { key: 'bookings', name: 'Bookings', icon: CalendarDays },
   { key: 'memberships', name: 'Memberships', icon: GraduationCap },
@@ -21,6 +21,7 @@ const catalog = computed(() => catalogue(venue.value, moduleKey.value))
 const item = computed(() => catalog.value.items.find(i => i.id === itemId.value))
 const overrides = computed(() => exceptions(venue.value, moduleKey.value))
 const overrideIds = computed(() => new Set(overrides.value.map(i => i.id)))
+const ordinary = computed(() => catalog.value.items.filter(i => !overrideIds.value.has(i.id)))
 const rows = computed(() => rateRows(venue.value, moduleKey.value, item.value))
 const isEvent = computed(() => moduleKey.value === 'events')
 const itemType = computed(() => moduleKey.value === 'memberships' ? 'Membership' : 'Listing')
@@ -96,7 +97,12 @@ onMounted(load)
           <span><Ticket :size="15"/>{{ itemType }}</span>
           <select v-model="itemId" :disabled="!catalog.items.length">
             <option :value="null">{{ defaultsLabel }}</option>
-            <option v-for="i in catalog.items" :key="i.id" :value="i.id">{{ i.name }}{{ overrideIds.has(i.id) ? ' · Exception' : '' }}</option>
+            <optgroup v-if="overrides.length" label="Exceptions">
+              <option v-for="i in overrides" :key="i.id" :value="i.id">{{ i.name }}</option>
+            </optgroup>
+            <optgroup v-if="ordinary.length" :label="'Using ' + defaultsLabel.toLowerCase()">
+              <option v-for="i in ordinary" :key="i.id" :value="i.id">{{ i.name }}</option>
+            </optgroup>
           </select>
         </label>
       </div>
@@ -152,7 +158,7 @@ onMounted(load)
 
 <style scoped>
 .commercial { max-width:1040px; margin-inline:auto; color:var(--text); font-size:14px; line-height:1.5 }
-.commercial :is(header,.tools,.tools span,.service-tabs,.service-tabs button,.selects span,.channel,.sheet-head,.choices button,.selection,.same,.explain a,.find) {
+.commercial :where(header,.tools,.tools span,.service-tabs,.service-tabs button,.selects span,.channel,.sheet-head,.choices button,.selection,.same,.explain a,.find) {
   display:flex; align-items:center; gap:8px;
 }
 .commercial :is(header,.sheet-head,.choices button) { justify-content:space-between }
@@ -208,7 +214,7 @@ onMounted(load)
   .commercial header { min-height:72px }
   .commercial header p { max-width:calc(100% - 58px) }
   .commercial header p { padding-inline-end:36px; font-size:13px }
-  .commercial .service-tabs { display:grid; grid-template-columns:1fr 1.35fr 1fr; gap:0 }
+  .commercial .service-tabs { display:grid; grid-template-columns:1fr 1.25fr 1fr; gap:0 }
   .commercial .service-tabs button { flex-direction:column; gap:5px; font-size:clamp(11px,3.25vw,13px); padding:10px 0 }
   .selects { grid-template-columns:minmax(0,1fr); gap:12px; margin:16px 0 }
   .selects select,.find input { font-size:16px }
