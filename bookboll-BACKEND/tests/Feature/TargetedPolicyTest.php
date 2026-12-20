@@ -55,6 +55,9 @@ it('rehearses a fee change in isolation, then requires the actual signed update 
     $path = '/api/business/agreements';
     $this->actingAs($this->owner,'sanctum')->getJson($path)->assertJsonPath('data.pending',false);
     $this->getJson($path,$header)->assertJsonPath('data.current.scope','fees');
+    $undo = ['marketplace'=>10,'rehearse_agreement'=>true]+$input;
+    $this->actingAs($this->admin,'sanctum')->postJson($base.'/preview',$undo,$header)->assertOk();
+    $this->actingAs($this->owner,'sanctum')->getJson($path,$header)->assertJsonPath('data.pending',false);
     $this->actingAs($this->admin,'sanctum')->putJson($base,$input+['confirmed'=>true,'review_token'=>$plan['review_token']])->assertOk();
     $this->actingAs($this->owner,'sanctum')->getJson($path)->assertJsonPath('data.current.scope','fees');
     $this->getJson($this->url)->assertStatus(428);

@@ -84,7 +84,7 @@ final class CommissionAgreements
                 $before = $this->before[$business][$key]['rate'] ?? null;
                 if ($before !== null && $before !== $item['rate']) $diff[$key] = $item + ['before'=>$before];
             }
-            if ($diff) self::publish($business,$editor,$diff,$workspace);
+            if ($diff || $proposal) self::publish($business,$editor,$diff,$workspace);
         }
     }
 
@@ -94,8 +94,14 @@ final class CommissionAgreements
         Business::lockForUpdate()->findOrFail($business);
         $previous = DB::table('platform_policies')->where($stream)->orderByDesc('version')->lockForUpdate()->first();
         $pending = [];
-        if ($previous && !DB::table('policy_agreements')->where(['policy_id'=>$previous->id,'subject_id'=>$business])->exists()) {
+        if ($previous !== null && !DB::table('policy_agreements')->where(['policy_id'=>$previous->id,'subject_id'=>$business])->exists()) {
             $pending = json_decode($previous->content,true)['changes'];
+        }
+        if ($workspace !== 'main') {
+            // Rehearsals are alternative proposals against the unchanged database.
+            // Returning to those prices must also clear an unsigned proposal.
+            if ($pending == $diff) return;
+            $pending = [];
         }
         // Keep still-unseen changes together. Reverting an unsigned edit removes
         // that line, even when the same rate has been changed more than once.
