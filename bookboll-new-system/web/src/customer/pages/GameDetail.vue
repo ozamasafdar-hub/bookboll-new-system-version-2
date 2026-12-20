@@ -726,7 +726,7 @@ function hostAgain() {
             <p class="gd-desc">{{ game.description }}</p>
           </section>
 
-          <EventPaymentNotice v-if="!privateGuest && paymentSummary" :summary="paymentSummary" detailed />
+          <EventPaymentNotice v-if="!privateGuest && paymentSummary" :summary="paymentSummary" :cancelled="isCancelled" detailed />
           <div v-else-if="!privateGuest" class="gd-pay">
             <ShieldCheck :size="18" />
             <div v-if="stripeTickets"><b>Pay {{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }} online when the host accepts you.</b>

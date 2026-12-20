@@ -6,10 +6,11 @@ import { formatServiceMoney } from '../../lib/customerTerms.js'
 import { useBookingPolicies } from '../../lib/bookingPolicies.js'
 import { eventNotices } from '../../../../shared/serviceRules.js'
 
-const props = defineProps({ summary: Object, detailed: Boolean })
+const props = defineProps({ summary: Object, detailed: Boolean, cancelled: Boolean })
 const { policies, failed, reload } = useBookingPolicies(() => props.summary?.serviceRules)
 const money = n => formatServiceMoney(n, props.summary.currency)
 const notice = computed(() => {
+  if (props.cancelled) return 'This event was cancelled. Players who still had a spot can check My Wallet for their online refund, including any deposit. No payment is due on arrival.'
   const lines = eventNotices(policies.value, props.summary.mode)
   if (props.summary.leavingTerms) lines[0] = props.summary.leavingTerms
   return lines.join(' ')
@@ -17,8 +18,8 @@ const notice = computed(() => {
 </script>
 <template>
   <section v-if="summary && detailed" class="event-cost" aria-label="Event payment">
-    <h2>Payment per person</h2>
-    <dl>
+    <h2>{{ cancelled ? 'Event refund' : 'Payment per person' }}</h2>
+    <dl v-if="!cancelled">
       <div>
         <dt><CreditCard :size="17" /> {{ summary.mode === 'deposit' ? 'Online deposit' : 'Pay online' }}</dt>
         <dd>{{ money(summary.onlineDue) }}</dd>

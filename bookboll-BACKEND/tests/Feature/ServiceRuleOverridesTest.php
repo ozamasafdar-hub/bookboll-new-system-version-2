@@ -149,6 +149,8 @@ it('resolves all three modules per field and uses the venue instead of the visit
     expect(\App\Support\CustomerServiceTerms::booking($booking))->toContain($deadline);
     $docs = app(\App\Services\CustomerDocuments::class);
     $doc = $docs->issue($booking)->document;
+    $html = view('documents.show', ['doc'=>$doc, 'd'=>$docs->display($doc), 'notice'=>null, 'pdf'=>false, 'nonce'=>'test'])->render();
+    expect(substr_count($html, $deadline))->toBe(1);
     expect($doc->snapshot['details']['Cancellation'])->toContain($deadline)
         ->and(\App\Services\ServiceNotices::bookingSummary($booking))->toContain($deadline)
         ->and($docs->bytes($doc))->toStartWith('%PDF');

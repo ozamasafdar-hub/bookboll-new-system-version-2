@@ -26,9 +26,19 @@ export function membershipCancellation(m) {
 export function leaveEventMessage(request, mode, now = Date.now()) {
   if (request.payment_status !== 'paid') return 'Your spot will open for another player.'
   if ((request.paid_mode || mode) === 'deposit') return 'You will lose your deposit if you leave.'
-  if (!request.credit_deadline) return 'No refund deadline is available. Check with Bookboll before leaving.'
+  if (!Number.isFinite(Date.parse(request.credit_deadline))) return 'No refund deadline is available. Check with Bookboll before leaving.'
   if (Date.parse(request.credit_deadline) < now) return 'The refund deadline has passed. You won’t receive a refund.'
   return (request.leaving_terms || 'You qualify for a full refund.') + ' Check My Wallet after cancellation.'
+}
+
+export function eventMarketplacePath({ path, query = {}, hash = '' }) {
+  if (!/^\/(?:ar\/)?(?:games(?:\/[a-z0-9-]+(?:\/requests)?)?|my-games)\/?$/i.test(path)) return ''
+  const keep = new URLSearchParams()
+  for (const key of ['invite', 'chat', 'payment']) {
+    if (typeof query[key] === 'string' && query[key]) keep.set(key, query[key])
+  }
+  // A private invitation must remain in the fragment, never in a request URL.
+  return path + (keep.size ? '?' + keep : '') + (hash.startsWith('#player=') ? hash : '')
 }
 
 export function formatServiceMoney(value, currency) {

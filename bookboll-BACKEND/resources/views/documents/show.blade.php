@@ -66,9 +66,15 @@ body{font:12px/1.4 'DejaVu Sans',sans-serif;background:white}main{margin:0;paddi
 @if($d['details'])
 <h2>Details</h2><table>
 @foreach($d['details'] as $label=>$value)
-@if(filled($value))<tr><td>{{ $label }}</td><td>{{ $value }}</td></tr>@endif
+@if($label !== 'Cancellation' && filled($value))<tr><td>{{ $label }}</td><td>{{ $value }}</td></tr>@endif
 @endforeach
 </table>
+@endif
+@if(!empty($d['details']['Cancellation']))
+<section style="page-break-inside:avoid" lang="en" dir="ltr" translate="no">
+<h2>Cancellation</h2>
+<p>{{ $d['details']['Cancellation'] }}</p>
+</section>
 @endif
 @if(!empty($d['payments']))
 <h2>Payment history</h2><table>

@@ -19,8 +19,8 @@ final class CustomerServiceTerms
         if (!$timing['cutoff']) return null;
         $deadline = self::deadline($timing['cutoff'], $timing['timezone']);
         $deposit = $booking->payment_method === 'deposit_remaining_on_arrival' || ($booking->relationLoaded('payments') && $booking->hasPaidDeposit());
-        if (!$payingOnline && !$deposit && $booking->payment_method === 'cash_on_arrival' && $booking->payment_status === 'pending') {
-            return 'Pay at the venue. There is no online payment to refund.';
+        if (!$payingOnline && !$deposit && $booking->payment_method === 'cash_on_arrival') {
+            return 'For any payment made directly at the venue, contact the venue about repayment.';
         }
         return ($deposit ? 'Your deposit is non-refundable if you cancel. ' : '')
             .'Cancel by '.$deadline.' for a refund of eligible online '.($deposit ? 'balance payments.' : 'payments.')
@@ -71,7 +71,9 @@ final class CustomerServiceTerms
 
     public static function membership(?ProviderMember $member, ?MembershipCollection $order = null): string
     {
-        $order ??= $member?->automatic_contract_id ? MembershipCollection::find($member->automatic_contract_id) : null;
+        if ($member?->automatic_contract_id && $order?->id !== $member->automatic_contract_id) {
+            $order = MembershipCollection::find($member->automatic_contract_id);
+        }
         $terms = ($member?->package_terms ?? []) + ($member?->access_terms ?? [])
             + ($order?->terms['sale_quote'] ?? []) + ($order?->terms ?? []);
         $rule = match (true) {

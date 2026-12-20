@@ -1,7 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { formatServiceMoney, leaveEventMessage, membershipCancellation } from '../src/lib/customerTerms.js'
+import { eventMarketplacePath, formatServiceMoney, leaveEventMessage, membershipCancellation } from '../src/lib/customerTerms.js'
 import { mapCustomerBooking } from '../src/lib/customerBookingPresentation.js'
+
+test('provider event links retain invitations and drop the site preview parameters', () => {
+  assert.equal(eventMarketplacePath({ path:'/games/abc-12', query:{ bid:'9', preview:'1', b:'demo' }, hash:'#player=sample' }), '/games/abc-12#player=sample')
+  assert.equal(eventMarketplacePath({ path:'/ar/games/abc-12', query:{ invite:'join', chat:'1', returnTo:'/test' } }), '/ar/games/abc-12?invite=join&chat=1')
+  for (const path of ['/listings/12','/programs/sample','/games/../account','//example.org']) assert.equal(eventMarketplacePath({path}), '')
+})
 
 test('payment currency and individual deadlines survive the account mapping', () => {
   const booked = mapCustomerBooking({ cancellation_terms: 'Cancel by 2 Jan', payments: [{ status: 'paid', method: 'online', currency: 'CAD' }] })

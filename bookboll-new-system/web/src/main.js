@@ -6,7 +6,8 @@ import './customer/discovery.css'
 import './customer/communityJourney.css'
 import App from './App.vue'
 import { installUnsavedGuards } from './lib/unsavedGuard.js'
-import { resolveBrand, isWhiteLabel, brandShows, moduleForPath, brandPageEnabled, brandSectionEnabled, activeBrand } from './lib/brand.js'
+import { eventMarketplacePath } from './lib/customerTerms.js'
+import { marketplaceUrl, resolveBrand, isWhiteLabel, brandShows, moduleForPath, brandPageEnabled, brandSectionEnabled, activeBrand } from './lib/brand.js'
 import { isScopedEmbed, embedAllows, embedHome } from './lib/embed.js'
 import { ensureDefaultLocation, ensureBrandLocation } from './lib/customerSession.js'
 import { i18n } from './lib/i18n.js'
@@ -215,6 +216,16 @@ router.beforeEach(async (to) => {
   }
   if (area === 'customer' && isScopedEmbed() && !embedAllows(barePath)) return embedHome()
   if (area === 'customer' && isWhiteLabel.value) {
+    // Paid spots and invitations belong to Bookboll. Keep the original event,
+    // without carrying the provider's branding or tracking parameters across.
+    const eventPath = !isScopedEmbed() && eventMarketplacePath(to)
+    if (eventPath && !brandShows('events')) {
+      const destination = marketplaceUrl(eventPath)
+      if (destination !== window.location.href) {
+        window.location.replace(destination)
+        return false
+      }
+    }
     if (barePath === '/locations' && !brandSectionEnabled('locations')) return '/'
     if (Object.entries(providerPreviewQuery).some(([key, value]) => to.query[key] !== value)) {
       return { path: to.path, query: { ...to.query, ...providerPreviewQuery }, hash: to.hash }
