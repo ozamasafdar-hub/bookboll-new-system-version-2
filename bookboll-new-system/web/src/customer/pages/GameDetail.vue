@@ -22,7 +22,7 @@ import { getPrefillPhone, saveCustomerPhone } from '../../customer/customerPhone
 import { avatarColor } from '../../lib/avatarColor.js'
 import PhoneInput from '../components/PhoneInput.vue'
 import JoinModal from '../components/JoinModal.vue'
-import { leaveEventMessage } from '../../lib/customerTerms.js'
+import { formatServiceMoney, leaveEventMessage } from '../../lib/customerTerms.js'
 import EventPaymentNotice from '../components/EventPaymentNotice.vue'
 import EventArtwork from '../components/EventArtwork.vue'
 import { eventPaymentSummary } from '../../lib/eventPayments.js'
@@ -215,6 +215,13 @@ const paymentSummary = computed(() => {
     onlineDue: Number(paid.amount_paid), arrivalDue: Number(paid.arrival_due), leavingTerms: paid.leaving_terms }
 })
 const needsSpotPayment = computed(() => ['payment_pending','pending','accepted'].includes(myReq.value?.status) && (!!myReq.value?.checkout_required || myReq.value?.status === 'payment_pending' || myReq.value?.payment_status === 'awaiting_payment' || (!!paymentSummary.value && myReq.value?.status === 'waitlisted' && spotsLeft.value > 0 && !requestsClosed.value)))
+const spotPrice = computed(() => {
+  const payment = paymentSummary.value
+  if (payment && myReq.value?.payment_status === 'paid') {
+    return formatServiceMoney(payment.onlineDue + payment.arrivalDue, payment.currency)
+  }
+  return formatServiceMoney(game.value?.price_per_person, game.value?.currency)
+})
 const stripeTickets = computed(() => !!paymentSummary.value?.onlineDue || game.value?.charge?.ticketMode === 'stripe' && Number(game.value?.price_per_person) > 0)
 // Instant-join events: no host approval — requestToJoin inserts an accepted row directly.
 const instantJoin = computed(() => game.value?.approval_mode === 'instant')
@@ -727,7 +734,7 @@ function hostAgain() {
           </section>
 
           <EventPaymentNotice v-if="!privateGuest && paymentSummary" :summary="paymentSummary" :cancelled="isCancelled" detailed />
-          <div v-else-if="!privateGuest" class="gd-pay">
+          <div v-else-if="!privateGuest && !isCancelled" class="gd-pay">
             <ShieldCheck :size="18" />
             <div v-if="stripeTickets"><b>Pay {{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }} online when the host accepts you.</b>
             Processed securely via the host's Stripe account — nothing to bring in cash, and if your request is declined nothing is charged.</div>
@@ -793,8 +800,8 @@ function hostAgain() {
             <div class="gd-price">Private invitation</div>
             <div class="gd-price-sub" v-if="myReq?.host_added || (linkInfo && !activeRequest && !linkError)">No payment required</div>
           </template>
-          <template v-else>
-            <div class="gd-price"><template v-if="Number(game.price_per_person) > 0">{{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }}<span>per person</span></template><template v-else>Free</template></div>
+          <template v-else-if="!isCancelled">
+            <div class="gd-price"><template v-if="Number(game.price_per_person) > 0">{{ spotPrice }}<span>per person</span></template><template v-else>Free</template></div>
             <div v-if="paymentSummary" class="gd-price-sub">{{ paymentSummary.mode === 'deposit' ? 'Deposit online · balance on arrival' : 'Pay in full online' }}</div>
             <div v-else-if="stripeTickets" class="gd-price-sub">Paid online via Stripe when you're accepted.</div>
             <div v-else-if="Number(game.price_per_person) > 0" class="gd-price-sub">Settled with the host on arrival — cash or as you agree.</div>
@@ -853,13 +860,13 @@ function hostAgain() {
             <router-link class="gd-side-link" :to="route.path">View my registration</router-link>
           </div>
           <div v-else-if="myReq && (!viaLink || activeRequest)" class="gd-mine">
-            <template v-if="needsSpotPayment"><p class="gd-paid-note">{{ route.query.payment === 'success' ? 'Waiting for payment confirmation. Your spot will appear as confirmed once payment is verified.' : 'Complete payment to confirm your spot.' }}</p><button class="gd-join" :disabled="checkingPayment" @click="showJoin = true">{{ route.query.payment === 'success' ? 'Resume payment if needed' : `Pay ${game.currency} ${Number(myReq.online_due || paymentSummary?.onlineDue || 0).toLocaleString()} online` }}</button><button v-if="route.query.payment === 'success'" class="gd-side-link" :disabled="checkingPayment" @click="refreshPaymentStatus">{{ checkingPayment ? 'Checking payment…' : 'Check payment status' }}</button></template>
+            <template v-if="needsSpotPayment"><p class="gd-paid-note">{{ route.query.payment === 'success' ? 'Waiting for payment confirmation. Your spot will appear as confirmed once payment is verified.' : 'Complete payment to confirm your spot.' }}</p><button class="gd-join" :disabled="checkingPayment" @click="showJoin = true">{{ route.query.payment === 'success' ? 'Resume payment if needed' : `Pay ${formatServiceMoney(myReq.online_due || paymentSummary?.onlineDue || 0, myReq.currency || paymentSummary?.currency || game.currency)} online` }}</button><button v-if="route.query.payment === 'success'" class="gd-side-link" :disabled="checkingPayment" @click="refreshPaymentStatus">{{ checkingPayment ? 'Checking payment…' : 'Check payment status' }}</button></template>
             <div class="gd-myreq" :class="statusMeta[myReq.status]?.cls">
               <div class="gd-myreq-t"><Check v-if="myReq.status === 'accepted'" :size="16" /><Clock v-else-if="myReq.status === 'pending'" :size="16" /><Hourglass v-else-if="myReq.status === 'waitlisted'" :size="16" /><X v-else :size="16" /> {{ needsSpotPayment ? 'Awaiting your payment' : (myReq.private_invite && myReq.status === 'pending' ? 'Waiting for host approval' : statusMeta[myReq.status]?.label) }}</div>
             </div>
             <template v-if="myReq.status === 'accepted'">
               <p v-if="myReq.host_added" class="gd-paid-note"><Gift :size="15" /> Confirmed by invitation</p>
-              <p v-if="paymentSummary && myReq.payment_status === 'paid'" class="gd-paid-note"><ShieldCheck :size="13" /> Paid online: {{ game.currency }} {{ Number(myReq.amount_paid || 0).toLocaleString() }}<span v-if="Number(myReq.arrival_due) > 0"> · {{ game.currency }} {{ Number(myReq.arrival_due).toLocaleString() }} to the host on arrival.</span></p>
+              <p v-if="paymentSummary && myReq.payment_status === 'paid'" class="gd-paid-note"><ShieldCheck :size="13" /> Paid online: {{ formatServiceMoney(myReq.amount_paid, paymentSummary.currency) }}<span v-if="Number(myReq.arrival_due) > 0"> · {{ formatServiceMoney(myReq.arrival_due, paymentSummary.currency) }} to the host on arrival.</span></p>
               <a v-if="game.host_whatsapp" :href="waLink(game.host_whatsapp)" target="_blank" class="gd-wa-host"><WhatsappIcon :size="16" /> Message the host</a>
               <a v-if="directionsUrl" :href="directionsUrl" target="_blank" class="gd-side-link"><Navigation :size="15" /> Get directions</a>
               <!-- Self-serve drop only until the lock — then the roster is final. -->
@@ -944,7 +951,7 @@ function hostAgain() {
       <!-- mobile-only docked join bar — mirrors the sidebar join context exactly
            (game loaded, not cancelled, not the host, no request yet, requests open, spots left) -->
       <div v-if="!privateGuest && !isCancelled && !isHost && !myReq && !requestsClosed && !memberGated && (spotsLeft > 0 || canWaitlist)" class="gd-dock">
-        <div class="gd-dock-price"><template v-if="Number(game.price_per_person) > 0">{{ game.currency }} {{ Number(game.price_per_person).toLocaleString() }}<span>/person</span></template><template v-else>Free</template></div>
+        <div class="gd-dock-price"><template v-if="Number(game.price_per_person) > 0">{{ spotPrice }}<span>/person</span></template><template v-else>Free</template></div>
         <button class="gd-dock-btn" :disabled="submitting" @click="openJoin">{{ canWaitlist ? 'Join the waitlist' : (instantJoin ? (stripeTickets ? 'Pay & join' : 'Join now') : 'Request to join') }}</button>
       </div>
 
