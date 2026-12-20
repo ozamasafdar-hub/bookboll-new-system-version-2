@@ -471,7 +471,16 @@ it('shares one online checkout per period and prevents duplicate cash collection
     $result = \App\Support\StoredPaymentAllocationCheck::inspect(function ($kind, $id) use (&$issues) {
         $issues[$id] = $kind;
     });
-    expect($result['invalid_receipts'])->toBe(1)->and($issues)->toBe([$order->payment_id=>'membership_fee']);
+    $paymentId = $order->fresh()->payment_id;
+    expect($result['invalid_receipts'])->toBe(1)->and($issues)->toBe([$paymentId=>'membership_fee']);
+    $receipt->decrement('platform_fee_minor');
+    $order->refresh()->update(['payment_id'=>null]);
+    $issues = [];
+    $result = \App\Support\StoredPaymentAllocationCheck::inspect(function ($kind, $id) use (&$issues) {
+        $issues[$id] = $kind;
+    });
+    expect($result['invalid_receipts'])->toBe(1)->and($issues)->toBe([$paymentId=>'membership_order_missing']);
+    $order->update(['payment_id'=>$paymentId]);
     $this->postJson($path.'/payments/'.ProviderMemberPayment::sole()->id.'/void', ['reason' => 'Void'])->assertUnprocessable();
 });
 

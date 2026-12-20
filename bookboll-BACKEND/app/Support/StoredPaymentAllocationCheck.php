@@ -75,7 +75,14 @@ final class StoredPaymentAllocationCheck
         if ($creditOnly && (!$creditId || $row->status !== 'cancelled' || $row->processor_charge
             || $row->payment_intent_id || (int)$row->platform_minor !== 0)) return 'membership_credit_only';
         $orders = DB::table('membership_collections')->where('payment_id', $creditOnly ? $creditId : $row->receipt_id)->get();
-        if (count($orders) !== 1) return 'membership_order_count';
+        if ($orders->isEmpty()) {
+            if ($creditOnly && !DB::table('payments')->where('id', $creditId)->where('method', 'account_credit')
+                ->where('source_type', 'membership')->where('user_id', $row->user_id)->where('currency', $row->currency)->exists()) {
+                return 'membership_credit_payment_unmatched';
+            }
+            return 'membership_order_missing';
+        }
+        if ($orders->count() > 1) return 'membership_order_ambiguous';
         $order = $orders->first();
         if (!$order->member_id || (!$creditOnly && !$order->stripe_charge) || $order->stripe_charge !== $row->processor_charge
             || $order->currency !== $row->currency) return 'membership_order_reference';
