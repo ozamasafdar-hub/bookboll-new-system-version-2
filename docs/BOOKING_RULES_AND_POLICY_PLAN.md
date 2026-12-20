@@ -2,7 +2,7 @@
 
 ## Scope
 
-Use this roadmap for work on booking, membership and event rules, regional rates and provider exceptions. The [earlier admin plan](ADMIN_EXPORTS_POLICIES_WALLETS_ALERTS_PLAN.md) covers the original policy editor and acceptance rollout. Policies remain in English. Railway preview is the only release target for Batches 1 through 7.
+Use this roadmap for work on booking, membership and event rules, regional rates and provider exceptions. The [earlier admin plan](ADMIN_EXPORTS_POLICIES_WALLETS_ALERTS_PLAN.md) covers the original policy editor and acceptance rollout. Policies remain in English. Railway preview is the only release target for Batches 1 through 8.
 
 ## Batches
 
@@ -199,6 +199,50 @@ Railway preview revision `e61f60e7`. New transactions keep the effective service
 - The provider view checked 332 rates, including 79 overrides, and refreshed the selected venue. The admin payment drawers matched the refund totals for a booking, a membership, a full event payment and an event deposit in all four layouts. No new charge, cancellation, refund, bank transfer or shared rate change was made.
 - Traced the event payments to the corresponding cancelled events in the moderation register. The QAR 20 deposit on event 162 remained in customer credit. The QAR 50 full payment on event 161 had been returned to card with no credit left. Both host credits had been reversed.
 
-## Next · Batch 8
+## Batch 8 · Migration rehearsal and release preparation
 
-Rehearse migration and rollback on a recent copy. Inventory missing historical evidence, including time zones, before any backfill. Check original links, acceptance history, wallet totals and reconciliation evidence. Production remains outside the preview rollout.
+**Preview rehearsal passed. Production release is on hold.** The historical comparison passed, but five membership credit references remain unverified.
+
+### What ran
+
+- Tested revision `a8b17fd5` in the Railway preview workspace on 20 December 2026. The admin service hosts the API. Both storefronts used their existing builds. Production was outside the test scope.
+- Applied the full migration set on disposable MariaDB. Confirmed the last three migrations by name, rolled them back in reverse dependency order, reapplied them and ran the migrator again. All 276 migrations were present and the last run had no work.
+- `php artisan preview:rehearse-service-rules` requires the preview flags, the named database and the completed import marker. It takes a repeatable, read-only snapshot of the preview data. Only a temporary SQLite database in memory receives the migration commands. The test copies the policy, signature and override rows and the selected financial and document columns. It compares ordered digests after installation, rollback and restoration. This covers the service rule release. A full recovery of a production backup remains a separate release requirement.
+- The first preview run rejected a locking statement in the report. The credit pool report now reads all backing from the same snapshot. Wallet operations still lock credit, payments and uses during a transaction. The owner permission test now checks the required agreement first and then confirms that the owner still cannot edit a platform commission.
+- Local regression results across the final run of each suite were 1,072 backend tests across 44 suites and 813 frontend tests (509 admin, 299 marketplace, five business). Admin, marketplace and business builds passed.
+
+### Historical checks and reconciliation
+
+All selected values and row counts matched after each migration step. The checks covered 19 tables, including 19,214 bookings, 94 membership collections, 76 membership receipts, 13 events, 25 join requests, 22,654 payments, 21,850 allocation rows, 45 refunds, 245 document records, 10 policy records, seven agreements and 37 rule overrides.
+
+| Preview history | Evidence requiring review |
+| --- | --- |
+| 2,358 fully paid online bookings | 2,340 lacked the original cancellation window and 2,340 lacked the time zone. Of the rows marked pending or confirmed, 2,330 lacked at least one of these fields. The stored fee check flagged 2,197 missing or inconsistent rates. |
+| 70 paid membership collections | 24 lacked the recorded rate and 45 lacked a time zone in the sale or service terms. |
+| 5 event join payments with a paid or refund status | All five recorded the fee. All five lacked a complete original start time and time zone. |
+
+These groups overlap. A missing field can require evidence from an older receipt. Status alone does not identify future reservations. The rehearsal left existing rates and deadlines unchanged.
+
+- Protected credit was AUD 254.94. Pending refunds were AUD 0.00. The wallet, credit activity, credit categories and reserves each reconciled to AUD 0.00 difference. No unverified refunds or unmatched returns were found. Simulated transfer holds were separate at AUD 246.20 for providers and AUD 79,331.00 for Bookboll.
+- Of 16,511 allocation groups, five need review. Payments 28225, 30792, 30855, 30918 and 30980 were cancelled online membership records with QAR 0.00 and no card charge. Each pointed to a credit payment for which the check found neither a membership collection nor a matching account credit payment for that customer and currency (`membership_credit_payment_unmatched`). The receipt check continues to flag all five. There was no evidence of a cash shortfall in the pool calculation.
+- The preview readiness response had 25 unmet production checks out of 29, including receipt verification, the production runner flag, shared locks, restore evidence, signed approval, webhook recovery and processor configuration. Preview can run with these checks open. Leave production blocked. The runner exists in code but the release policy still marks it unready.
+
+The preview startup script runs the rehearsal automatically. Check the four `Service rules rehearsal` log entries for deployment `e6795952`. A successful command confirms the migration comparison. A separate `review_required` flag reports reconciliation exceptions. Compare digests across runs only when the source rows are unchanged.
+
+- Policies, signatures and overrides · `6bd6c090f8d15443730c8270ed67a71e13e8daef1eadce1eb58a93502e4df349`
+- Selected historical fields · `4992d9033b79de0bb05678ffb79ea7a404576ba2cfe58f32385b952b616b559a`
+
+### Browser and account checks
+
+- Chrome ran 24 storefront checks and 16 history and cancellation checks at 1474 × 980 and 390 × 844 in light and dark mode. Checked booking quotes and deadlines, deposits, membership offers and cancellations, and the archived event through both storefronts. Event links lead to the marketplace. The QA provider brand forces a light background. The browser adjusted its own copy of that background for the dark tests and intercepted slot holds. Checkout and cancellation were never submitted.
+- Reopened four signed customer documents across deployment. Each rendered the same content. Compared seven published customer, provider and privacy releases and both account histories. Customers and providers retained their signatures for versions 1 through 3. Followed the previous and current version links in each browser layout.
+- The same 69 bookings, 38 memberships, archived event, provider rate schedule and four company wallet amounts matched across the rollout. All three deposit estimates returned zero for customer cancellation. On two events cancelled as a whole, QAR 20 remained in customer credit and QAR 50 had returned to card. Both host credits were reversed.
+- Checked service rules, the policy editor, credit pool, provider terms and payment detail screens. A login request returned HTTP 502 during an earlier restart. The provider check passed after startup and compared 332 rates including 79 overrides. No change to shared rates, policies, acceptances, funds or transfer instructions was requested by the test clients. No new processor transaction was used.
+
+### Release decision and recovery
+
+Hold the production release. The preview readiness check permits sandbox traffic only. The [payment gates](payments/ENFORCED_RELEASE_CHECKS.md) require target-specific evidence. No production backup, signing key, processor setting or release approval was accessed.
+
+1. Trace the five payment IDs through the original credit payment, the collection terms and provider receipts. Confirm ownership, amount, currency, periods and commission before proposing any repairs. Keep the allocation check enabled. Reconstruct missing historical terms only from verifiable contemporaneous evidence. Keep ambiguous transactions under review. Rerun the receipt and credit checks before considering a correction complete.
+2. Rehearse on a recent authorised production backup in a separate environment, prove the restore, compare agreement and document history, and review any proposed historical changes before applying them. Verify the runner against the approved policy, locks, webhook recovery, payout evidence and the exact release identity. Get separate authorisation for production.
+3. For a preview regression, stop the rollout and revert application code to the previously healthy preview build (`e61f60e7` for Batch 7). Preserve the policy and agreement tables, financial records and document generations. Never run a down migration on shared signed history. Check the service health endpoint, old links, agreement history, four balance amounts, credit reconciliation and receipt exceptions before reopening. If a data mismatch appears, preserve the evidence and rehearse recovery in a separate copy first.
