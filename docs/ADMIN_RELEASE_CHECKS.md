@@ -2,13 +2,26 @@
 
 [Eight-batch roadmap](ADMIN_EXPORTS_POLICIES_WALLETS_ALERTS_PLAN.md) · [Policy editor on preview](https://bookboll-admin-preview.up.railway.app/platform-policies)
 
-**Preview only.** Customer terms, provider terms and privacy are English only. This supersedes the earlier bilingual release plan. The main workspace has no general policy release. No production service was changed.
+**Published on Railway preview only.** All 45 English topics are live in the main preview workspace. Production was untouched. The earlier bilingual plan is superseded.
+
+## Version 1 publication and acceptance · 20 December 2026
+
+| Document | Effective time (UTC) | Topics | Acceptance |
+|---|---|---|---|
+| [Privacy notice](https://bookboll-marketplace-preview.up.railway.app/privacy-policy?policyVersion=1) | 00:34:18 | 12 | No prompt |
+| [Customer terms](https://bookboll-marketplace-preview.up.railway.app/terms?policyVersion=1) | 00:34:20 | 16 | Once per customer |
+| [Provider terms](https://bookboll-business-preview.up.railway.app/terms?policyVersion=1) | 00:34:22 | 17 | Once per business by an authorised owner |
+
+- Checked the 45 English sections against the tracked defaults and resolved preview rules before and after publication. The public pages, version links and editor history agreed. Each document had exactly one release.
+- Verified 40 Chrome views of the three documents and branded customer terms at 1474, 390 and 320 CSS pixels in English and Arabic site settings. Desktop and mobile used both themes. The narrow checks used dark mode. The text remained English and left-to-right.
+- For each audience, tested the published prompt in all four desktop and mobile theme combinations. Deferral left the protected action blocked. Accepted once in the main workspace per QA subject. The customer and business owner each had one English agreement. Repeat sign-in showed no prompt and history matched the published document in all four combinations. The branded site recognised the customer decision. Staff saw the owner requirement and could proceed after owner acceptance.
+- Tested all eight independent review, defer, accept, history and repeat-session paths with identical isolated copies of version 1. Removed those copies and agreements. The two main QA decisions remain in the audit trail. The four company wallet totals were unchanged.
 
 ## Policy corrections and publication
 
 1. **Event payments.** Customer §8 and provider §9 now explain that Bookboll processes both full online payments and deposits. Any remainder after the fee becomes non-withdrawable booking credit in the event currency once the event ends and funds are verified. Card payments require confirmation of receipt in Wise. Players pay any balance on arrival directly to the host. The venue booking is separate.
 2. **Agreement.** Customers accept for themselves. An authorised owner accepts for the business. Signing in or continuing to use the site does not record agreement. Deferring keeps existing records and permitted cancellation and refund options accessible. Privacy updates are notices and leave marketing preferences unchanged.
-3. **Publication.** Review the English terms, change summary, fee rates, cancellation windows and payout rules before publishing. Controls may use Arabic. The policy body and headings stay in English. Obtain separate approval for production and general publication.
+3. **Future releases.** Review the English terms, summary and resolved rules before publishing. Controls may use Arabic. Changes to the preview documents require a new version. Production deployment and publication require separate approval.
 
 ## Preview revisions
 
@@ -22,7 +35,7 @@ The `codex/payments-railway-preview` branch uses `569b915eb44d` on all three ser
 
 The admin service returned transient HTTP 502 responses during replacement. The interrupted checks passed after Railway reported success. Check readiness before running sign-in tests or starting any publication.
 
-## English-only policy verification
+## Earlier English-only checks before general preview publication
 
 All three frontend builds succeeded. All 795 frontend tests passed. The 84 focused backend tests passed with 806 assertions. The policy tests cover all 45 English topics, resolved rules, older bilingual snapshots, duplicate releases, scheduled publication, Arabic field rejection and agreement permissions. Existing versions and acceptance records remain stored as originally signed. The reader only returns English. If an old change note contains Arabic, it directs readers to the full terms. A publisher needs an English summary for any new release.
 

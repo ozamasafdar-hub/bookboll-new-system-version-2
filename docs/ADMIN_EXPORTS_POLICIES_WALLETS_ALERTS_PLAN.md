@@ -6,6 +6,8 @@
 
 **Current policy language decision · 20 December 2026** — Bookboll customer terms, provider terms, privacy, topic titles and change summaries are English only. Keep the policy text left-to-right and exclude it from automatic translation. The surrounding app and acceptance controls follow the site language. Record English for new acceptances. Preserve prior versions and agreement history. This decision supersedes the bilingual publishing plan and earlier test notes.
 
+**Published on preview · 20 December 2026** — Version 1 of customer terms, provider terms and privacy is live in the main Railway preview workspace. Customer and authorised owner acceptance passed on desktop and mobile in both themes. Privacy did not trigger an agreement. See the [publication and verification record](ADMIN_RELEASE_CHECKS.md). Earlier unpublished status notes below describe pre-release checks. Production was untouched.
+
 | Batch | Work | Status |
 |---|---|---|
 | 1 | Wallet summaries and adjustment records | Verified on Railway preview at `429d17cb` |
