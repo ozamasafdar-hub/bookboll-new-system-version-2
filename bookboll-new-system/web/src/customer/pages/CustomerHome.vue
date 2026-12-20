@@ -27,6 +27,8 @@ import { loadCommunities } from '../../customer/community.js'
 import { avatarColor } from '../../lib/avatarColor.js'
 import { Dumbbell, CalendarDays, Plus, ArrowRight, Sparkles, MapPin, Newspaper, HelpCircle, CalendarCheck, UsersRound, Lock, Building2 } from 'lucide-vue-next'
 
+const marketplaceTagline = computed(() => platformBrand.value?.tagline?.trim())
+
 // Hero slideshow banners — provider's on a white-label site, else the marketplace's,
 // filtered by audience (signed-in / signed-out / everyone) AND geo (country/city).
 const heroBanners = computed(() => {
@@ -146,6 +148,7 @@ useSeo(() => {
   <BusinessHome v-if="isWhiteLabel" />
   <div v-else class="home">
     <h1 class="home-page-title">Book venues, join events and discover communities{{ selectedCity?.name ? ` in ${selectedCity.name}` : ' near you' }}</h1>
+    <p v-if="marketplaceTagline" class="home-tagline" dir="auto">{{ marketplaceTagline }}</p>
     <HeroSlideshow v-if="heroBanners.length" :banners="heroBanners" :city="selectedCity?.name" />
 
     <section v-else class="welcome" aria-label="Welcome to Bookboll">
@@ -283,6 +286,17 @@ useSeo(() => {
 <style scoped>
 .home { display: flex; flex-direction: column; gap: 32px; padding-top: 8px; }
 .home > * { margin: 0; min-width: 0; }
+.home-tagline {
+  align-self: center;
+  max-width: min(100%, 62ch);
+  color: var(--text);
+  font-size: clamp(17px, 2vw, 23px);
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
 .home-page-title { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .feature-empty-note { display: block; margin-top: 8px; color: var(--text-muted); font-size: 12px; }
 .feature-events { background: color-mix(in srgb, var(--brand) 4%, var(--surface)); }
