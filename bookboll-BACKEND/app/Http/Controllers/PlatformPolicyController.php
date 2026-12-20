@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Support\{Capabilities, PlatformPolicies as Policy, RoleGrantGuard};
+use App\Services\{PolicyAgreements, PolicyTargets};
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -17,14 +18,19 @@ class PlatformPolicyController extends Controller
             abort_if($request->attributes->get('business_support_actor'), 403);
             abort_unless($role === 'super_admin' || ($role === 'admin' && $user->hasCapability(Capabilities::DRAFT_POLICIES)), 403);
         }
-        $space = 'main';
-        // Only a test client on the isolated preview can select a disposable namespace.
-        if ($request->hasHeader('X-Policy-Rehearsal')) {
-            $id = $request->header('X-Policy-Rehearsal');
-            abort_unless(config('preview.workspace') && preg_match('/^[a-f0-9]{32}$/D', $id), 403);
-            $space = 'test-'.$id;
+        $space = app(PolicyAgreements::class)->workspace($request);
+        if (!$public) {
+            $audience = PolicyTargets::audience($request,$document);
+            $request->attributes->set('policy_target',$audience);
+            $space = PolicyTargets::stream($space,$audience);
         }
         return DB::table('platform_policies')->where(['workspace'=>$space, 'document'=>$document]);
+    }
+
+    private function template(string $document, ?array $audience): array
+    {
+        return $audience ? ['addendum'=>['title'=>'Additional terms for '.$audience['label'],'en'=>'']]
+            : Policy::seed($document);
     }
 
     private function reply(array $data)
@@ -50,22 +56,24 @@ class PlatformPolicyController extends Controller
     public function editor(Request $request, string $document)
     {
         $query = $this->query($request, $document);
+        $audience = $request->attributes->get('policy_target');
+        $template = $this->template($document,$audience);
         $draft = (clone $query)->where('version',0)->first();
         $history = $query->where('version','>',0)->orderByDesc('version')->get();
         $latest = $history->first();
-        $rules = Policy::rules($document);
-        $content = json_decode($draft->content ?? 'null', true) ?? ['sections'=>Policy::seed($document),'summary'=>''];
+        $rules = $audience ? [] : Policy::rules($document);
+        $content = json_decode($draft->content ?? 'null', true) ?? ['sections'=>$template,'summary'=>''];
         $content['sections'] = Policy::englishSections($content['sections']);
         if (Policy::summary($content['summary']) !== $content['summary']) $content['summary'] = '';
         $now = now('UTC')->toDateTimeString();
         return $this->reply([
-            'revision'=>$draft->revision ?? 0, 'draft'=>['sections'=>$content['sections'],'summary'=>$content['summary']],
+            'audience'=>$audience, 'revision'=>$draft->revision ?? 0, 'draft'=>['sections'=>$content['sections'],'summary'=>$content['summary']],
             'can_publish'=>RoleGrantGuard::primaryTeamRole($request->user()) === 'super_admin',
             'tokens'=>array_map(function ($section) {
                 preg_match_all('/\[\[(\w+)\]\]/', $section['en'], $matches);
                 return $matches[0];
-            }, Policy::seed($document)),
-            'rules'=>$rules, 'rule_id'=>hash('sha256',json_encode($rules)),
+            }, $template),
+            'rules'=>$rules, 'rule_id'=>hash('sha256',json_encode([$document,$audience,$rules])),
             'rules_changed'=>isset($content['rules']) && $content['rules'] != $rules,
             'scheduled'=>$latest && $latest->effective_at > $now,
             'history'=>$history->map(fn($row)=>[
@@ -91,7 +99,8 @@ class PlatformPolicyController extends Controller
         $query = $this->query($request, $document);
         $user = $request->user();
         abort_if($publish && RoleGrantGuard::primaryTeamRole($user) !== 'super_admin', 403);
-        $seed = Policy::seed($document);
+        $audience = $request->attributes->get('policy_target');
+        $seed = $this->template($document,$audience);
         $fields = ['revision'=>'required|integer|min:0','rule_id'=>'required|string'];
         if ($publish) {
             $fields += ['effective_at'=>'nullable|date|after:now','confirmed'=>'accepted','reviewed'=>'accepted'];
@@ -103,15 +112,15 @@ class PlatformPolicyController extends Controller
             }
         }
         $input = $request->validate($fields);
-        DB::transaction(function () use ($request,$document,$query,$user,$publish,$seed,$input) {
-            $key = ['workspace'=>$request->hasHeader('X-Policy-Rehearsal') ? 'test-'.$request->header('X-Policy-Rehearsal') : 'main',
+        DB::transaction(function () use ($request,$document,$query,$user,$publish,$seed,$input,$audience) {
+            $key = ['workspace'=>PolicyTargets::stream(app(PolicyAgreements::class)->workspace($request),$audience),
                 'document'=>$document, 'version'=>0];
             $now = now('UTC');
             DB::table('platform_policies')->insertOrIgnore($key + ['created_at'=>$now,'updated_at'=>$now]);
             $draft = (clone $query)->where('version',0)->lockForUpdate()->first();
             $latest = (clone $query)->where('version','>',0)->orderByDesc('version')->first();
-            $rules = Policy::rules($document);
-            abort_if($draft->revision != $input['revision'] || hash('sha256',json_encode($rules)) !== $input['rule_id'],
+            $rules = $audience ? [] : Policy::rules($document);
+            abort_if($draft->revision != $input['revision'] || hash('sha256',json_encode([$document,$audience,$rules])) !== $input['rule_id'],
                 409, 'The draft or checkout rules changed. Reload before continuing.');
             abort_if($latest && $latest->effective_at > $now->toDateTimeString(), 409, 'A release is scheduled.');
             $changes = ['revision'=>$draft->revision+1,'updated_at'=>$now];
@@ -120,7 +129,7 @@ class PlatformPolicyController extends Controller
                 abort_unless(!empty(trim($content['summary'] ?? '')) && $content['rules'] == $rules, 422, 'Save the reviewed draft and change summary first.');
                 abort_unless(Policy::summary($content['summary']) === $content['summary'], 422, 'Save an English change summary first.');
                 $content['sections'] = Policy::englishSections($content['sections']);
-                $snapshot = Policy::resolve($content['sections'],$rules,$document);
+                $snapshot = Policy::resolve($content['sections'],$rules,$document,$seed);
                 abort_if($latest && Policy::englishSections(json_decode($latest->snapshot,true)) === $snapshot, 422, 'No changes to publish.');
                 DB::table('platform_policies')->insert([
                     'workspace'=>$draft->workspace,'document'=>$document,'version'=>($latest->version ?? 0)+1,
@@ -134,7 +143,7 @@ class PlatformPolicyController extends Controller
                 foreach ($input['sections'] as $id => $text) {
                     $seed[$id]['en'] = $text['en'] ?? '';
                 }
-                $content = ['sections'=>$seed, 'summary'=>$input['summary'] ?? '', 'rules'=>$rules];
+                $content = ['label'=>$audience['label'] ?? null, 'sections'=>$seed, 'summary'=>$input['summary'] ?? '', 'rules'=>$rules];
                 $changes['editor_id'] = $user->id;
             }
             $changes['content'] = json_encode($content,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
@@ -146,7 +155,10 @@ class PlatformPolicyController extends Controller
     public function cleanup(Request $request, string $document)
     {
         abort_unless($request->hasHeader('X-Policy-Rehearsal') && RoleGrantGuard::primaryTeamRole($request->user()) === 'super_admin',403);
-        $this->query($request,$document)->where('workspace','like','test-%')->delete();
+        $this->query($request,$document);
+        $space = app(PolicyAgreements::class)->workspace($request);
+        DB::table('platform_policies')->where('document',$document)
+            ->where(fn ($q)=>$q->where('workspace',$space)->orWhere('workspace','like',$space.'/%'))->delete();
         return $this->reply([]);
     }
 }

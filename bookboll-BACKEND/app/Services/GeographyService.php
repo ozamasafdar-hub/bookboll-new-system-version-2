@@ -201,15 +201,15 @@ class GeographyService
         ]);
 
         $this->authorizeCountry($request, $data['country_id']);
-        $rate = CommissionRate::updateOrCreate(
-            [
-                'country_id'   => $data['country_id'],
-                'listing_type' => $data['listing_type'],
-            ],
-            [
-                'rate_percent' => $data['rate_percent'],
-            ]
-        );
+        $rate = DB::transaction(function () use ($data, $request) {
+            $agreements = $data['listing_type'] === 'event' ? null : new CommissionAgreements('country',$data['country_id']);
+            $rate = CommissionRate::updateOrCreate(
+                ['country_id'=>$data['country_id'],'listing_type'=>$data['listing_type']],
+                ['rate_percent'=>$data['rate_percent']]
+            );
+            $agreements?->finish($request->user()->id);
+            return $rate;
+        },3);
 
         app(MarketSettings::class)->clear();
         return sendSuccess('Commission rate saved', ['commission_rate' => $rate]);
@@ -435,7 +435,9 @@ class GeographyService
                     .(is_bool($default) ? 'boolean' : 'numeric|min:0|max:100');
             }
             $values = $request->validate($rules)['values'];
-            DB::transaction(function () use ($scope, $id, $city, $values) {
+            DB::transaction(function () use ($scope, $id, $city, $values, $request) {
+                $agreements = array_intersect(array_keys($values),['facility','program','site','booking_collection','membership_collection'])
+                    ? new CommissionAgreements($scope,$id) : null;
                 // An older open editor may omit the new own-site fields. Preserve
                 // them unless the caller explicitly sends null to reset them.
                 $stored = MarketSetting::where(['scope' => $scope, 'scope_id' => $id])->first()?->values ?? [];
@@ -453,7 +455,8 @@ class GeographyService
                 }
                 if ($city) $city->save();
                 MarketSetting::updateOrCreate(['scope' => $scope, 'scope_id' => $id], ['values' => $stored]);
-            });
+                $agreements?->finish($request->user()->id);
+            },3);
             app(MarketSettings::class)->clear();
         }
         return sendSuccess('Market settings loaded', ['settings' => app(MarketSettings::class)->config($countryId ?? null, $city?->fresh())]);

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { FileText, Store, ShieldCheck, Search, PencilLine, Eye, History, Columns2, Check, Save, Send, Clock3, ArrowUpRight, AlertTriangle, ChevronDown, ClipboardCheck } from 'lucide-vue-next'
+import RuleScope from '../components/RuleScope.vue'
 import { apiFetch } from '../lib/api.js'
 import { businessBaseUrl, webBaseUrl } from '../lib/appBase.js'
 import { appLang } from '../lib/autoTranslate.js'
@@ -58,11 +59,23 @@ function edit(){
   error.value=message.value=''
 }
 function windowConfirm(){ return window.confirm(tr('Discard unsaved edits?','تجاهل التغييرات غير المحفوظة؟')) }
-function switchTo(id){
-  if(doc.value===id || busy.value) return
+const target = ref(null)
+const everyone = computed(()=>doc.value==='customer' ? 'All customers' : 'All providers')
+const audience = computed(()=>({
+  scope:target.value?.scope || 'platform', target:target.value?.target, can_edit:true, venues:[],
+  labels: target.value ? { [target.value.scope]:state.value?.audience?.label } : {}
+}))
+function choose(next){
+  switchTo(doc.value,next.scope==='platform' ? null : next)
+}
+function switchTo(id,next=null){
+  if(busy.value || (doc.value===id && target.value?.scope===next?.scope && target.value?.target===next?.target)) return
   if(dirty.value && !windowConfirm())return
   dirty.value=false
   clearDirty()
+  clearTimeout(timer)
+  target.value=next
+  resetReview()
   doc.value=id
   state.value=null
   topic.value=search.value=''
@@ -96,7 +109,8 @@ async function load(action='get'){
   if(body) Object.assign(body,{revision:state.value.revision,rule_id:state.value.rule_id})
   error.value=message.value=''
   busy.value=true
-  const response=await apiFetch('/admin/platform-policies/'+doc.value+(action==='publish'?'/publish':''),{
+  const query = target.value ? '?'+new URLSearchParams({ scope:target.value.scope, target:target.value.target }) : ''
+  const response=await apiFetch('/admin/platform-policies/'+doc.value+(action==='publish'?'/publish':'')+query,{
     method:action==='publish'?'POST':action==='save'?'PUT':'GET',body,timeout:20000
   })
   busy.value=false
@@ -130,7 +144,7 @@ onUnmounted(()=>clearTimeout(timer))
     <div><h1>{{tr('Platform policies','سياسات المنصة')}}</h1>
       <p>{{tr('All policies are written and shown in English.','تُكتب جميع السياسات وتُعرض باللغة الإنجليزية.')}}</p>
     </div>
-    <a :href="active[3]" target="_blank" rel="noopener">{{tr('View live page','عرض الصفحة الحالية')}} <ArrowUpRight :size="16"/></a>
+    <a v-if="!target" :href="active[3]" target="_blank" rel="noopener">{{tr('View live page','عرض الصفحة الحالية')}} <ArrowUpRight :size="16"/></a>
   </header>
   <nav class="docs">
     <button v-for="[key,name,icon] in documents" :key="key" :disabled="busy" :aria-pressed="key===doc" @click="switchTo(key)">
@@ -140,6 +154,10 @@ onUnmounted(()=>clearTimeout(timer))
   <p v-if="error" role="alert" class="warn">{{error}} <button @click="(!dirty||windowConfirm()) && load()">{{tr('Reload','تحديث')}}</button></p>
   <p v-if="!state && busy" role="status">{{tr('Loading…','جارٍ التحميل…')}}</p>
   <template v-if="state">
+    <RuleScope v-if="doc!=='privacy' && state.can_publish" :policy="everyone" :current="audience" :disabled="busy" @choose="choose">
+      <span v-if="target">{{doc==='provider' ? 'Only affected owners sign for their business.' : 'Only customers who use services here sign.'}} Global terms stay in place.</span>
+      <span v-else>{{doc==='provider' ? 'Fee edits prompt only owners whose rates change.' : 'Choose a country, city or business for a local update.'}}</span>
+    </RuleScope>
     <div v-if="state.rules_changed" class="warn"><AlertTriangle :size="17"/>{{tr('Checkout rules changed. Compare the text and save a fresh draft before publishing.','تغيّرت قواعد الدفع. قارن النص واحفظ المسودة مجددًا قبل النشر.')}}</div>
     <div class="paper">
       <div class="tools">
@@ -147,8 +165,8 @@ onUnmounted(()=>clearTimeout(timer))
           <button v-for="[key,name,icon] in modes" :key="key" :aria-pressed="mode===key" @click="changeMode(key)"><component :is="icon" :size="16"/>{{name}}</button>
         </nav>
       </div>
-      <div v-if="mode==='edit'" class="split">
-        <aside>
+      <div v-if="mode==='edit'" :class="target?'local-edit':'split'">
+        <aside v-if="!target">
           <label class="search"><Search :size="16"/><input type="search" v-model="search" :placeholder="tr('Find a topic','ابحث عن موضوع')" :aria-label="tr('Find a topic','ابحث عن موضوع')"></label>
           <select lang="en" dir="ltr" v-if="!search" class="mobile" v-model="topic" :aria-label="tr('Topic','الموضوع')">
             <option v-for="[id,s] in entries" :key="id" :value="id">{{s.title}}</option>
@@ -174,7 +192,8 @@ onUnmounted(()=>clearTimeout(timer))
       </div>
       <div v-else-if="mode==='review'" class="read review">
         <h2>{{tr('Review changes','مراجعة التغييرات')}}</h2>
-        <p>{{active[4]}}</p>
+        <p v-if="target"><strong>{{state.audience.label}}</strong> · {{doc==='provider'?'Affected business owners only':'Affected customers only'}}</p>
+        <p v-else>{{active[4]}}</p>
         <details v-if="pending.length"><summary>{{tr('Topics to review','مواضيع للمراجعة')}} · {{pending.length}}</summary>
           <button lang="en" dir="ltr" v-for="[key,s] in pending" :key="key" @click="openTopic(key)">{{s.title}}</button>
         </details>
@@ -241,6 +260,8 @@ button[aria-pressed=true],.topics button:hover{background:var(--tint);color:var(
 .paper{border-radius:16px;box-shadow:0 4px 15px #17294206}
 .tools{padding:12px 16px;border-bottom:1px solid var(--border)}
 .tools nav{gap:3px}
+.local-edit .write h2{position:static;inline-size:auto;block-size:auto;clip-path:none;overflow-wrap:anywhere}
+.local-edit .write textarea{height:220px}
 .split{display:grid;grid-template-columns:270px minmax(0,1fr)}
 aside{border-inline-end:1px solid var(--border);padding:16px 10px;min-width:0}
 .search{padding:0 10px;border-radius:9px;margin:0 5px 10px;color:var(--text-muted)}

@@ -24,7 +24,7 @@ const { policies, failed, reload } = useBookingPolicies(() => props.rules)
   </div>
   <details class="booking-policy-notice" lang="en" dir="ltr" translate="no" data-no-translate>
     <summary>Cancellation and booking policy</summary>
-    <p v-for="(line, index) in bookingNotices(policies, online)" :key="index" lang="en" dir="ltr" translate="no" data-no-translate>{{ line }}</p>
+    <p v-for="(line, index) in bookingNotices(policies, online, method)" :key="index" lang="en" dir="ltr" translate="no" data-no-translate>{{ line }}</p>
     <p v-if="failed" role="status">Current notices could not be loaded. <button type="button" @click="reload">Retry</button></p>
     <RouterLink to="/terms#refunds">Booking terms</RouterLink>
   </details>

@@ -14,11 +14,11 @@ export const serviceRules = {
       minutes('booking_hold_minutes', 'Slot hold', 'Reserves selected times during checkout.'),
       minutes('deposit_payment_timeout_minutes', 'Payment deadline', 'Time to pay online, including event venue bookings.', 1, 1440),
       { ...minutes('payment_timeout_grace_minutes', 'Processing grace', 'Extra time for bank confirmation. Hidden at checkout.', 0), staff: true },
-      { key: 'cancellation_hours', label: 'Refund deadline', hint: 'Minimum notice before the start. Zero allows a refund until the start time.', min: 0, max: 720, unit: 'hr' },
+      { key: 'cancellation_hours', label: 'Refund deadline', hint: 'Applies to eligible payments only. Online deposits are always non-refundable when customers cancel. Zero allows cancellation up to the start.', min: 0, max: 720, unit: 'hr' },
       notice('noshow_policy', 'No-show notice', 'For customers who miss their booking.', 2000),
     ],
     fixed: 'New bookings use this refund deadline. Customers who cancel forfeit online deposits.',
-    options: [['online', 'Online payment'], ['venue', 'Pay at venue']],
+    options: [['online', 'Full payment'], ['deposit', 'Online deposit'], ['venue', 'Pay at venue']],
   },
   memberships: {
     title: 'Memberships',
@@ -61,7 +61,7 @@ export function changesFor(fields, draft, saved) {
 export function customerPreview(module, rules, option) {
   if (module === 'bookings') {
     const hold = rules.booking_hold_minutes
-    return ['Your slots are held for ' + hold + (hold === 1 ? ' minute.' : ' minutes.'), ...bookingNotices(rules, option === 'online')]
+    return ['Your slots are held for ' + hold + (hold === 1 ? ' minute.' : ' minutes.'), ...bookingNotices(rules, option === 'online', option)]
   }
   if (module === 'events') {
     if (option === 'private') return ['No online payment is required. The host may need to approve your request.']

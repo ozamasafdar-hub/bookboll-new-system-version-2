@@ -22,17 +22,9 @@ final class PolicyAgreementController extends Controller
             ]);
             $policies->accept($request,$document,$data);
         }
-        if ($request->isMethod('get') && $request->boolean('check')) {
-            // An open tab only needs to know whether to request the full agreement.
-            $current = $policies->current($policies->workspace($request), $document);
-            $subject = $policies->subject($request->user(), $document);
-            $status = [
-                'policy_id' => $current?->id,
-                'pending' => $current && $policies->pending($current, $subject['id']),
-            ];
-        } else {
-            $status = $policies->status($request, $document);
-        }
+        $status = $request->isMethod('get') && $request->has('copy')
+            ? $policies->copy($request,$document,$request->integer('copy'))
+            : $policies->status($request,$document,$request->isMethod('get') && $request->boolean('check'));
         return response()->json(['success'=>true,'data'=>$status])
             ->header('Cache-Control','private, no-store');
     }

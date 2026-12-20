@@ -161,7 +161,9 @@ class ListingService
 
             unset($listingUpdateData['images_urls']);
 
+            $agreements = CommissionAgreements::item($listing,$listingUpdateData);
             $listing->update($listingUpdateData);
+            $agreements?->finish($request->user()->id);
 
             if (isset($formData['add_ons'])) {
                 $listing->addOns()->sync($formData['add_ons']);

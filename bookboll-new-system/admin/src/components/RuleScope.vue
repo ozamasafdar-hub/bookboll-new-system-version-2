@@ -4,7 +4,7 @@ import { Globe, MapPin, Building2, Map, ChevronDown, Search, Check } from 'lucid
 import { apiFetch } from '../lib/api.js'
 import { scopes } from '../lib/ruleScopes.js'
 
-const props = defineProps({ current:Object, disabled:Boolean })
+const props = defineProps({ current:Object, disabled:Boolean, policy:String })
 const emit = defineEmits(['choose'])
 const icons = { platform:Globe, country:Map, city:MapPin, business:Building2 }
 const open = ref(false), kind = ref('country'), query = ref(''), options = ref([]), status = ref('')
@@ -34,12 +34,12 @@ watch([kind,query,open], ([type,q,visible], _, cleanup) => {
 </script>
 
 <template>
-  <section class="rule-scope" aria-label="Rule scope" @keydown.esc="open=false">
+  <section class="rule-scope" :aria-label="policy ? 'Agreement audience' : 'Rule scope'" @keydown.esc="open=false">
     <div class="scope-row">
       <button v-if="current.can_edit" type="button" class="scope-toggle" :disabled="disabled" :aria-expanded="open" @click="open=!open">
         <component :is="icons[current.scope]" :size="19" />
-        <span><small>{{ current.scope==='platform' ? 'Applies everywhere' : scopes[current.scope] + ' override' }}</small>
-          <strong>{{ current.scope==='platform' ? 'Platform defaults' : label }}</strong></span>
+        <span><small>{{ policy ? 'Agreement audience' : current.scope==='platform' ? 'Applies everywhere' : scopes[current.scope] + ' override' }}</small>
+          <strong>{{ current.scope==='platform' ? (policy || 'Platform defaults') : label }}</strong></span>
         <ChevronDown :size="17" />
       </button>
       <label v-if="current.venues.length">
@@ -48,7 +48,8 @@ watch([kind,query,open], ([type,q,visible], _, cleanup) => {
           <option v-for="venue in current.venues" :key="venue.id" :value="venue.id">{{ venue.name }}</option>
         </select>
       </label>
-      <span v-if="current.scope==='business' || area" class="area">
+      <span v-if="policy" class="area"><slot /></span>
+      <span v-else-if="current.scope==='business' || area" class="area">
         <MapPin v-if="area" :size="15" />{{ area }}
         <small v-if="current.scope==='business'">Changes apply to all venues of this business.</small>
       </span>
@@ -83,7 +84,8 @@ watch([kind,query,open], ([type,q,visible], _, cleanup) => {
 .rule-scope button,.rule-scope select,.scope-search,.finder {background:var(--surface);border:1px solid var(--border);border-radius:10px;color:var(--text)}
 .rule-scope button,.rule-scope select {padding:9px 13px;min-height:44px;max-width:100%;font-size:14px;text-align:start;cursor:pointer;overflow-wrap:anywhere}
 .rule-scope button:hover,.scope-kinds button[aria-pressed=true] {background:var(--primary-soft);color:var(--primary-ink)}
-.scope-toggle span {display:grid;gap:2px;flex:1}
+.scope-toggle span {display:grid;gap:2px;flex:1;min-width:0;overflow-wrap:anywhere}
+.scope-toggle {max-width:100%}
 .scope-toggle {min-width:min(230px,100%);gap:13px}
 .rule-scope svg {flex-shrink:0;color:var(--primary-ink)}
 .rule-scope small,.area,.scope-row label,.matches p {font-size:13px;color:var(--text-muted)}

@@ -221,9 +221,11 @@ class ProgramSaveService
             if ($existing) {
                 $existing = ClassProgram::lockForUpdate()->findOrFail($existing->id);
             }
+            $agreements = $existing ? CommissionAgreements::item($existing,$base) : null;
             [$program, $stageMode] = $existing
                 ? $this->applyUpdate($existing, $base, $content, $isAdmin, $isDraft)
                 : $this->applyCreate($base, $isAdmin, $isDraft);
+            $agreements?->finish($request->user()->id);
 
             if ($setPaymentPolicy) {
                 $program->offline_payment_authority = $authority;

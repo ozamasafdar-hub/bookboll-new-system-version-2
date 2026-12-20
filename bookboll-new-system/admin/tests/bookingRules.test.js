@@ -19,6 +19,8 @@ test('booking previews use the selected window, channel and live notes without s
   assert.doesNotMatch(preview('online'), /77|grace|Trial only/)
   assert.doesNotMatch(preview('venue'), /within 3 minutes|My Wallet/)
   assert.match(preview('venue'), /Call reception/)
+  assert.match(preview('deposit'), /non-refundable.*within 3 minutes/)
+  assert.doesNotMatch(preview('deposit'), /for a refund|My Wallet|scheduled start/)
   sample.cancellation_hours = 1
   assert.match(preview('online'), /at least 1 hour before/)
 })

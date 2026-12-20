@@ -62,18 +62,21 @@ async function load(kind='login'){
   if(kind==='history')return display('history')
   close()
 }
-async function read(version){
+async function read(item){
+  const {version}=item
   const id=generation
   busy.value=true
   error.value=''
-  const result=await props.api('/marketplace/policies/'+state.value.document+'/'+version, {token:''}).catch(()=>null)
+  const result=await (item.label
+    ? props.api(path.value,{query:{copy:item.id}})
+    : props.api('/marketplace/policies/'+state.value.document+'/'+version, {token:''})).catch(()=>null)
   if(id!==generation)return
   busy.value=false
   if(!result?.success || !result.data?.release){
     error.value=t('Could not load the terms. Try again.','تعذّر تحميل الشروط. حاول مرة أخرى.')
     return
   }
-  reading.value=result.data.release
+  reading.value={...result.data.release,label:item.label}
   previous=view.value
   await display('text')
 }
@@ -175,10 +178,11 @@ onUnmounted(()=>{
       <main ref="panel">
         <h2 id="agreement-title" tabindex="-1">{{
           view==='history'?t('Agreements','الاتفاقيات'):
-          view==='text'?name:
+          view==='text'?(reading?.label || name):
           view==='retry'?t('Could not load terms','تعذّر تحميل الشروط'):
           ownerNeeded?t('Owner approval needed','موافقة المالك مطلوبة'):
-          provider?t('Review the provider terms','راجع شروط مقدمي الخدمة'):t('Review your terms','راجع شروط العملاء')
+          release?.scope==='fees'?'Review your commission rates':
+            provider?t('Review the provider terms','راجع شروط مقدمي الخدمة'):t('Review your terms','راجع شروط العملاء')
         }}</h2>
         <p v-if="state?.subject.business" class="business">{{state.subject.business}}</p>
         <template v-if="view==='text' && reading">
@@ -190,23 +194,23 @@ onUnmounted(()=>{
         </template>
         <template v-else-if="view==='history' && state">
           <p v-if="!state.history.length">{{t('No accepted versions yet.','لم تتم الموافقة على أي إصدار بعد.')}}</p>
-          <button v-for="item in state.history" :key="item.version" class="row" :disabled="busy" @click="read(item.version)">
-            <CheckCircle2 :size="18"/><span>{{name}} · {{item.version}}<small>{{t('Accepted','تم القبول')}} {{date(item.accepted_at)}} · {{item.locale==='ar'?'العربية':'English'}}</small></span><ChevronRight :size="16"/>
+          <button v-for="item in state.history" :key="item.id" class="row" :disabled="busy" @click="read(item)">
+            <CheckCircle2 :size="18"/><span>{{item.label || name}} · {{item.version}}<small>{{t('Accepted','تم القبول')}} {{date(item.accepted_at)}} · {{item.locale==='ar'?'العربية':'English'}}</small></span><ChevronRight :size="16"/>
           </button>
         </template>
         <template v-else-if="view==='review' && release">
           <p v-if="ownerNeeded">{{t('Ask a business owner to sign in and accept the terms for your team.','اطلب من مالك النشاط تسجيل الدخول وقبول الشروط لفريقك.')}}</p>
           <p v-else>{{provider?t('Accept on behalf of your business to continue managing it.','وافق نيابةً عن نشاطك لمتابعة إدارته.'):t('Accept the terms to continue to your account.','وافق على الشروط للمتابعة إلى حسابك.')}}</p>
           <div class="changes">
-            <h3>{{t('What changed','ما الذي تغير؟')}}</h3>
+            <h3>{{release.label || t('What changed','ما الذي تغير؟')}}</h3>
             <div dir="ltr" lang="en">{{state.changes[0].summary}}</div>
             <details v-if="state.changes.length>1">
               <summary>{{t('Earlier changes','التغييرات السابقة')}} ({{state.changes.length-1}})</summary>
               <p v-for="item in state.changes.slice(1)" :key="item.version" dir="ltr" lang="en">{{item.version}} · {{item.summary}}</p>
             </details>
           </div>
-          <button class="row terms" :disabled="busy" @click="read(release.version)">
-            <FileText :size="19"/><span>{{t('Read full terms','اقرأ الشروط كاملة')}}<small>{{name}} · {{t('Version','الإصدار')}} {{release.version}} · {{date(release.effective_at)}}</small></span><ChevronRight :size="17"/>
+          <button v-if="!(ownerNeeded && release.scope==='fees')" class="row terms" :disabled="busy" @click="read(release)">
+            <FileText :size="19"/><span>{{release.scope==='fees'?'See rate changes':t('Read full terms','اقرأ الشروط كاملة')}}<small>{{release.label || name}} · {{t('Version','الإصدار')}} {{release.version}} · {{date(release.effective_at)}}</small></span><ChevronRight :size="17"/>
           </button>
         </template>
         <p v-if="error" role="alert">{{error}}</p>
@@ -234,7 +238,7 @@ onUnmounted(()=>{
 header,footer,.more,button,a{display:flex;align-items:center;gap:8px}
 header,footer{padding:18px 24px 12px}
 .seal{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:color-mix(in srgb,var(--link) 11%,transparent);color:var(--link);margin-inline-end:auto}
-main{overflow:auto;overscroll-behavior:contain;padding:2px 24px}
+main{overflow-wrap:anywhere;overflow:auto;overscroll-behavior:contain;padding:2px 24px}
 h2,h3,p{margin:0;color:inherit}
 h2{font-size:22px;line-height:1.3;font-weight:750}
 .agreement h2[tabindex="-1"]:focus{outline:none!important}

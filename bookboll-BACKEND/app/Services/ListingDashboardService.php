@@ -686,7 +686,9 @@ class ListingDashboardService
             }
             $attrs['venue_id'] = $venueId;
             if ($setPaymentPolicy) $listing->offline_payment_authority = $authority;
+            $agreements = CommissionAgreements::item($listing,$attrs);
             $listing->update($attrs);
+            $agreements?->finish($request->user()->id);
             $this->syncChildren($listing->fresh(), $validated);
 
             DB::commit();

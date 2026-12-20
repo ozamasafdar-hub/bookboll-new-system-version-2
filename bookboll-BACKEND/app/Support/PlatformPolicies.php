@@ -38,10 +38,10 @@ final class PlatformPolicies
         return preg_match('/\p{Arabic}/u', $summary) ? 'Review the full terms for this update.' : $summary;
     }
 
-    public static function resolve(array $sections, array $rules, string $document): array
+    public static function resolve(array $sections, array $rules, string $document, ?array $template = null): array
     {
         $result = [];
-        foreach (self::seed($document) as $key => $section) {
+        foreach (($template ?? self::seed($document)) as $key => $section) {
             $text = trim($sections[$key]['en'] ?? '');
             $words = preg_replace('/\[\[\w+\]\]/', '', $text);
             preg_match_all('/\[\[(\w+)\]\]/', $section['en'], $matches);

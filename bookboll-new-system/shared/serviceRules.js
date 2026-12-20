@@ -1,7 +1,12 @@
 import { cancellationNotice, cancellationRule, paymentDeadline, refundFeeRule } from './bookingPolicies.js'
 
 // The dashboard preview and the customer checkout must use the same notices.
-export function bookingNotices(rules, online) {
+export function bookingNotices(rules, online, method) {
+  if (method === 'deposit') return [
+    'Online deposits are non-refundable if you cancel or miss your booking, even before the refund deadline.',
+    paymentDeadline(rules?.deposit_payment_timeout_minutes),
+    rules?.noshow_policy,
+  ].filter(Boolean)
   return [
     cancellationRule,
     rules && cancellationNotice(rules.cancellation_hours),

@@ -182,10 +182,29 @@ class BookingFeeManagementService
             CommissionPolicy::depositMinor($total,$rate,$percent,\App\Support\Money::toMinor($listing['fixed'][$channel],$listing['currency'])),$listing['currency']) : null];
     }
 
+    private static function overrides(array $change): array
+    {
+        $attributes = [];
+        foreach ($change['rates'] as $channel => $rate) {
+            $field = $change['type'] === 'listing' && $channel === 'marketplace' ? 'commission_rate' : self::FIELDS[$channel];
+            $attributes[$field] = $rate;
+        }
+        return $attributes;
+    }
+
     public function preview(Request $request, string $type, int $id)
     {
         $this->authorize($request);
         $plan = $this->plan($this->context($type, $id), $this->validate($request, false));
+        if ($request->boolean('rehearse_agreement')) {
+            $workspace = app(PolicyAgreements::class)->workspace($request);
+            abort_if($workspace === 'main',403);
+            $proposal = [];
+            foreach ($plan['changes'] as $change) {
+                $proposal[$change['type']][$change['id']] = self::overrides($change);
+            }
+            DB::transaction(fn () => (new CommissionAgreements($type,$id))->finish($request->user()->id,$proposal,$workspace));
+        }
         unset($plan['changes']);
         return sendSuccess('Review fee changes', $plan);
     }
@@ -198,12 +217,12 @@ class BookingFeeManagementService
             $context = $this->context($type, $id, true);
             $plan = $this->plan($context, $data);
             abort_unless(hash_equals($plan['review_token'], $data['review_token']), 409, 'The selection or rates changed. Review the changes again.');
+            $agreements = new CommissionAgreements($type,$id);
             foreach ($plan['changes'] as $change) {
                 $model = $change['type'] === $type && $change['id'] === $id ? $context['target'] : $context[$change['type'].'s']->findOrFail($change['id']);
-                $attributes = [];
-                foreach ($change['rates'] as $channel => $rate) $attributes[$change['type'] === 'listing' && $channel === 'marketplace' ? 'commission_rate' : self::FIELDS[$channel]] = $rate;
-                $model->forceFill($attributes)->save();
+                $model->forceFill(self::overrides($change))->save();
             }
+            $agreements->finish($request->user()->id);
             AccountAdministration::audit($request, $type.'.fees_changed', $type, $id, [
                 'before' => $plan['before'], 'after' => $plan['after'], 'scope' => $data['scope'], 'channels' => $data['channels'],
                 'venue_ids' => $data['venue_ids'], 'listing_ids' => $data['listing_ids'], 'membership_ids' => $data['membership_ids'], 'affected' => $plan['rows'], 'reason' => $data['reason'],

@@ -29,10 +29,9 @@ final class RequirePolicyAgreement
         $document = $provider ? 'provider' : 'customer';
         // A preview header can add a test requirement, never skip a real one.
         foreach (array_unique(['main',$this->agreements->workspace($request)]) as $workspace) {
-            $current = $this->agreements->current($workspace,$document);
-            if (!$current) continue;
             $subject = $this->agreements->subject($user,$document);
-            if ($this->agreements->pending($current,$subject['id'])) {
+            $current = $this->agreements->required($request,$workspace,$document,$subject['id']);
+            if ($current) {
                 return response()->json([
                     'success'=>false, 'code'=>'policy_required',
                     'message'=>$subject['can_sign'] ? 'Review the updated terms before continuing.' : 'A business owner needs to accept the updated terms.',
