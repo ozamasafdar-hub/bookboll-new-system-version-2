@@ -14,7 +14,8 @@ import InputDialog from './components/InputDialog.vue'
 
 const route = useRoute()
 const publicPolicy = computed(() => /^\/(?:ar\/)?(terms|privacy-policy)\/?$/.test(route.path))
-const identity = computed(() => getCustomerToken() ? customer.value?.id : null)
+// Read the reactive user first so signing in on a guest page triggers the gate.
+const identity = computed(() => customer.value?.id && getCustomerToken() ? customer.value.id : null)
 const cleared = ref(null)
 watch([identity, publicPolicy], () => { cleared.value = null }, {flush:'sync'})
 
