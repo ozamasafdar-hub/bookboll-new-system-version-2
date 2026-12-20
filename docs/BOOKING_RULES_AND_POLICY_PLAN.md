@@ -2,7 +2,7 @@
 
 ## Scope
 
-Use this roadmap for work on booking, membership and event rules, regional rates and provider exceptions. The [earlier admin plan](ADMIN_EXPORTS_POLICIES_WALLETS_ALERTS_PLAN.md) covers the original policy editor and acceptance rollout. Policies remain in English. Railway preview is the only release target for Batches 1 and 2.
+Use this roadmap for work on booking, membership and event rules, regional rates and provider exceptions. The [earlier admin plan](ADMIN_EXPORTS_POLICIES_WALLETS_ALERTS_PLAN.md) covers the original policy editor and acceptance rollout. Policies remain in English. Railway preview is the only release target for Batches 1 through 3.
 
 ## Batches
 
@@ -68,7 +68,7 @@ Only a global Platform Admin or Super Admin with platform administration access 
 
 - [Service rules page](../bookboll-new-system/admin/src/pages/ServiceRules.vue) and [checkout messages](../bookboll-new-system/shared/serviceRules.js) share wording with the customer screens.
 - [Rule resolution](../bookboll-BACKEND/app/Support/BookingPolicies.php) serves the dashboard at `GET /api/admin/service-rules` and the public checkout at `GET /api/marketplace/booking-policies`. [Settings writes](../bookboll-BACKEND/app/Services/SettingService.php) validate the submitted values, enforce edit permissions and synchronise the older slot lock key.
-- Batch 3 remains the place to introduce geographic and business exceptions. Keep existing pricing, plan choices and accepted policy versions intact.
+- Batch 3 extends these controls to countries, cities and businesses.
 
 ### Preview verification for Batch 2
 
@@ -77,3 +77,41 @@ Only a global Platform Admin or Super Admin with platform administration access 
 - Platform admin and provider owner accounts checked all ten preview scenarios at 1474 and 390 pixels in light and dark mode in Chrome. Also checked the menu at 320 pixels, validation, unsaved edits, reset, discard and the confirmation review. Browser-only save responses tested failure and retry without changing shared settings.
 - Customer checks used a preview venue listing, paid plan and cancelled deposit event. Browser-only holds and optional sample notices allowed tests without reserving inventory or publishing messages. Browser fixtures also covered full payment for an event, expiring and automatically renewing trials, and switching to paid enrolment. The booking terms link measured 7.34 to 1 in light mode and 7.20 to 1 in dark mode. No purchase, enrolment, join or payment was submitted.
 - Existing customer and provider v3 documents remain in force. Both QA accounts still had access without a new acceptance prompt. Four Bookboll wallet totals were unchanged. No policy was published or accepted as part of this batch. No production changes.
+
+## Batch 3 · Country, city and business overrides
+
+In **Settings → Service rules**, open **Platform defaults** to find a country, city or business by name or ID. Choose Bookings, Memberships or Events. Each field shows its inherited value. Choose **Override** only for fields that need a local exception. **Use inherited** returns the field to its parent on save. A zero refund window and an intentionally empty notice both count as explicit overrides.
+
+The first active value wins for each field in this order.
+
+1. Business operating the service
+2. City of the service
+3. Country of the service
+4. Platform default
+
+A business exception applies across its venues. A city supplies its country when the venue has only a city. If neither is known, the business country can supply the country. A service with no known region skips the regional levels. **Preview venue** changes the location used for inherited values. Providers can inspect their own venues without editing or browsing other businesses. Public details carry only the applicable notices and timings, resolved on the server from the listing, membership operator or event. The customer's browsing location does not choose the rules.
+
+| Module | Eligible fields |
+| --- | --- |
+| Bookings | Checkout hold, payment deadline, cancellation hours and no-show notice |
+| Memberships | Paid checkout and trial notices |
+| Events | Venue hold while hosting and the paid spot notice |
+
+The platform's internal payment grace, signed event cancellation cutoff, prices, commissions, plan terms and host choices stay as before. New bookings save the cancellation window and payment deadline at creation. Legacy records without those snapshots retain their previous platform fallback.
+
+### Scheduling and approvals
+
+- Blank start means immediately. Blank end means ongoing. The editor displays browser-local times and sends UTC. An override applies from the start until, but excluding, the end. After expiry the current parent value applies automatically.
+- An authorised platform admin confirms changes. You can schedule a new exception for a future start. Changing or withdrawing an active exception takes effect immediately. The editor shows the approver and dates for the selected scope. Cancel a scheduled exception before it begins or return an active exception to inheritance. Withdrawals preserve the original approval.
+- Writes to one target run in a transaction. Overlapping schedules and stale edits are refused. Refresh the page to see the latest approvals before retrying.
+- [Resolver](../bookboll-BACKEND/app/Support/ServiceRuleOverrides.php) · [Dashboard API](../bookboll-BACKEND/app/Http/Controllers/ServiceRuleController.php) · [Regression tests](../bookboll-BACKEND/tests/Feature/ServiceRuleOverridesTest.php)
+
+### Batch 3 verification on Railway preview
+
+Application commit `02dee61b` deployed to the admin and marketplace services. The admin service also runs the API and received the target isolation fix in `81dfa453`. Railway skipped the unchanged business shell. Both frontend builds passed. The regression runs passed 347 backend tests across 16 suites, 505 admin tests and 295 marketplace tests.
+
+- Admin and provider accounts checked the rules in Chrome at desktop (1474 × 980) and mobile (390 × 844) viewport sizes, each in light and dark mode. Each of the three scopes and modules was previewed. The provider could read effective values but could not select another business or submit changes.
+- Confirmed schedule validation, cancellation before activation, immediate changes, return to inheritance and provider visibility. The customer booking, membership and event screens passed in the same four layouts. Customer tests used a browser-only venue hold, a paid plan and an existing cancelled deposit event. No reservation, payment or enrolment was submitted.
+- Two simultaneous business overrides exposed a lookup that matched the scope alone. The corrected query requires the scope and the exact target ID. A regression test also covers identical numeric IDs across different levels.
+- Retested with two countries, Doha and two businesses at once. The booking inherited the Qatar notice, the event inherited the Doha notice and the paid membership used its own business notice. The membership venue lacked region data and used the platform default before its business override. All twelve customer combinations passed with overrides active.
+- Verified timed activation, automatic expiry and fallback to the current parent. Restored the original values, confirmed no test overrides remain active or scheduled and checked that all four Bookboll wallet totals stayed unchanged. Approval and withdrawal history remains. No signed policy, commission rate, global setting or production data was changed.
