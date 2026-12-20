@@ -87,6 +87,20 @@ final class RehearseServiceRulesPreview extends Command
         }
 
         $this->verifyRecoveredFees($source, $gaps);
+        $gaps['verified_preview_deadlines'] = 0;
+        if ($gaps['preview_windows']) {
+            $fallbacks = $source->table('bookings')->where('payment_method','online_payment')->where('payment_status','fully_paid')
+                ->where('creation_context->refundable_window->source', 'preview_recovery_2026_12_20')
+                ->select('id','date','start_time','payment_method','creation_context','financial_context')->lazyById();
+            foreach ($fallbacks as $fallback) {
+                $booking = (new Booking)->setRawAttributes((array)$fallback, true);
+                $timing = \App\Services\CustomerBookingCancellation::timing($booking);
+                if (($timing['preview_fallback'] ?? false) && $timing['hours'] === 48 && $timing['timezone'] === 'Asia/Qatar'
+                    && $timing['cutoff'] && str_contains((string)\App\Support\CustomerServiceTerms::booking($booking), '48-hour rule added later')) {
+                    ++$gaps['verified_preview_deadlines'];
+                }
+            }
+        }
         $expected = array_map(fn ($rows) => $this->digest($rows), $archive);
         $original = Schema::getFacadeRoot();
         try {
