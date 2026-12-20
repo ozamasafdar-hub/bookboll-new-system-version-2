@@ -2,7 +2,7 @@
 
 ## Scope
 
-Use this roadmap for work on booking, membership and event rules, regional rates and provider exceptions. The [earlier admin plan](ADMIN_EXPORTS_POLICIES_WALLETS_ALERTS_PLAN.md) covers the original policy editor and acceptance rollout. Policies remain in English. Railway preview is the only release target for Batches 1 through 5.
+Use this roadmap for work on booking, membership and event rules, regional rates and provider exceptions. The [earlier admin plan](ADMIN_EXPORTS_POLICIES_WALLETS_ALERTS_PLAN.md) covers the original policy editor and acceptance rollout. Policies remain in English. Railway preview is the only release target for Batches 1 through 6.
 
 ## Batches
 
@@ -153,4 +153,32 @@ The Railway preview API runs `750bbda7`. The storefronts run `53e8f1c8`. Both in
 - The signed-in QA account’s saved deadlines matched the cancellation estimates. Membership confirmation dialogs matched the account cards. Checked existing signed links and generated PDFs for a booking invoice, booking receipt and refund receipt. The available event was cancelled. Active player cases used browser-only examples for early departure, late departure and a deposit, including a paid currency different from the public offer.
 - No purchase, cancellation, refund, payout or outbound customer email was submitted. Production remained untouched.
 
-Batch 6 covers targeted acceptance when material terms change.
+## Batch 6 · Targeted acceptance
+
+Railway preview runs `2112cc45` with backend corrections `0bc93072` and `3913f158`. Global customer and provider terms remain at v3. Privacy remains at v1. Production is unchanged.
+
+### Choosing who signs
+
+- For a written change, a Super Admin opens **Settings → Platform policies**, chooses customer or provider terms and selects the audience. Use the global document only for terms that apply to everyone. Choose a country, city or business to write a separate English addendum. Review the audience and summary, then publish immediately or schedule it.
+- Global terms and each local addendum have independent versions. A person covered by several addenda accepts each current edition once. The previous signed text stays available in Agreements. Public terms pages never serve private additions.
+- Customer matching uses recorded bookings, memberships, hosted events and joins. A first checkout can also establish the service location. Booking records and membership collections use account IDs. Class subscriptions, hosts and joining players use account UUIDs. Changing a language, browsing city or IP address does not select an agreement.
+- Provider agreements belong to the business. An owner signs once for the team. Staff must wait for the owner and cannot sign or read a private rate change. Active devices check on focus, navigation and every 15 seconds. The server returns HTTP 428 while the applicable signature is missing. A blocked purchase is never replayed automatically.
+
+### Commission changes
+
+- Edit percentages using the existing fee controls. Saving a change compares the effective rates of existing booking and membership listings before and after the edit, including marketplace, provider website and payment links. A country, city, business, venue or listing edit only prompts owners whose rates actually change.
+- A specific exception that keeps the same percentage needs no signature. Unseen changes for a business appear together. Restoring the original rate before the owner signs removes that change. Event participant fees apply to hosts separately from the venue provider’s commission.
+- A saved fee change takes effect for new quotes under the existing pricing rules. Acceptance controls provider dashboard access. It does not delay the price change or recalculate older transactions. Merely editing a service notice or deadline does not publish a legal update.
+- The deposit scenario in **Service rules** and the expanded booking policy at checkout explain that a customer who cancels forfeits the online deposit even before the refund deadline. A player who leaves forfeits the deposit too. If the host or Bookboll cancels the whole event, the existing player refund rule still applies.
+
+### Verification
+
+- Local regression runs covered 432 distinct backend tests in 17 suites and 808 frontend tests. Both frontend builds passed. The tests include cross-business access, a refunded balance separate from a retained deposit, changes hidden by a local rate, first-time checkout, stale signatures and matching UUIDs with a shared numeric prefix.
+- The Railway preview editor exercised draft, review, publication and the online deposit scenario at 1474 × 980 and 390 × 844 in light and dark mode. Read-only cancellation checks showed zero refunded for three existing deposits, including an early cancellation.
+- Isolated releases tested country, city and business terms for customers and providers. Two versions per scope preserved earlier signatures and rejected cross-account access. Independent Chrome sessions for one customer on two devices, one owner on two devices and a staff session verified mandatory prompts, agreement history, automatic unlock, and the absence of layout overflow or script errors.
+- The preview fee rehearsal compares proposed rates in memory. It covers an unchanged listing, a different percentage and an unsigned proposal returned to the original rate. The initial rehearsal kept a stale prompt after reversal. The fix retires that proposal, with a regression test for both the isolated proposal and persisted local database changes.
+- Compared the affected fees in the review and the private agreement for one membership, 76 venue entries and 77 business entries. Each listing, channel and before/after rate matched. The second business and the customer had no commission prompt. The stored rate revisions and company wallet totals stayed unchanged.
+- Provider-site signatures were recorded as provider-site decisions. The QA brand uses a fixed light background. For the dark run, Chrome applied a dark background to its copy of the brand response. No site settings changed.
+- Rehearsal versions and signatures were removed. The original v3 signatures and global releases were checked after cleanup. No new charge, cancellation, refund, transfer or real rate change was made on preview.
+
+Batch 7 covers the transaction snapshots that protect historical pricing and refund rules.
