@@ -40,6 +40,7 @@ php artisan preview:verify-notifications
 php artisan preview:verify-venue-transfers
 php artisan preview:verify-financial-handovers
 php artisan preview:verify-customer-wallets
+php artisan preview:rehearse-service-rules
 php artisan accounting:shadow-readiness
 php artisan preview:benchmark-transactions --runs=3
 chown -R www-data:www-data storage bootstrap/cache
