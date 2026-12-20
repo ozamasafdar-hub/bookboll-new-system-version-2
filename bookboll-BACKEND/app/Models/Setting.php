@@ -11,6 +11,22 @@ class Setting extends Model
 {
     use LogsModelActivity, TracksCreator;
 
+    protected static function booted(): void
+    {
+        // Both settings editors write here. Keep readers on the saved brand until commit.
+        $refreshBrand = static function (self $setting): void {
+            if (!str_starts_with((string) $setting->key, 'brand_')
+                && !in_array($setting->key, ['admin_logo_url', 'admin_primary', 'hero_banners',
+                    'storefront_sort_space', 'storefront_sort_venue', 'tracking_meta_pixel',
+                    'tracking_ga4', 'tracking_gtm', 'tracking_head'], true)) {
+                return;
+            }
+            $setting->getConnection()->afterCommit(static fn () => Cache::forget('mp:platform-brand'));
+        };
+        static::saved($refreshBrand);
+        static::deleted($refreshBrand);
+    }
+
     protected $table = 'settings';
 
     protected $fillable = [
