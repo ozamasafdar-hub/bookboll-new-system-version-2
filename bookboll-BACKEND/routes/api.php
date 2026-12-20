@@ -238,6 +238,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
         // Analytics dashboard dataset (/dashboard) — raw collections, scoped.
         Route::get('data-room/analytics', \App\Http\Controllers\Admin\DataRoomAnalyticsController::class)->middleware('capability:view_analytics');
         Route::get('dashboard/analytics', [AnalyticsController::class, 'index'])->name('dashboard.analytics');
+        Route::get('dashboard/analytics/home', [AnalyticsController::class, 'home'])
+            ->middleware(['capability:view_analytics', \App\Http\Middleware\WalletAccess::class]);
         Route::get('dashboard/analytics/programs', [AnalyticsController::class, 'programs'])->name('dashboard.analytics.programs');
         // Totals the DATABASE computed, across every authorised record, with an
         // explicit coverage statement. The raw-array endpoint above is
