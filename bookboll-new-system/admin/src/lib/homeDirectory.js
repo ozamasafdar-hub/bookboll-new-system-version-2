@@ -4,11 +4,11 @@ import { FEATURE_DESTINATIONS } from './featureSearch.js'
 // Each sidebar item has one home. A newly added group stays discoverable even
 // before a section is chosen for it.
 const sections = [
-  ['Bookings & members', ['calendar', 'bookings', 'memberships', 'customers'], 'blue'],
-  ['Listings & website', ['listings', 'special-days', 'website'], 'violet'],
+  ['Bookings & members', ['calendar', 'bookings', 'memberships', 'customers', 'special-days'], 'blue'],
+  ['Listings & marketing', ['listings', 'marketing'], 'violet'],
   ['Money & reports', ['analytics', 'money'], 'green'],
-  ['Marketing', ['marketing'], 'orange'],
-  ['Team & access', ['team', 'accounts', 'admin'], 'teal'],
+  ['Website', ['website'], 'orange'],
+  ['Team & administration', ['team', 'accounts', 'admin'], 'teal'],
   ['Settings', ['settings'], 'slate'],
 ]
 
@@ -39,13 +39,21 @@ export function homeDirectory(groups, { provider, editSite, can }) {
     if (pages.length) byKey.set(group.key, pages)
   }
 
-  const directory = []
+  let directory = []
   for (const [title, keys, color] of sections) {
     const pages = keys.flatMap(key => byKey.get(key) || [])
     keys.forEach(key => byKey.delete(key))
     if (pages.length) directory.push({ title, color, pages })
   }
   for (const pages of byKey.values()) directory.push({ title: pages[0].group, color: 'blue', pages })
+
+  // A restricted account may have only one link in several sections.
+  if (targets.size <= 12) {
+    directory = [
+      { title: 'Daily tasks', color: 'blue', pages: [...targets.values()].filter(page => !['Settings', 'Admin'].includes(page.group)) },
+      { title: 'Administration', color: 'slate', pages: [...targets.values()].filter(page => ['Settings', 'Admin'].includes(page.group)) },
+    ].filter(section => section.pages.length)
+  }
 
   // Enrich only destinations that survived navigation and role filtering.
   const searchable = [...targets.values()]

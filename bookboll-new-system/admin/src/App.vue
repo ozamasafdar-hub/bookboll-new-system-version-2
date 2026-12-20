@@ -381,7 +381,7 @@ const initials = computed(() => {
         <AppDownloadCard v-if="showFloatingHelp" ref="appDownloadCard" :visit-key="route.path" :account-id="currentUser?.id" audience="admin" :context="appContext" :blocked="sidebarOpen || accountOpen" @visibility-change="appCardVisible = $event" />
       </main>
       <!-- Floating setup guide (providers): one step at a time, bottom-right -->
-      <SetupCoach v-show="showFloatingHelp && !sidebarOpen && !appCardVisible" />
+      <SetupCoach v-if="route.path !== '/admin'" v-show="showFloatingHelp && !sidebarOpen && !appCardVisible" />
     </div>
 
     <div v-if="sidebarOpen" class="overlay" @click="sidebarOpen=false"></div>
