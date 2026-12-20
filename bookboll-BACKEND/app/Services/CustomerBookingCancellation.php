@@ -22,6 +22,8 @@ final class CustomerBookingCancellation
     {
         $policy = $booking->creation_context['refundable_window'] ?? [];
         $terms = $booking->financial_context['service_terms'] ?? [];
+        $fallback = ($policy['source'] ?? null) === 'preview_recovery_2026_12_20';
+        if ($fallback && !(config('preview.enabled') && config('preview.workspace'))) $policy = [];
         $hours = $policy['hours'] ?? $terms['values']['cancellation_hours'] ?? null;
         $zone = $policy['timezone'] ?? $terms['timezone'] ?? null;
         // An undocumented legacy sale cannot be judged by today's settings.
@@ -29,7 +31,8 @@ final class CustomerBookingCancellation
             return ['hours' => $hours, 'timezone' => $zone, 'cutoff' => null, 'early' => null];
         }
         $date = \App\Support\BookingDate::iso($booking->date);
-        return self::slotTiming($date, (string) $booking->getRawOriginal('start_time'), (int) $hours, $zone);
+        return self::slotTiming($date, (string) $booking->getRawOriginal('start_time'), (int) $hours, $zone)
+            + ($fallback && $policy ? ['preview_fallback'=>true] : []);
     }
 
     public static function slotTiming(?string $date, ?string $time, int $hours, string $zone): array

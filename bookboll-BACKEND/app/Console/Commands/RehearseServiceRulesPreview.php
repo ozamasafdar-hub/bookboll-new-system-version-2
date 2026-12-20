@@ -4,7 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\{Booking, User};
 use App\Services\{CustomerCreditPoolReport, PayoutReconciliation};
-use App\Support\RecordedBookingFee;
+use App\Support\{HistoricalReceiptEvidence, Money, RecordedBookingFee};
 use Illuminate\Console\Command;
 use Illuminate\Database\{Connection, SQLiteConnection};
 use Illuminate\Support\Facades\{DB, Http, Schema};
@@ -80,11 +80,13 @@ final class RehearseServiceRulesPreview extends Command
         $history = [];
         $gaps = ['online_bookings'=>0, 'missing_window'=>0, 'missing_zone'=>0, 'fee_review'=>0, 'open_missing_cutoff'=>0,
             'paid_memberships'=>0, 'missing_membership_rate'=>0, 'missing_membership_zone'=>0,
-            'event_payments'=>0, 'missing_event_times'=>0, 'missing_event_fee'=>0];
+            'event_payments'=>0, 'missing_event_times'=>0, 'missing_event_fee'=>0,
+            'verified_internal_rates'=>0, 'verified_retained_amounts'=>0, 'preview_windows'=>0, 'verified_price_changes'=>0];
         foreach (self::HISTORY as $table => $fields) {
             $history[$table] = $this->copyHistory($source, $copy, $table, explode(' ', $fields), $gaps);
         }
 
+        $this->verifyRecoveredFees($source, $gaps);
         $expected = array_map(fn ($rows) => $this->digest($rows), $archive);
         $original = Schema::getFacadeRoot();
         try {
@@ -164,6 +166,10 @@ final class RehearseServiceRulesPreview extends Command
                 && ($missingZone || !isset($policy['hours']) && !isset($terms['values']['cancellation_hours']))) {
                 ++$gaps['open_missing_cutoff'];
             }
+            if (($policy['source'] ?? null) === 'preview_recovery_2026_12_20') ++$gaps['preview_windows'];
+            // A retained deposit is a fixed fee. Check its amount against the
+            // receipt below instead of manufacturing a percentage for it.
+            if (isset($booking->financial_context['historical_fee'])) return;
             try {
                 RecordedBookingFee::rate($booking);
             } catch (HttpExceptionInterface $error) {
@@ -182,6 +188,39 @@ final class RehearseServiceRulesPreview extends Command
             $quote = json_decode($row->payment_snapshot ?? '[]', true, 512, JSON_THROW_ON_ERROR);
             if (!isset($quote['service_terms']['starts_at'], $quote['service_terms']['timezone'])) ++$gaps['missing_event_times'];
             if (!isset($quote['platform_fee_minor'])) ++$gaps['missing_event_fee'];
+        }
+    }
+
+    private function verifyRecoveredFees(Connection $source, array &$gaps): void
+    {
+        $bookings = $source->table('bookings')->where('payment_method','online_payment')->where('payment_status','fully_paid')
+            ->whereNotNull('financial_context->historical_fee')->get(['id','currency','total_price','financial_context','creation_context']);
+        if ($bookings->isEmpty()) return;
+        $payments = $source->table('payments')->whereIn('booking_id',$bookings->pluck('id'))
+            ->get(['id','booking_id','payment_id','currency','method','source_type','status','type','amount','financial_context']);
+        $parts = $source->table('payment_allocations')->whereIn('payment_id',$payments->pluck('id'))->get()->groupBy('payment_id');
+        $byBooking = $payments->groupBy('booking_id');
+        foreach ($bookings as $b) {
+            $context = HistoricalReceiptEvidence::json($b->financial_context);
+            $proof = HistoricalReceiptEvidence::booking($b,$byBooking->get($b->id,collect()),$parts);
+            $saved = $context['historical_fee'];
+            if (!$proof || !is_array($saved) || ($context['fee_rate'] ?? null) !== $proof['rate']) {
+                ++$gaps['fee_review'];
+                continue;
+            }
+            $total = Money::toMinor($b->total_price,$b->currency);
+            if ($proof['collected_minor'] !== $total) {
+                $row = $source->table('booking_histories')->where('booking_id',$b->id)->where('action','booking_updated')
+                    ->where('id',$saved['price_change_id'] ?? 0)->first();
+                if (!$row || !HistoricalReceiptEvidence::matchesEdit($row->description,$proof['collected_minor'],$total)) {
+                    ++$gaps['fee_review'];
+                    continue;
+                }
+                $proof['price_change_id'] = $row->id;
+                ++$gaps['verified_price_changes'];
+            }
+            if ($saved !== $proof) ++$gaps['fee_review'];
+            else ++$gaps[$proof['rate'] === null ? 'verified_retained_amounts' : 'verified_internal_rates'];
         }
     }
 

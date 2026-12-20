@@ -66,11 +66,25 @@ final class ReviewHistoricalEvidence extends Command
                 self::applyOne($db, $change);
             }
             foreach (array_chunk($audit,50) as $rows) $db->table('preview_reconciliation_audit')->insert($rows);
+            $index = 0;
+            foreach ($db->table('preview_reconciliation_audit')->where('basis',self::BATCH)->lazyById() as $log) {
+                [$table,$id,$old,$new] = $this->changes[$index++];
+                self::check($log->entity === 'recovery_'.$table && $log->entity_id == $id
+                    && decrypt(Evidence::json($log->before)['encrypted']) === $old
+                    && Evidence::json($log->after)['digest'] === self::digest($new), 'Backup verification failed');
+            }
+            self::check($index === count($this->changes), 'Incomplete backup');
             $after = $review->reconcile();
             self::check(!$after['review_required'] && $after['receipts_checked'] === $before['receipts_checked'] - 5, 'Reconciliation mismatch');
             foreach (['protected_aud_minor','pending_refunds_aud_minor','provider_transfers_aud_minor','company_transfers_aud_minor'] as $key) {
                 self::check($before[$key] === $after[$key], 'Protected funds changed');
             }
+            $gaps = $review->replay($db)['historical_evidence'];
+            foreach (['fee_review','missing_window','missing_zone','missing_membership_rate','missing_membership_zone','missing_event_times','missing_event_fee'] as $key) {
+                self::check($gaps[$key] === 0,'Historical check failed for '.$key);
+            }
+            self::check($gaps['verified_internal_rates'] === 1909 && $gaps['verified_retained_amounts'] === 288
+                && $gaps['verified_price_changes'] === 11 && $gaps['preview_windows'] === 2340, 'Historical check total mismatch');
             $db->table('preview_reconciliation_audit')->insert(['entity'=>self::BATCH,'entity_id'=>1,'basis'=>$digest,
                 'before'=>json_encode($before),'after'=>json_encode($after),'created_at'=>now(),'updated_at'=>now()]);
         });
@@ -182,10 +196,7 @@ final class ReviewHistoricalEvidence extends Command
                     $total = Money::toMinor($b->total_price,$b->currency);
                     if ($total !== $proof['collected_minor']) {
                         $history = DB::table('booking_histories')->where('booking_id',$b->id)->where('action','booking_updated')->get();
-                        $matches = $history->filter(function ($row) use ($total,$proof) {
-                            return preg_match('/Price updated from QAR ([0-9.]+) to QAR ([0-9.]+)/i',$row->description,$m)
-                                && Money::toMinor($m[1],'QAR') === $proof['collected_minor'] && Money::toMinor($m[2],'QAR') === $total;
-                        });
+                        $matches = $history->filter(fn($row)=>Evidence::matchesEdit($row->description,$proof['collected_minor'],$total));
                         self::check($matches->count() === 1, 'Missing price history for booking '.$b->id);
                         $proof['price_change_id'] = $matches->first()->id;
                         $this->count('price_edits');

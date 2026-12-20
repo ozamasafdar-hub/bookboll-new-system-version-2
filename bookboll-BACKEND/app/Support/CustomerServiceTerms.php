@@ -25,7 +25,8 @@ final class CustomerServiceTerms
         if (!$payingOnline && !$deposit && $booking->payment_method === 'cash_on_arrival') {
             return 'For any payment made directly at the venue, contact the venue about repayment.';
         }
-        return ($deposit ? 'Your deposit is non-refundable if you cancel. ' : '')
+        return (!empty($timing['preview_fallback']) ? 'Preview · 48-hour rule added later. ' : '')
+            .($deposit ? 'Your deposit is non-refundable if you cancel. ' : '')
             .'Cancel by '.$deadline.' for a refund of eligible online '.($deposit ? 'balance payments.' : 'payments.')
             .' No refund after that.';
     }

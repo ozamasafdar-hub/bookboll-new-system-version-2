@@ -60,6 +60,12 @@ final class HistoricalReceiptEvidence
             'currency'=>$b->currency, 'collected_minor'=>$total, 'fee_minor'=>$fee, 'rate'=>$full ? 20 : null];
     }
 
+    public static function matchesEdit(string $description, int $original, int $updated): bool
+    {
+        return preg_match('/Price updated from QAR (\d+(?:\.\d{1,2})?) to QAR (\d+(?:\.\d{1,2})?)(?![\d.])/i',$description,$m)
+            && Money::toMinor($m[1],'QAR') === $original && Money::toMinor($m[2],'QAR') === $updated;
+    }
+
     public static function membership(object $order, object $payment, Collection $rows): ?array
     {
         $ctx = self::json($payment->financial_context);
