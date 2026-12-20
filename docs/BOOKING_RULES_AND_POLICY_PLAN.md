@@ -201,7 +201,7 @@ Railway preview revision `e61f60e7`. New transactions keep the effective service
 
 ## Batch 8 · Migration rehearsal and release preparation
 
-**Preview rehearsal passed. Production release is on hold.** The historical comparison passed, but five membership credit references remain unverified.
+**Initial rehearsal passed. Production release is on hold.** The five membership references identified here were resolved in the historical recovery follow-up below.
 
 ### What ran
 
@@ -224,7 +224,7 @@ All selected values and row counts matched after each migration step. The checks
 These groups overlap. A missing field can require evidence from an older receipt. Status alone does not identify future reservations. The rehearsal left existing rates and deadlines unchanged.
 
 - Protected credit was AUD 254.94. Pending refunds were AUD 0.00. The wallet, credit activity, credit categories and reserves each reconciled to AUD 0.00 difference. No unverified refunds or unmatched returns were found. Simulated transfer holds were separate at AUD 246.20 for providers and AUD 79,331.00 for Bookboll.
-- Of 16,511 allocation groups, five need review. Payments 28225, 30792, 30855, 30918 and 30980 were cancelled online membership records with QAR 0.00 and no card charge. Each pointed to a credit payment for which the check found neither a membership collection nor a matching account credit payment for that customer and currency (`membership_credit_payment_unmatched`). The receipt check continues to flag all five. There was no evidence of a cash shortfall in the pool calculation.
+- Of 16,511 allocation groups, five need review. Payments 28225, 30792, 30855, 30918 and 30980 were cancelled online membership records with QAR 0.00 and no card charge. Each pointed to a credit payment for which the check found neither a membership collection nor a matching account credit payment for that customer and currency (`membership_credit_payment_unmatched`). The initial receipt check flagged all five. There was no evidence of a cash shortfall in the pool calculation.
 - The preview readiness response had 25 unmet production checks out of 29, including receipt verification, the production runner flag, shared locks, restore evidence, signed approval, webhook recovery and processor configuration. Preview can run with these checks open. Leave production blocked. The runner exists in code but the release policy still marks it unready.
 
 The preview startup script runs the rehearsal automatically. Check the four `Service rules rehearsal` log entries for deployment `e6795952`. A successful command confirms the migration comparison. A separate `review_required` flag reports reconciliation exceptions. Compare digests across runs only when the source rows are unchanged.
@@ -243,6 +243,37 @@ The preview startup script runs the rehearsal automatically. Check the four `Ser
 
 Hold the production release. The preview readiness check permits sandbox traffic only. The [payment gates](payments/ENFORCED_RELEASE_CHECKS.md) require target-specific evidence. No production backup, signing key, processor setting or release approval was accessed.
 
-1. Trace the five payment IDs through the original credit payment, the collection terms and provider receipts. Confirm ownership, amount, currency, periods and commission before proposing any repairs. Keep the allocation check enabled. Reconstruct missing historical terms only from verifiable contemporaneous evidence. Keep ambiguous transactions under review. Rerun the receipt and credit checks before considering a correction complete.
+1. The preview follow-up below resolved the five payment references. Keep the allocation check enabled. Reconstruct missing historical terms only from verifiable contemporaneous evidence. Keep ambiguous transactions under review. Rerun the receipt and credit checks before considering a correction complete.
 2. Rehearse on a recent authorised production backup in a separate environment, prove the restore, compare agreement and document history, and review any proposed historical changes before applying them. Verify the runner against the approved policy, locks, webhook recovery, payout evidence and the exact release identity. Get separate authorisation for production.
 3. For a preview regression, stop the rollout and revert application code to the previously healthy preview build (`e61f60e7` for Batch 7). Preserve the policy and agreement tables, financial records and document generations. Never run a down migration on shared signed history. Check the service health endpoint, old links, agreement history, four balance amounts, credit reconciliation and receipt exceptions before reopening. If a data mismatch appears, preserve the evidence and rehearse recovery in a separate copy first.
+
+## Follow-up · Historical recovery on Railway preview
+
+### Scope and evidence
+
+The 20 December 2026 investigation used the imported test database, its November reconciliation audit, original payment allocations, booking edit histories, the encrypted sandbox cleanup backup and the service code in effect at the time. Production was excluded. The recovery did not contact a processor or initiate a booking, cancellation, refund or payout.
+
+| Area | Evidence and action |
+| --- | --- |
+| Five membership references | Online payments 28225, 30792, 30855, 30918 and 30980 were cancelled QAR 0.00 placeholders. Each was paired with a refunded account credit payment in the original cleanup backup. The archived order IDs, customer, currency, credit amounts and returned credit uses matched. The correction preserved the cancelled payments and archived ten zero allocation rows and the stale pointers. The independent receipt check remains enabled. |
+| 1,909 bookings | Recovered the approved 20% internal allocation from the two sides of each original receipt. Two bookings had more than one payment. The fee is the sum of the recorded platform amounts. |
+| 288 bookings | Verified 285 retained deposits against the deposit and remaining balance receipts. The other three matched the exact deposit receipts and amounts approved on 11 November. Each keeps its fixed fee without an inferred percentage. |
+| 11 price edits | These bookings are included in the groups above. The booking history confirms the change from the amount collected to the later booking price. The saved evidence links to the price edit. The correction used the original receipts and left the later prices alone. |
+| 2,340 missing cancellation windows | The owner chose a 48-hour fallback for the preview copy. Each entry is labelled with the later decision and the venue time zone, Asia/Qatar. Only the preview workspace can use that fallback. Completed refund decisions remain unchanged. When a customer cancels a booking, the online deposit remains non-refundable. |
+| Membership terms | Matched 24 missing rates against the original charge, payment, member and both recorded allocations. Restored 45 time zones from member access terms or the historical Asia/Qatar application default for the two test venues without a time zone override. These groups overlap. |
+| Five refunded event joins | Events 161, 162, 218, 234 and 411 were already cancelled. Recovered the start time and time zone from the matching court reservation and the original 48-hour event rule. Kept the original fee and refund destination. |
+
+### Controls and recovery
+
+- The dry run applied the proposed rows to a private SQLite copy and verified rollback. Plan digest `83ab05068c095e4f9560c35e3021c524d952707365839b5ebb7481b59a232e77`. The write ran in a single transaction guarded by the Railway preview project, environment, database, import marker, exact plan and expected counts.
+- Each changed record has an encrypted before-image and an after-image digest in `preview_reconciliation_audit` under `preview_recovery_2026_12_20`. The batch completion marker prevents repeat application. The temporary apply command was removed from startup after verification.
+- For recovery, use an isolated copy. Check the batch marker and compare each current row with its after-image digest before restoring the recorded fields. Restore the archived zero allocations only with their placeholder references and matching cleanup history. Stop on intervening changes. Compare the original snapshot digests and run the receipt and wallet checks again. Keep the audit and all policy signatures.
+
+### Verification
+
+- Preview repair build `1ea21db0` ran on the admin service and marketplace. Build `bd5c5778` restored the previous startup script and added read-only checks of the fallback. The provider website uses the same API. The post-repair historical digest is `6f5712c461ddab26505b21b266cc89bb84df6304070402e8c442358771f5ffec`. The policy and signature digest remained `6bd6c090f8d15443730c8270ed67a71e13e8daef1eadce1eb58a93502e4df349`.
+- All 2,358 fully paid online bookings passed the commission check. The customer deadline and label checks passed for 2,340 fallback bookings. All 70 paid membership collections and all five event payments in scope have the reviewed fields. The labels explain that the fallback was added later. It provides no evidence of original acceptance.
+- All 16,506 receipt groups passed. The total fell by five because the retired placeholders no longer have empty splits. The 22,654 payments, 45 refunds, 50 credit records and 245 document records remained in place. Protected credit stayed at AUD 254.94 and pending refunds at AUD 0.00. The wallet, credit activity, credit categories and reserve differences were zero. No unverified refunds or unmatched returns remained.
+- The 69 booking and 38 membership samples retained their recorded amounts and statuses. The public event sample, four signed document links, seven policy releases, two acceptance histories, provider fee schedule and all four Bookboll wallet amounts matched. All three customer cancellation estimates returned zero for online deposits. Two whole-event cancellations kept their respective QAR 20 credit and QAR 50 card returns and reversed host credits.
+- Local regression testing covered 1,072 existing backend tests. Targeted reruns included six new regression tests. All 813 frontend tests and all three builds passed. Chrome checked both storefronts and the admin screens at desktop and mobile sizes in both themes. The account sample had no matching fallback row, so a browser-only flag on a 48-hour estimate exercised the new notice. The fixed-light QA brand used a local dark background override. Some public requests timed out during the final admin restart. The affected checks were repeated after the service became healthy. Slot holds were intercepted and the checks submitted no cancellations or payments.
+- The receipt allocation release check now passes. The preview environment still has 24 unmet production checks out of 29, including release evidence, backup and processor requirements. Production remains on hold.
