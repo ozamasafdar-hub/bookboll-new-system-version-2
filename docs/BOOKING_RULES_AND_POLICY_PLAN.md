@@ -2,7 +2,7 @@
 
 ## Scope
 
-Use this roadmap for work on booking, membership and event rules, regional rates and provider exceptions. The [earlier admin plan](ADMIN_EXPORTS_POLICIES_WALLETS_ALERTS_PLAN.md) covers the original policy editor and acceptance rollout. Policies remain in English. Railway preview is the only release target for Batches 1 through 3.
+Use this roadmap for work on booking, membership and event rules, regional rates and provider exceptions. The [earlier admin plan](ADMIN_EXPORTS_POLICIES_WALLETS_ALERTS_PLAN.md) covers the original policy editor and acceptance rollout. Policies remain in English. Railway preview is the only release target for Batches 1 through 4.
 
 ## Batches
 
@@ -115,3 +115,21 @@ Application commit `02dee61b` deployed to the admin and marketplace services. Th
 - Two simultaneous business overrides exposed a lookup that matched the scope alone. The corrected query requires the scope and the exact target ID. A regression test also covers identical numeric IDs across different levels.
 - Retested with two countries, Doha and two businesses at once. The booking inherited the Qatar notice, the event inherited the Doha notice and the paid membership used its own business notice. The membership venue lacked region data and used the platform default before its business override. All twelve customer combinations passed with overrides active.
 - Verified timed activation, automatic expiry and fallback to the current parent. Restored the original values, confirmed no test overrides remain active or scheduled and checked that all four Bookboll wallet totals stayed unchanged. Approval and withdrawal history remains. No signed policy, commission rate, global setting or production data was changed.
+
+## Batch 4 · Provider commercial terms
+
+Open **Settings → Commercial terms** in the provider dashboard. Choose a venue, then Bookings, Memberships or Events. Start with the defaults or select an individual listing. The exceptions list jumps directly to the affected item. For an item exception the page shows both the current rate and the rate the venue would otherwise supply. Use **Refresh rates** to read the latest values.
+
+- **Bookings and memberships.** Read marketplace, website, online collection and offline rates separately. A marketplace exception does not change the website rate. Booking and membership collections have independent schedules. The offline commission for new sales is zero, even on records with historical offline overrides.
+- **Events.** The court uses the listing’s marketplace booking rate. The paid spot uses the event location’s rate and affects the host’s proceeds separately. A website override does not count as an event exception.
+- **Inheritance.** For each channel the first configured rate wins, including an explicit 0%. Check listing or membership, venue, business, city, country and platform default in that order. The customer’s deposit and provider tax are separate from the commission rate.
+- **Access.** Provider users need access to view payments or wallets. Venue, listing and membership assignments still apply. The [read-only API](../bookboll-BACKEND/app/Http/Controllers/ProviderCommercialTermsController.php) derives the business from the authenticated account. It has no editing endpoint. The platform fee editor remains separate.
+- **Scope.** The [dashboard](../bookboll-new-system/admin/src/pages/CommercialTerms.vue) uses current [checkout rates](../bookboll-BACKEND/app/Support/CommissionPolicy.php) for new sales. Use Payment Records for historical deductions. This release does not recalculate transactions, change fees, edit signed terms or require new acceptance.
+
+### Batch 4 verification on Railway preview
+
+- The dashboard and API were deployed together in `6d3de04b`. The mobile tab layout and exception selector were refined in `d4059509`. No marketplace or business shell code changed.
+- Local regression runs passed 624 backend tests across 22 suites and 509 dashboard tests. The dashboard build passed. Coverage includes permission revocation, venue and item assignments, transferred venues, zero rates, unassigned memberships and separate collection rates.
+- Compared 332 rates and their sources with the preview admin schedule for QA business 25. This covered 15 booking listings, 64 memberships, two venues, four defaults per service per venue and four listing or membership channel exceptions. Checked the venue commission and paid spot fee separately in Events.
+- Chrome used desktop (1474 × 980) and mobile (390 × 844) viewport sizes with light and dark themes. Checked the controls, venue changes, individual rates, exceptions, help, refresh, provider access and platform exclusion. At 320 pixels also checked a failed request and retry, a 0% exception and searching many exceptions with browser-only responses.
+- The tests used the QA provider’s existing rates and made no fee edits, bookings, payments or transfers. The before and after fee schedule and all four Bookboll wallet totals matched. Production remained untouched.
