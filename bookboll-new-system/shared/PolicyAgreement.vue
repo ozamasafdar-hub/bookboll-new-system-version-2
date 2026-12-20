@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ArrowLeft, Check, CheckCircle2, ChevronRight, FileText, History, LockKeyhole, ShieldCheck, X } from 'lucide-vue-next'
 
 const props = defineProps({
+  router: {type:Object, required:true},
   api: {type:Function, required:true},
   surface: {type:String, required:true},
   locale: String,
@@ -21,6 +22,7 @@ const ownerNeeded=computed(()=>state.value?.pending && !state.value?.subject.can
 const release=computed(()=>state.value?.current)
 const date=value=>new Date(value.replace(' ','T')+'Z').toLocaleDateString(ar.value?'ar':'en-GB',{year:'numeric',month:'short',day:'numeric'})
 let generation=0, previous='review'
+let checking, timer, removeGuard
 function lock(value){
   locked.value=value
   emit('checked',value)
@@ -41,12 +43,12 @@ async function display(page){
   modal.value.querySelector('h2')?.focus({preventScroll:true})
 }
 async function load(kind='login'){
-  if(!props.identity || busy.value || props.quiet)return
+  if(!props.identity || props.quiet || (busy.value && kind!=='required'))return
   const id=++generation
   if(kind!=='history')lock(true)
   busy.value=true
   error.value=''
-  const result=await props.api(path.value).catch(()=>null)
+  const result=await props.api(path.value,{timeout:12000}).catch(()=>null)
   if(id!==generation)return
   busy.value=false
   if(!result?.success || typeof result.data?.pending!=='boolean'){
@@ -77,7 +79,9 @@ async function read(version){
 }
 async function agree(){
   if(busy.value || !state.value?.pending || !state.value.subject.can_sign)return
-  const id=generation
+  // Ignore any older status response that arrives after this decision.
+  const id=++generation
+  checking=null
   busy.value=true
   error.value=''
   const res=await props.api(path.value,{method:'POST',body:{
@@ -99,6 +103,7 @@ async function agree(){
 }
 function reset(){
   generation++
+  checking=null
   busy.value=false
   modal.value?.close()
   state.value=null
@@ -108,15 +113,51 @@ function reset(){
 function required(event){
   if(!locked.value && event.detail===(provider.value?'provider':'customer'))load('required')
 }
+// A tab can be idle when a release takes effect. Check only its current status,
+// never replay the action that received a 428 or let an older check unlock it.
+async function checkStatus(id){
+  const result=await props.api(path.value,{query:{check:1},timeout:12000}).catch(()=>null)
+  if(id!==generation || props.quiet)return
+  if(!result?.success || typeof result.data?.pending!=='boolean'){
+    if(!locked.value)await load('required')
+    return
+  }
+  if(result.data.pending!==locked.value ||
+     (locked.value && result.data.policy_id!==release.value?.id)){
+    await load('required')
+  }
+}
+function recheck(){
+  if(!props.identity || props.quiet || document.hidden)return
+  if(locked.value && (busy.value || !state.value?.pending))return
+  if(!checking){
+    const task=checkStatus(generation).finally(()=>{ if(checking===task)checking=null })
+    checking=task
+  }
+  return checking
+}
 function history(){ if(!locked.value)load('history') }
 watch(()=>[props.identity,props.quiet],reset)
 onMounted(()=>{
+  // The API independently blocks protected requests from the effective time.
+  removeGuard=props.router.beforeEach(async to=>{
+    if(locked.value || props.quiet || to.meta?.area==='auth')return
+    await recheck()
+    if(locked.value && props.identity)return false
+  })
+  timer=window.setInterval(recheck,15000)
+  document.addEventListener('visibilitychange',recheck)
+  for(const event of ['focus','pageshow','online'])window.addEventListener(event,recheck)
   window.addEventListener('bookboll-policy-required',required)
   window.addEventListener('bookboll-agreements',history)
   load()
 })
 onUnmounted(()=>{
   generation++
+  removeGuard?.()
+  window.clearInterval(timer)
+  document.removeEventListener('visibilitychange',recheck)
+  for(const event of ['focus','pageshow','online'])window.removeEventListener(event,recheck)
   window.removeEventListener('bookboll-policy-required',required)
   window.removeEventListener('bookboll-agreements',history)
 })

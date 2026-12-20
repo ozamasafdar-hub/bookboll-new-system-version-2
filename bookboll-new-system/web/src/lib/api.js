@@ -36,10 +36,10 @@ export function clearCustomerToken() {
 
 /**
  * @param {string} path
- * @param {{ method?: string, body?: object|null, token?: string|null, query?: Record<string, any> }} [opts]
+ * @param {{ method?: string, body?: object|null, token?: string|null, query?: Record<string, any>, timeout?: number }} [opts]
  * @returns {Promise<{ success: boolean, message?: string, data?: any, errors?: any, code?: number, status: number }>}
  */
-export async function apiFetch(path, { method = 'GET', body = null, token = null, query = null } = {}) {
+export async function apiFetch(path, { method = 'GET', body = null, token = null, query = null, timeout = 0 } = {}) {
   const headers = { 'X-Bookboll-Hold-Token': holdToken() }
   const bearer = token !== null && token !== undefined ? token : getCustomerToken()
   if (bearer) headers.Authorization = `Bearer ${bearer}`
@@ -52,6 +52,7 @@ export async function apiFetch(path, { method = 'GET', body = null, token = null
       method,
       data: body ?? undefined,
       params: query || undefined,
+      timeout,
       headers,
       validateStatus: () => true,
     })

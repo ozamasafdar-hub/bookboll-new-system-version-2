@@ -30,7 +30,7 @@ onUnmounted(() => document.documentElement.classList.remove('cust-shell'))
   <div v-if="railwayWorkspace" class="railway-workspace-notice" role="status">Railway workspace · Shared database copy · Real payments and messages disabled</div>
   <router-view v-if="identity && publicPolicy" />
   <CustomerLayout v-else-if="!identity || cleared===identity" />
-  <PolicyAgreement v-if="identity" :identity="identity"
+  <PolicyAgreement :router="$router" v-if="identity" :identity="identity"
     :surface="isWhiteLabel?'provider_site':'marketplace'" :api="apiFetch" :locale="appLang"
     :quiet="publicPolicy" @signout="customerSignOut" @checked="cleared = $event ? null : identity" />
   <ToastHost />

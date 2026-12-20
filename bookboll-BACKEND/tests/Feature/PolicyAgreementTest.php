@@ -46,6 +46,23 @@ it('never prompts for a privacy, provider or future release and checks the next 
     $this->assertDatabaseCount('policy_agreements',1);
 });
 
+it('rechecks open sessions against effective terms without sending acceptance history', function () {
+    $check = $this->url.'?check=1';
+    $this->getJson($check)->assertOk()->assertExactJson(['success'=>true,'data'=>['pending'=>false,'policy_id'=>null]]);
+    $first = agreementRelease('customer');
+    $this->postJson($this->url,['policy_id'=>$first]+$this->payload)->assertOk();
+    $second = agreementRelease('customer',2,60);
+    $this->getJson($check)->assertExactJson(['success'=>true,'data'=>['pending'=>false,'policy_id'=>$first]]);
+    $this->travel(61)->seconds();
+    $this->getJson($check)->assertExactJson(['success'=>true,'data'=>['pending'=>true,'policy_id'=>$second]]);
+    $this->getJson('/api/customer/bookings/upcoming')->assertStatus(428)->assertJsonPath('data.version',2);
+    $this->postJson($this->action)->assertStatus(428);
+    $this->postJson($check,['policy_id'=>$first]+$this->payload)->assertStatus(409);
+    $this->assertDatabaseCount('policy_agreements',1);
+    $this->postJson($this->url,['policy_id'=>$second]+$this->payload)->assertOk()->assertJsonCount(2,'data.history');
+    $this->getJson($check)->assertExactJson(['success'=>true,'data'=>['pending'=>false,'policy_id'=>$second]]);
+});
+
 it('retains the first decision across sites, rejects stale submissions and handles skipped releases',function(){
     $this->payload['policy_id']=agreementRelease('customer');
     $this->postJson($this->url,['locale'=>'ar']+$this->payload)->assertStatus(422);
@@ -87,6 +104,13 @@ it('separates a provider business from other businesses and personal acceptance'
     $this->getJson($this->url)->assertJsonPath('data.pending',true);
     $this->actingAs($staff)->getJson($url)->assertJsonPath('data.pending',false);
     $this->actingAs($other)->getJson($url)->assertJsonPath('data.pending',true);
+    $next = agreementRelease('provider',2);
+    foreach ([$staff,$this->buyer] as $viewer) {
+        $this->actingAs($viewer)->getJson($url.'?check=1')->assertExactJson(['success'=>true,'data'=>['pending'=>true,'policy_id'=>$next]]);
+    }
+    $this->postJson('/api/admin/bookings/dashboard')->assertStatus(428);
+    $this->postJson($url,['policy_id'=>$next]+$data)->assertOk()->assertJsonCount(2,'data.history');
+    $this->actingAs($staff)->getJson($url.'?check=1')->assertJsonPath('data.pending',false);
     $this->assertDatabaseHas('policy_agreements',['business_id'=>$a->id,'user_id'=>$this->buyer->id,'role'=>'owner']);
 });
 

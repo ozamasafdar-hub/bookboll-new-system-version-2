@@ -390,7 +390,7 @@ const initials = computed(() => {
     <InputDialog />
     <CustomerDetailModal v-if="customerModalId" />
     </template>
-    <PolicyAgreement v-if="policyUser" :identity="policyUser" :api="policyApi" surface="dashboard"
+    <PolicyAgreement :router="router" v-if="policyUser" :identity="policyUser" :api="policyApi" surface="dashboard"
       :locale="appLang" @signout="handleSignOut" @checked="cleared = $event ? null : policyUser" />
   </div>
 </template>

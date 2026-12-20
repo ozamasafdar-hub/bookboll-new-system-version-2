@@ -22,7 +22,18 @@ final class PolicyAgreementController extends Controller
             ]);
             $policies->accept($request,$document,$data);
         }
-        return response()->json(['success'=>true,'data'=>$policies->status($request,$document)])
+        if ($request->isMethod('get') && $request->boolean('check')) {
+            // An open tab only needs to know whether to request the full agreement.
+            $current = $policies->current($policies->workspace($request), $document);
+            $subject = $policies->subject($request->user(), $document);
+            $status = [
+                'policy_id' => $current?->id,
+                'pending' => $current && $policies->pending($current, $subject['id']),
+            ];
+        } else {
+            $status = $policies->status($request, $document);
+        }
+        return response()->json(['success'=>true,'data'=>$status])
             ->header('Cache-Control','private, no-store');
     }
 }
