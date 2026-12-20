@@ -40,6 +40,29 @@ beforeEach(function () {
     $this->actingAs($this->owner,'sanctum');
 });
 
+it('uses the account UUID for hosts, players and class subscribers without matching a numeric prefix', function () {
+    $path = '/api/customer/agreements';
+    $other = User::factory()->create(['status'=>'active']);
+    $make = fn () => User::factory()->create(['status'=>'active',
+        'uuid'=>str_pad((string)$other->id,8,'0',STR_PAD_LEFT).substr((string)\Illuminate\Support\Str::uuid(),8)]);
+    $host = $make();
+    $player = $make();
+    $member = $make();
+    $program = ClassProgram::create(['venue_id'=>$this->venue->id,'name'=>'Policy test club']);
+    $game = \App\Models\HostedGame::create(['uuid'=>(string)\Illuminate\Support\Str::uuid(),
+        'location_id'=>$this->venue->id,'host_customer_id'=>$host->uuid,'title'=>'Policy test match','published_at'=>now()]);
+    \App\Models\GameJoinRequest::create(['uuid'=>(string)\Illuminate\Support\Str::uuid(),
+        'game_id'=>$game->id,'joiner_customer_id'=>$player->uuid]);
+    \App\Models\ClassSubscription::create(['program_id'=>$program->id,'customer_id'=>$member->uuid]);
+    localTerms($this,'customer','business',$this->business->id);
+    foreach ([$host,$player,$member] as $user) {
+        $this->actingAs($user,'sanctum')->getJson($path)->assertOk()->assertJsonPath('data.pending',true);
+    }
+    $this->actingAs($other,'sanctum')->getJson($path)->assertOk()->assertJsonPath('data.pending',false);
+    $this->postJson('/api/marketplace/programs/'.$program->uuid.'/purchase')->assertStatus(428);
+    $this->actingAs($make(),'sanctum')->postJson('/api/customer/games/'.$game->uuid.'/join')->assertStatus(428);
+});
+
 it('rehearses a fee change in isolation, then requires the actual signed update only after saving', function () {
     $this->actingAs($this->admin,'sanctum');
     $base = '/api/admin/businesses/'.$this->business->id.'/booking-fees';

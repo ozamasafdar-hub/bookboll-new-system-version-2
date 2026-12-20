@@ -88,10 +88,17 @@ final class PolicyTargets
     {
         // Use the service location, never IP, language, the city picker or a caller-supplied business.
         $venues = Booking::where('user_id',$id)->distinct()->pluck('venue_id');
-        $programs = ClassSubscription::where('customer_id',$id)->pluck('program_id')
-            ->merge(MembershipCollection::where('customer_id',$id)->pluck('program_id'));
-        $games = HostedGame::where(fn ($q) => $q->where('host_customer_id',$id)
-            ->orWhereIn('id',GameJoinRequest::where('joiner_customer_id',$id)->select('game_id')))->get();
+        // Booking and collection rows use numeric IDs. Older subscriptions,
+        // hosted games and joins use account UUIDs, including numeric prefixes.
+        $uuid = $request->user('sanctum')?->uuid;
+        $programs = MembershipCollection::where('customer_id',$id)->pluck('program_id');
+        $games = collect();
+        if ($uuid) {
+            $programs = $programs->merge(ClassSubscription::where('customer_id',$uuid)->pluck('program_id'));
+            $games = HostedGame::where(fn ($q) => $q->where('host_customer_id',$uuid)
+                ->orWhereIn('id',GameJoinRequest::where('joiner_customer_id',$uuid)->select('game_id')))
+                ->get(['location_id','country_id','city_id']);
+        }
         $matches = [];
         self::locations($matches,$venues,$programs,$games);
 
