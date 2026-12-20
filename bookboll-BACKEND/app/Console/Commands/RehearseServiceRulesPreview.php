@@ -27,6 +27,7 @@ final class RehearseServiceRulesPreview extends Command
     private const HISTORY = [
         'bookings' => 'total_price currency status payment_method payment_status commission_effective_pct commission_fee_minor commission_currency payment_breakdown financial_context creation_context',
         'membership_collections' => 'amount_minor currency status terms',
+        'provider_member_payments' => 'charge_id member_id amount method platform_fee_minor collection_reference',
         'hosted_games' => 'status price_per_person payment_mode payment_policy game_date start_time',
         'game_join_requests' => 'game_id payment_id payment_status payment_snapshot refund_state',
         'payments' => 'source_type type status amount currency financial_context payment_refund_id',
@@ -77,7 +78,7 @@ final class RehearseServiceRulesPreview extends Command
             $archive[$table] = $source->table($table)->orderBy('id')->get()->map(fn ($row) => (array)$row)->all();
         }
         $history = [];
-        $gaps = ['online_bookings'=>0, 'missing_window'=>0, 'missing_zone'=>0, 'fee_review'=>0,
+        $gaps = ['online_bookings'=>0, 'missing_window'=>0, 'missing_zone'=>0, 'fee_review'=>0, 'open_missing_cutoff'=>0,
             'paid_memberships'=>0, 'missing_membership_rate'=>0, 'missing_membership_zone'=>0,
             'event_payments'=>0, 'missing_event_times'=>0, 'missing_event_fee'=>0];
         foreach (self::HISTORY as $table => $fields) {
@@ -157,7 +158,12 @@ final class RehearseServiceRulesPreview extends Command
             $policy = $booking->creation_context['refundable_window'] ?? [];
             $terms = $booking->financial_context['service_terms'] ?? [];
             if (($policy['hours'] ?? $terms['values']['cancellation_hours'] ?? null) === null) ++$gaps['missing_window'];
-            if (empty($policy['timezone'] ?? $terms['timezone'] ?? null)) ++$gaps['missing_zone'];
+            $missingZone = empty($policy['timezone'] ?? $terms['timezone'] ?? null);
+            if ($missingZone) ++$gaps['missing_zone'];
+            if (in_array($row->status, ['pending','confirmed'], true)
+                && ($missingZone || !isset($policy['hours']) && !isset($terms['values']['cancellation_hours']))) {
+                ++$gaps['open_missing_cutoff'];
+            }
             try {
                 RecordedBookingFee::rate($booking);
             } catch (HttpExceptionInterface $error) {
@@ -182,7 +188,10 @@ final class RehearseServiceRulesPreview extends Command
     public function reconcile(): array
     {
         $issues = [];
-        $splits = \App\Support\StoredPaymentAllocationCheck::inspect(function (string $kind) use (&$issues) {
+        $examples = [];
+        $splits = \App\Support\StoredPaymentAllocationCheck::inspect(function (string $kind, int $payment) use (&$issues, &$examples) {
+            // Only the internal payment key, never a customer or processor identifier.
+            if (count($examples) < 10) $examples[$payment] = $kind;
             $issues[$kind] = ($issues[$kind] ?? 0) + 1;
         });
         $report = app(CustomerCreditPoolReport::class)->show([], new User);
@@ -203,6 +212,7 @@ final class RehearseServiceRulesPreview extends Command
             'review_required'=>(bool)array_filter($checks),
             'receipts_checked'=>$splits['checked_receipts'],
             'receipt_issues'=>$issues,
+            'review_payments'=>$examples,
             'protected_aud_minor'=>$pool['protected_minor'],
             'pending_refunds_aud_minor'=>$review['pending_refund_minor'],
             'provider_transfers_aud_minor'=>$review['provider_held_minor'],

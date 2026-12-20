@@ -26,8 +26,9 @@ final class StoredPaymentAllocationCheck
                     $checked++;
                     $manual = $row->creator_channel === 'admin' || $row->payment_channel === 'admin';
                     $onlineMembership = $row->source_type === 'membership' && $row->method === 'online';
+                    $membershipIssue = $onlineMembership ? self::membershipIssue($row) : null;
                     $feeValid = match (true) {
-                        $onlineMembership => self::membershipReceipts($row),
+                        $onlineMembership => $membershipIssue === null,
                         $row->payment_channel === 'dashboard' && $row->method === 'online' => self::dashboardCollection($row),
                         default => !$manual || (int)$row->platform_minor === 0,
                     };
@@ -39,10 +40,10 @@ final class StoredPaymentAllocationCheck
                         $invalid++;
                         if ($onInvalid) $onInvalid(match (true) {
                             !$conserved => 'amount_currency_or_bucket',
-                            $onlineMembership => 'membership_receipt',
+                            $onlineMembership => $membershipIssue,
                             $row->payment_channel === 'dashboard' && $row->method === 'online' => 'collection_receipt',
                             default => 'manual_platform_share',
-                        });
+                        }, (int)$row->payment_id);
                     }
                 }
             });
@@ -66,32 +67,32 @@ final class StoredPaymentAllocationCheck
     }
 
     /** Verify all linked Stripe and credit receipts by period, including split tender. */
-    private static function membershipReceipts(object $row): bool
+    private static function membershipIssue(object $row): ?string
     {
         $context = json_decode($row->financial_context ?? '[]', true);
         $creditId = $context['booking_credit_tender_id'] ?? null;
         $creditOnly = (int)$row->allocated_minor === 0;
         if ($creditOnly && (!$creditId || $row->status !== 'cancelled' || $row->processor_charge
-            || $row->payment_intent_id || (int)$row->platform_minor !== 0)) return false;
+            || $row->payment_intent_id || (int)$row->platform_minor !== 0)) return 'membership_credit_only';
         $orders = DB::table('membership_collections')->where('payment_id', $creditOnly ? $creditId : $row->receipt_id)->get();
-        if (count($orders) !== 1) return false;
+        if (count($orders) !== 1) return 'membership_order_count';
         $order = $orders->first();
         if (!$order->member_id || (!$creditOnly && !$order->stripe_charge) || $order->stripe_charge !== $row->processor_charge
-            || $order->currency !== $row->currency) return false;
+            || $order->currency !== $row->currency) return 'membership_order_reference';
         // Earlier single-period receipts predate the nullable terms snapshot.
         $terms = $order->terms === null ? [] : json_decode($order->terms, true);
-        if (!is_array($terms)) return false;
+        if (!is_array($terms)) return 'membership_order_terms';
         $credit = (int)($terms['credit']['native_minor'] ?? 0);
         $gross = (int)$order->amount_minor;
-        if ($gross <= 0 || $credit < 0 || $gross - $credit !== (int)$row->allocated_minor) return false;
+        if ($gross <= 0 || $credit < 0 || $gross - $credit !== (int)$row->allocated_minor) return 'membership_order_total';
         $tender = null;
         if ($credit || $creditId) {
             if (!$credit || !$creditId || ($terms['credit']['payment_id'] ?? null) !== $creditId
-                || ($terms['credit']['cash_payment_id'] ?? null) !== $row->receipt_id) return false;
+                || ($terms['credit']['cash_payment_id'] ?? null) !== $row->receipt_id) return 'membership_credit_link';
             $tender = DB::table('payments')->where('id', $creditId)->where('method','account_credit')
                 ->where('source_type','membership')->where('user_id',$row->user_id)->where('currency',$row->currency)->first();
             if (!$tender || Money::toMinor($tender->amount, $row->currency) !== $credit
-                || !in_array($tender->status, ['paid','refunded'], true)) return false;
+                || !in_array($tender->status, ['paid','refunded'], true)) return 'membership_credit_amount';
         }
 
         $periods = $terms['allocations'] ?? [['charge_id'=>$order->charge_id,'amount_minor'=>$gross]];
@@ -100,14 +101,14 @@ final class StoredPaymentAllocationCheck
         foreach ($periods as $period) {
             $amount = (int)$period['amount_minor'];
             $id = $period['charge_id'];
-            if (!$id || $amount <= 0 || isset($expected[$id])) return false;
+            if (!$id || $amount <= 0 || isset($expected[$id])) return 'membership_period_key';
             $through += $amount;
             $currentCredit = intdiv($credit * $through, $gross);
             $part = $currentCredit - $previousCredit;
             $expected[$id] = array_filter(['stripe'=>$amount - $part, 'account_credit'=>$part]);
             $previousCredit = $currentCredit;
         }
-        if ($through !== $gross) return false;
+        if ($through !== $gross) return 'membership_period_total';
         $receipts = DB::table('provider_member_payments')
             ->where(fn ($q) => $q->where('request_id', $order->reference)->orWhere('collection_reference', $order->reference))->get();
         $fee = 0;
@@ -116,14 +117,15 @@ final class StoredPaymentAllocationCheck
             $method = $receipt->method;
             if ($receipt->member_id != $order->member_id || !isset($expected[$id][$method])
                 || ($receipt->collection_reference && $receipt->collection_reference !== $order->reference)
-                || Money::toMinor($receipt->amount, $row->currency) !== $expected[$id][$method]) return false;
+                || Money::toMinor($receipt->amount, $row->currency) !== $expected[$id][$method]) return 'membership_period_receipt';
             if ($method === 'stripe') {
-                if ($receipt->reference !== $order->stripe_charge || $receipt->platform_fee_minor === null || $receipt->platform_fee_minor < 0) return false;
+                if ($receipt->reference !== $order->stripe_charge || $receipt->platform_fee_minor === null || $receipt->platform_fee_minor < 0) return 'membership_card_receipt';
                 $fee += (int)$receipt->platform_fee_minor;
             }
-            if ($method === 'account_credit' && (!$tender || $receipt->reference !== $tender->payment_id)) return false;
+            if ($method === 'account_credit' && (!$tender || $receipt->reference !== $tender->payment_id)) return 'membership_credit_receipt';
             unset($expected[$id][$method]);
         }
-        return !array_filter($expected) && $fee === (int)$row->platform_minor;
+        if (array_filter($expected)) return 'membership_missing_receipt';
+        return $fee === (int)$row->platform_minor ? null : 'membership_fee';
     }
 }
