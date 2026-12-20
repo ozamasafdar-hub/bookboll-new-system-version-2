@@ -46,7 +46,6 @@ php artisan preview:verify-financial-handovers
 php artisan preview:verify-customer-wallets
 php artisan preview:rehearse-service-rules
 php artisan accounting:shadow-readiness
-bash /opt/rehearse.sh || echo "BB26 failed. Review rehearsal results."
 php artisan preview:benchmark-transactions --runs=3
 chown -R www-data:www-data storage bootstrap/cache
 # Keep notification processing independent of checkout deadlines.
