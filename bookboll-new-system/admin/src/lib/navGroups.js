@@ -33,21 +33,13 @@ export const NAV_GROUPS = [
     items: [
       { path: '/subscriptions', label: 'Member register', icon: UsersRound, desc: 'Member access, payments and attendance' },
       { path: '/membership-calendar', label: 'Class calendar', icon: CalendarDays, desc: 'Scheduled classes and attendance registers' },
-      { path: '/listings', query: { type: 'membership' }, label: 'Membership listings', icon: GraduationCap, desc: 'Membership plans and class schedules' },
     ]},
   { key: 'listings', label: 'Listings', icon: Building2, items: [
     { path: '/listings', query: { type: 'venue' }, label: 'Venue booking listings', icon: Building2, desc: 'Bookable spaces, hours and prices' },
     { path: '/listings', query: { type: 'membership' }, label: 'Membership listings', icon: GraduationCap, desc: 'Membership plans and class schedules' },
   ] },
   { key: 'special-days', label: 'Schedule exceptions', icon: CalendarDays, to: '/special-days' },
-  { key: 'customers', label: 'Customers', icon: Users,
-    blurb: 'The people who book with you and join your programs — profiles, contact details and booking history.',
-    tips: [
-      'A customer’s profile keeps their full booking and payment history.',
-    ],
-    items: [
-    { path: '/customers', label: 'All customers', icon: Users, desc: 'Profiles, history & contact details' },
-  ]},
+  { key: 'customers', label: 'Customers', icon: Users, to: '/customers' },
   { key: 'money', label: 'Payments', icon: Wallet,
     blurb: 'Booking payments, business earnings and bank payouts.',
     tips: [

@@ -2,12 +2,11 @@
 import { ReceiptText } from 'lucide-vue-next'
 import ProviderTaxSettings from '../components/ProviderTaxSettings.vue'
 import { ref, computed, onMounted } from 'vue'
-import { Settings as SettingsIcon, Shield, DollarSign, Globe as Globe2, Mail, Building2, User, AlertTriangle, Info, Check, Crown, Gift } from 'lucide-vue-next'
+import { Shield, Globe as Globe2, Building2, User, AlertTriangle, Info, Check, Crown, Gift } from 'lucide-vue-next'
 import { pushToast } from '../lib/toast.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { changeOwnPassword, authError } from '../lib/auth.js'
-import { fetchSettings, updateSettings } from '../lib/settings.js'
-import { useRouter } from 'vue-router'
+import { PLATFORM_ROLES } from '../lib/permissions.js'
 import FeatureSearch from '../components/FeatureSearch.vue'
 import BusinessPhoneInput from '../components/BusinessPhoneInput.vue'
 import { askConfirm } from '../lib/confirm.js'
@@ -17,67 +16,8 @@ import {
   PREMIUM_YEARLY_TOTAL,
 } from '../lib/premium.js'
 
-const router = useRouter()
-const { isSuperAdmin, isCountryAdmin, currentUser } = useCurrentUser()
-
-const isAdminView = computed(() => isSuperAdmin.value || isCountryAdmin.value)
-
-const tab = ref('platform')
-const loading = ref(false)
-
-const platform = ref({ name: 'Bookboll', tagline: 'Book your game', currency: '' })
-
-const settingsReady = ref(false)
-const platformSaving = ref(false)
-const platformSaved = ref(false)
-
-function applySettingsMap(map) {
-  const s = map || {}
-  platform.value = {
-    name: s.platform_name || platform.value.name,
-    tagline: s.platform_tagline || platform.value.tagline,
-    currency: s.platform_default_currency || platform.value.currency,
-  }
-}
-
-async function loadAdminSettings() {
-  loading.value = true
-  const res = await fetchSettings()
-  loading.value = false
-  if (!res.success) {
-    pushToast(res.message || 'Could not load settings.', 'error')
-    return
-  }
-  applySettingsMap(res.data?.settings || {})
-  settingsReady.value = true
-}
-
-function platformRows() {
-  return [
-    { key: 'platform_name', value: String(platform.value.name || '').trim() || 'Bookboll' },
-    { key: 'platform_tagline', value: String(platform.value.tagline || '').trim() },
-    { key: 'platform_default_currency', value: String(platform.value.currency || '').trim().toUpperCase() },
-  ]
-}
-
-async function saveRows(rows) {
-  const res = await updateSettings(rows)
-  if (!res.success) {
-    pushToast(res.message || 'Could not save settings.', 'error')
-    return false
-  }
-  return true
-}
-
-async function savePlatform() {
-  platformSaving.value = true
-  const ok = await saveRows(platformRows())
-  platformSaving.value = false
-  if (!ok) return
-  platformSaved.value = true
-  pushToast('Platform settings saved', 'success')
-  setTimeout(() => { platformSaved.value = false }, 2500)
-}
+const { role, currentUser } = useCurrentUser()
+const isAdminView = computed(() => PLATFORM_ROLES.includes(role.value) || role.value === 'country_admin')
 
 // ── Provider admin state ──────────────────────────────────────
 // Plan & billing — a real Stripe subscription, so this panel shows what is actually
@@ -183,9 +123,9 @@ async function saveProviderSection() {
 }
 
 onMounted(async () => {
+  if (isAdminView.value) return
   ensurePlan()
-  if (isAdminView.value) await loadAdminSettings()
-  else await loadProvider()
+  await loadProvider()
 })
 
 // ── Change password (Laravel /change-password) ────────────────
@@ -213,96 +153,30 @@ async function changePassword() {
 
     <!-- ── Super / Country Admin Settings ── -->
     <template v-if="isAdminView">
-      <div class="page-header">
-        <div>
-          <h1 class="page-title">Settings</h1>
-          <div class="page-subtitle">Platform-wide configuration and preferences</div>
-        </div>
-      </div>
-
-      <FeatureSearch />
-
-      <div class="grid" style="grid-template-columns: 240px 1fr;">
-        <div class="card" style="padding: 12px;">
-          <div class="set-nav">
-            <button type="button" class="set-item" :class="{active: tab==='platform'}" @click="tab='platform'"><SettingsIcon :size="16" />Platform</button>
-            <button type="button" class="set-item" :class="{active: tab==='commission'}" @click="tab='commission'"><DollarSign :size="16" />Commission</button>
-            <button type="button" class="set-item" :class="{active: tab==='security'}" @click="tab='security'"><Shield :size="16" />Security</button>
-            <button type="button" class="set-item" :class="{active: tab==='email'}" @click="tab='email'"><Mail :size="16" />Email Templates</button>
-            <button type="button" class="set-item" :class="{active: tab==='regional'}" @click="tab='regional'"><Globe2 :size="16" />Regional</button>
+      <div class="page-header"><h1 class="page-title">Account security</h1></div>
+      <section class="card account-security">
+        <p class="muted">Signed in as {{ currentUser?.email }}</p>
+        <div class="policy-card">
+          <div class="policy-card-title"><Shield :size="14" /> Change my password</div>
+          <div class="form-group" style="margin-top:12px;">
+            <label class="form-label" for="account-pwCurrent">Current password</label>
+            <input id="account-pwCurrent" type="password" v-model="pwCurrent" autocomplete="current-password" placeholder="Your current password" style="max-width:340px;" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="account-pwNew">New password</label>
+            <input id="account-pwNew" type="password" v-model="pwNew" autocomplete="new-password" placeholder="At least 10 characters" style="max-width:340px;" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="account-pwConfirm">Repeat new password</label>
+            <input id="account-pwConfirm" type="password" v-model="pwConfirm" autocomplete="new-password" placeholder="Same password again" style="max-width:340px;" />
+          </div>
+          <button class="btn btn-primary" :disabled="pwSaving || !pwNew || !pwCurrent" @click="changePassword">{{ pwSaving ? 'Changing…' : 'Change password' }}</button>
+          <div class="policy-info-box" style="margin-top:12px;">
+            <Info :size="13" />
+            <span>Takes effect immediately — you stay signed in here, and the <strong>new</strong> password is required from your next sign-in on any device.</span>
           </div>
         </div>
-
-        <div class="card" style="padding: 28px;">
-          <div v-if="tab==='platform'">
-            <h3>Platform Settings</h3>
-            <p v-if="loading" class="muted">Loading…</p>
-            <template v-else>
-              <div class="form-group"><label class="form-label">Platform Name</label><input v-model="platform.name" /></div>
-              <div class="form-group"><label class="form-label">Tagline</label><input v-model="platform.tagline" /></div>
-              <div class="form-group"><label class="form-label">Default Currency</label><input v-model="platform.currency" /></div>
-              <div style="display:flex; align-items:center; gap:12px; margin-top:8px;">
-                <button class="btn btn-primary" :disabled="!settingsReady || platformSaving" @click="savePlatform">
-                  {{ platformSaving ? 'Saving…' : 'Save Platform' }}
-                </button>
-                <span v-if="platformSaved" style="display:flex;align-items:center;gap:5px;color:var(--primary);font-size:13px;font-weight:600;">
-                  <Check :size="14" /> Saved
-                </span>
-              </div>
-            </template>
-          </div>
-          <div v-if="tab==='commission'">
-            <h3>Commission Configuration</h3>
-            <p class="muted">These are the standard booking commission rates. Bookboll keeps the online deposit fee, or deducts commission from a full online payment. Own-website bookings use one rate on every plan, set for the venue’s city, country or global defaults. Connecting payouts does not waive commission.</p>
-
-            <div class="info-banner" style="margin-bottom:20px;">
-              <Info :size="16" />
-              <div>
-                <strong>Rates are managed per country.</strong> Go to
-                <button class="inline-link" @click="router.push('/countries')">Countries &amp; Cities</button>
-                to set online fees for bookings and memberships by country or city. Businesses, venues and listings can have their own rates.
-              </div>
-            </div>
-
-            <div class="policy-card">
-              <div class="policy-card-title"><DollarSign :size="14" /> How the deposit works</div>
-              <ul class="policy-list">
-                <li><strong>Provider listings:</strong> Checkout shows the deposit and remaining balance for the selected listing. The online deposit counts towards the booking price.</li>
-                <li><strong>Bookboll-owned listings:</strong> Checkout uses the payment options available for the listing.</li>
-                <li>Commission changes only affect future bookings. Historical bookings retain the rate at time of creation.</li>
-              </ul>
-            </div>
-          </div>
-
-          <div v-if="tab==='security'">
-            <h3>Security</h3>
-            <p class="muted">Change the password for the account you're signed in with ({{ currentUser?.email }}).</p>
-
-            <div class="policy-card">
-              <div class="policy-card-title"><Shield :size="14" /> Change my password</div>
-              <div class="form-group" style="margin-top:12px;">
-                <label class="form-label">Current password</label>
-                <input type="password" v-model="pwCurrent" autocomplete="current-password" placeholder="Your current password" style="max-width:340px;" />
-              </div>
-              <div class="form-group">
-                <label class="form-label">New password</label>
-                <input type="password" v-model="pwNew" autocomplete="new-password" placeholder="At least 10 characters" style="max-width:340px;" />
-              </div>
-              <div class="form-group">
-                <label class="form-label">Repeat new password</label>
-                <input type="password" v-model="pwConfirm" autocomplete="new-password" placeholder="Same password again" style="max-width:340px;" />
-              </div>
-              <button class="btn btn-primary" :disabled="pwSaving || !pwNew || !pwCurrent" @click="changePassword">{{ pwSaving ? 'Changing…' : 'Change password' }}</button>
-              <div class="policy-info-box" style="margin-top:12px;">
-                <Info :size="13" />
-                <span>Takes effect immediately — you stay signed in here, and the <strong>new</strong> password is required from your next sign-in on any device.</span>
-              </div>
-            </div>
-          </div>
-          <div v-if="tab==='email'"><h3>Email Templates</h3><p class="muted">Customize booking confirmations, receipts and reminders.</p></div>
-          <div v-if="tab==='regional'"><h3>Regional</h3><p class="muted">Tax rates, timezones and language preferences per country.</p></div>
-        </div>
-      </div>
+      </section>
     </template>
 
     <!-- ── Provider Admin Settings ── -->
@@ -470,6 +344,9 @@ async function changePassword() {
 </template>
 
 <style scoped>
+.account-security { max-width: 640px; }
+.account-security input { width: 100%; box-sizing: border-box; }
+.account-security .muted { overflow-wrap: anywhere; }
 .provider-settings { grid-template-columns: 240px minmax(0,1fr); align-items: start; }
 .provider-content { min-width: 0; padding: 28px; }
 @media (max-width: 900px) {

@@ -116,14 +116,17 @@ async function removeDomain() {
     <div class="page-header">
       <div>
         <h1 class="page-title">Custom domain</h1>
-        <div class="page-subtitle">Put your website on your own address instead of a Bookboll one.</div>
+        <div class="page-subtitle">{{ ownerId ? 'Use your own address for your booking website.' : 'Marketplace website' }}</div>
       </div>
       <router-link to="/brand" class="btn btn-secondary btn-sm"><ArrowLeft :size="14" /> Back to Site Editor</router-link>
     </div>
 
     <div v-if="!ownerId" class="wd-empty">
       <Globe2 :size="30" />
-      <p>Custom domains belong to a provider business — switch to a provider with the role switcher.</p>
+      <h2>Connect a marketplace domain</h2>
+      <p>Open the marketplace service in Railway. In Settings, choose Networking, then Custom Domain.</p>
+      <p>Add the DNS records Railway provides at your domain registrar, then check verification in Railway.</p>
+      <a href="https://railway.com/dashboard" target="_blank" rel="noopener noreferrer" class="btn btn-primary"><Link2 :size="16" /> Open Railway</a>
     </div>
     <div v-else-if="loading" class="wd-empty"><Loader :size="20" class="spin" /> Loading…</div>
 

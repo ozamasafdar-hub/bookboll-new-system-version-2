@@ -114,7 +114,7 @@ async function toggleWhitelabel() {
   toast.success(next ? 'Bookboll badge hidden — only the small footer credit remains.' : 'Bookboll badge is showing again.')
 }
 const username = ref('')
-const previewDevice = ref('desktop')   // 'desktop' | 'mobile'
+const previewDevice = ref(typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches ? 'mobile' : 'desktop')
 const iframeKey = ref(0)               // bump to reload the preview iframe
 const dashboardNavigation = inject('dashboardNavigation', null)
 const panelScroll = ref(null)
@@ -552,19 +552,22 @@ const pageDraftBackup = ref(null)
 watch(pageModal, key => { if (key) pageDraftBackup.value = JSON.parse(JSON.stringify(pages.value[key])) })
 function cancelPageEdit() { if (pageModal.value && pageDraftBackup.value) pages.value[pageModal.value] = pageDraftBackup.value; pageModal.value = '' }
 const previewFrame = ref(null), previewStage = ref(null)
-const previewScale = ref(.6), previewHeight = ref(800)
+const previewScale = ref(0), previewHeight = ref(800)
 const viewportWidth = computed(() => previewDevice.value === 'mobile' ? 390 : 1120)
 function sizePreview() {
   if (!previewStage.value) return
-  previewScale.value = Math.min(1, Math.max(.2, (previewStage.value.clientWidth - 40) / viewportWidth.value))
-  previewHeight.value = Math.max(500, (previewStage.value.clientHeight - 40) / previewScale.value)
+  const width = previewStage.value.clientWidth - 40
+  const height = previewStage.value.clientHeight - 40
+  if (width <= 0 || height <= 0) return
+  previewScale.value = Math.min(1, width / viewportWidth.value)
+  previewHeight.value = Math.floor(height / previewScale.value)
 }
 let previewObserver, draftTimer
 function observePreview() {
   previewObserver?.disconnect()
   if (previewStage.value) { previewObserver = new ResizeObserver(sizePreview); previewObserver.observe(previewStage.value); sizePreview() }
 }
-watch(previewDevice, () => nextTick(sizePreview))
+watch(previewDevice, sizePreview)
 function sendDraft() {
   if (loading.value || !validColours.value || !previewFrame.value?.contentWindow) return
   previewFrame.value.contentWindow.postMessage(JSON.parse(JSON.stringify({
@@ -611,7 +614,7 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
             <div class="se-row"><h2>{{ isPlatformMode ? 'Marketplace website' : 'Business website' }}</h2><span class="se-status" :class="{live: isPlatformMode || f.brand_enabled}"><i />{{ isPlatformMode || f.brand_enabled ? 'Live' : 'Unpublished' }}</span></div>
             <p>Your colours, photos and content. Preview every change before saving.</p>
             <div class="se-address"><Globe2 :size="15" /><span>{{ websiteAddress }}</span><button class="wl-icon-btn" aria-label="Copy website address" title="Copy link" @click="copyLink"><Copy :size="16" /></button><a class="wl-icon-btn" :href="websiteUrl" target="_blank" rel="noopener noreferrer" aria-label="Open website in a new tab" title="Open site"><ExternalLink :size="16" /></a></div>
-            <router-link v-if="!isPlatformMode" to="/website-domain" class="wl-btn wl-btn-soft se-wide"><Link2 :size="15" /> Connect your domain <ArrowRight :size="14" /></router-link>
+            <router-link to="/website-domain" class="wl-btn wl-btn-blue se-wide"><Link2 :size="15" /> {{ !isPlatformMode && f.brand_custom_domain ? 'Manage custom domain' : 'Connect custom domain' }} <ArrowRight :size="14" /></router-link>
           </section>
 
           <section class="wl-card se-appearance">
@@ -640,7 +643,7 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
           </section>
 
           <section class="wl-card">
-            <h2>Website identity</h2><label class="wl-field"><span class="wl-label">Website name</span><input class="wl-input" v-model="f.brand_name" maxlength="160" /></label><label class="wl-field"><span class="wl-label">Tagline</span><textarea class="wl-input" rows="2" v-model="f.brand_tagline" maxlength="500" /></label>
+            <h2>Website identity</h2><label class="wl-field"><span class="wl-label">Website name</span><input class="wl-input" v-model="f.brand_name" maxlength="160" /></label><label class="wl-field"><span class="wl-label">Tagline</span><textarea class="wl-input" rows="2" v-model="f.brand_tagline" maxlength="500" /><small v-if="isPlatformMode">Used as your search description when the SEO description is blank.</small></label>
           </section>
 
           <section data-editor-section="images" class="wl-card">
@@ -650,7 +653,7 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
                 <div v-if="!isPlatformMode"><h3>Welcome banner</h3><button class="se-image-upload banner" :disabled="heroBgUploading" @click="heroBgInput?.click()"><img v-if="pages.home.hero_image" :src="pages.home.hero_image" alt="Welcome banner" /><ImageIcon v-else :size="25" /><span>{{ heroBgUploading ? 'Uploading…' : pages.home.hero_image ? 'Replace banner' : 'Add banner' }}</span></button><button v-if="pages.home.hero_image" class="se-text-btn" @click="removeHeroBg">Remove</button></div></div>
               <input ref="logoInput" type="file" accept="image/*" hidden @change="onLogoPick" /><input ref="heroBgInput" type="file" accept="image/*" hidden @change="onHeroBgPick" />
               <p>Images go live when you save changes.</p>
-              <router-link to="/banners" class="wl-btn wl-btn-soft se-wide"><Images :size="15" /> Manage additional banners <ArrowRight :size="14" /></router-link>
+              <router-link to="/banners" class="wl-btn wl-btn-blue se-wide"><Images :size="15" /> Manage additional banners <ArrowRight :size="14" /></router-link>
             </div>
           </section>
 
@@ -759,8 +762,8 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
         </div>
       </aside>
       <section class="se-preview" aria-label="Website preview">
-        <header class="se-preview-toolbar"><span class="se-preview-label"><i /> Live preview</span><div class="se-device-switch"><button :class="{active: previewDevice === 'desktop'}" :aria-pressed="previewDevice === 'desktop'" @click="previewDevice = 'desktop'"><Monitor :size="16" /><span>Desktop</span></button><button :class="{active: previewDevice === 'mobile'}" :aria-pressed="previewDevice === 'mobile'" @click="previewDevice = 'mobile'"><Smartphone :size="16" /><span>Mobile</span></button></div><button class="se-refresh" @click="reloadPreview" aria-label="Refresh preview"><RefreshCw :size="16" /></button></header>
-        <div ref="previewStage" class="se-preview-stage"><div class="se-frame-wrap" :class="previewDevice" :style="{width: viewportWidth * previewScale + 'px', height: previewHeight * previewScale + 'px'}"><iframe ref="previewFrame" :key="iframeKey" :src="iframeSrc" @load="sendDraft" title="Website live preview" :style="{width: viewportWidth + 'px', height: previewHeight + 'px', transform: 'scale(' + previewScale + ')'}"></iframe></div></div>
+        <header class="se-preview-toolbar"><span class="se-preview-label"><i /> Live preview</span><div class="se-device-switch"><button aria-label="Desktop" :class="{active: previewDevice === 'desktop'}" :aria-pressed="previewDevice === 'desktop'" @click="previewDevice = 'desktop'"><Monitor :size="16" /><span>Desktop</span></button><button aria-label="Mobile" :class="{active: previewDevice === 'mobile'}" :aria-pressed="previewDevice === 'mobile'" @click="previewDevice = 'mobile'"><Smartphone :size="16" /><span>Mobile</span></button></div><button class="se-refresh" @click="reloadPreview" aria-label="Refresh preview"><RefreshCw :size="16" /></button></header>
+        <div ref="previewStage" class="se-preview-stage"><div v-if="previewScale" class="se-frame-wrap" :class="previewDevice" :style="{width: viewportWidth * previewScale + 'px', height: previewHeight * previewScale + 'px'}"><iframe ref="previewFrame" :key="iframeKey" :src="iframeSrc" @load="sendDraft" title="Website live preview" :style="{width: viewportWidth + 'px', height: previewHeight + 'px', transform: 'scale(' + previewScale + ')'}"></iframe></div></div>
         <footer class="se-preview-footer">Preview of your {{ dirty ? 'unsaved changes' : 'saved website' }} <span>·</span> {{ !isPlatformMode && !f.brand_enabled ? 'Publish when you’re ready' : 'Save changes to update your website' }}</footer>
       </section>
     </div>
@@ -1194,6 +1197,8 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
 .se-card-part { padding-top:20px; }.se-card-part + .se-card-part { margin-top:22px; border-top:1px solid #e7edf3; }
 .se-status { display:inline-flex; gap:5px; align-items:center; padding:5px 8px; border-radius:7px; font-size:10px; background:#f1f4f7; color:#607589; }.se-status.live { background:#e9f7ef; color:#216446; }.se-status i,.se-preview-label i { height:6px; width:6px; border-radius:50%; background:currentColor; }
 .se-address { display:flex; gap:8px; align-items:center; background:#f4f7fa; border:1px solid #e7edf3; padding:10px; border-radius:8px; color:#386377; font-size:12px; margin:14px 0 10px; }.se-address span { flex:1; overflow-wrap:anywhere; min-width:0; }
+.website-page .wl-btn-blue { background:#eaf1ff; color:#1648ba; border:1px solid #b9d2ff; min-height:40px; margin-top:10px; box-sizing:border-box; }
+.website-page .wl-btn-blue:hover { background:#dce9ff; border-color:currentColor; }
 .se-wide { width:100%; justify-content:center; }.se-theme-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
 .se-theme { text-align:left; border:1px solid #dce5ed; border-radius:12px; padding:9px; background:#fff; cursor:pointer; color:#172a38; display:flex; flex-direction:column; gap:8px; }
 .se-theme.selected { border-color:#087f8c; box-shadow:0 0 0 1px #087f8c; background:#f2fafb; }.se-theme:hover { border-color:#087f8c; }
@@ -1218,7 +1223,7 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
 .se-preview-toolbar { display:flex; align-items:center; gap:10px; padding:15px 18px; border-bottom:1px solid #354355; color:#dce6f3; min-height:77px; }
 .se-preview-label { display:flex; align-items:center; gap:8px; margin-right:auto; font-size:12px; font-weight:600; }.se-preview-label i { background:#60d8dd; }
 .se-device-switch { display:flex; gap:3px; border:1px solid #4c5e75; border-radius:10px; padding:3px; background:#1e2b3d; }.se-device-switch button,.se-refresh { display:flex; align-items:center; justify-content:center; gap:7px; padding:9px 10px; border:1px solid transparent; border-radius:7px; background:transparent; color:#cbd6e4; font-size:11px; cursor:pointer; }.se-device-switch button.active { background:#35475c; color:#fff; border-color:#6a7e98; }.se-refresh { border-color:#4c5e75; }
-.se-preview-stage { flex:1; min-height:0; overflow:auto; display:flex; align-items:flex-start; justify-content:center; padding:20px; background-image:radial-gradient(#59677a55 .65px, transparent .65px); background-size:18px 18px; }
+.se-preview-stage { flex:1; min-height:0; overflow:hidden; display:flex; align-items:flex-start; justify-content:center; padding:20px; background-image:radial-gradient(#59677a55 .65px, transparent .65px); background-size:18px 18px; }
 .se-frame-wrap { flex:none; position:relative; background:#fff; border-radius:13px; overflow:hidden; box-shadow:0 16px 50px #0004; }.se-frame-wrap.mobile { border-radius:24px; box-shadow:0 0 0 5px #465469,0 16px 50px #0004; }.se-frame-wrap iframe { position:absolute; left:0; top:0; transform-origin:top left; border:0; background:#fff; }
 .se-preview-footer { padding:11px; text-align:center; color:#b2c2d5; font-size:10px; border-top:1px solid #354355; }.se-preview-footer span { padding:0 6px; }
 .se-loading { padding:70px 20px; display:flex; gap:12px; justify-content:center; color:#607589; }

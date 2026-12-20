@@ -10,7 +10,7 @@ import { bannerLink, bannerButtonText, hasButton, applyTokens, bannerButtons, ba
 import { businessHomeUrl } from '../../lib/crossApp.js'
 import { sanitizeHtml } from '../../lib/blog.js'
 import { selectedCountry, customer, isCustomer } from '../../lib/customerSession.js'
-import { activeBrand, platformBrand } from '../../lib/brand.js'
+import { activeBrand, platformBrand, isEditorFrame } from '../../lib/brand.js'
 import { ArrowRight } from 'lucide-vue-next'
 
 const props = defineProps({
@@ -39,7 +39,7 @@ const subHtml = computed(() => cur.value?.subheading ? sanitizeHtml(applyTokens(
 let timer = null
 function start() {
   stop()
-  if (props.banners.length > 1 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) timer = setInterval(() => { idx.value = (idx.value + 1) % props.banners.length }, 6000)
+  if (!isEditorFrame() && props.banners.length > 1 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) timer = setInterval(() => { idx.value = (idx.value + 1) % props.banners.length }, 6000)
 }
 function stop() { if (timer) { clearInterval(timer); timer = null } }
 function go(i) { idx.value = (i + props.banners.length) % props.banners.length; start() }   // reset timer on manual nav

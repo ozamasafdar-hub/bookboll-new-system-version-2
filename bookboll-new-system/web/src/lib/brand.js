@@ -405,7 +405,7 @@ export function applySiteAppearance(background, primary, provider = false) {
 }
 // A draft only exists in the editor iframe. No mutation or credentials cross this bridge.
 function editorOrigin() { try { return new URL(adminBaseUrl()).origin } catch { return '' } }
-function isEditorFrame() {
+export function isEditorFrame() {
   return typeof window !== 'undefined' && window.parent !== window && isBrandPreview() && new URLSearchParams(window.location.search).get('editor') === '1'
 }
 function signalEditorReady() {

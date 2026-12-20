@@ -7,7 +7,7 @@ import BusinessSupportBanner from './components/BusinessSupportBanner.vue'
 import { supportSession } from './lib/businessSupport.js'
 import { ref, computed, defineAsyncComponent, onMounted, onUnmounted, nextTick, watch, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { canAccessPage } from './lib/permissions.js'
+import { canAccessPage, PLATFORM_ROLES } from './lib/permissions.js'
 import { User, Menu, X, ChevronRight, ChevronDown, LogOut, Moon, Sun } from 'lucide-vue-next'
 import { NAV_GROUPS, canShowNavItem } from './lib/navGroups.js'
 import { useCurrentUser } from './lib/currentUser.js'
@@ -164,6 +164,9 @@ const groups = computed(() =>
     .map(g=>g.items ? {...g,items:g.items.filter(i=>!['/bookboll-balance','/payout-requests'].includes(i.path) || isSuperAdmin.value || !!currentUser.value?.platform_scope_all)} : g)
     .filter(g => g.key !== 'team' || !canAccessPage('/team/businesses', role.value, currentOverrides.value))
     .map(g => g.to ? g : { ...g, items: g.items.filter(i => canShowNavItem(i.path, role.value, currentOverrides.value)) })
+    .map(g => g.key === 'settings' && (PLATFORM_ROLES.includes(role.value) || role.value === 'country_admin')
+      ? { ...g, items: g.items.map(i => i.path === '/settings' ? { ...i, label: 'Account security' } : i) }
+      : g)
     .filter(g => g.to ? canAccessPage(g.to, role.value, currentOverrides.value) : (g.items && g.items.length))
 )
 // Flat list (for the breadcrumb title) + the group the current route belongs to.

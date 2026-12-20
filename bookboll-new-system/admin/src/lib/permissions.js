@@ -217,7 +217,7 @@ export const PAGE_CAP = {
   '/brand':         [CAP.MANAGE_WEBSITE, CAP.MANAGE_PLATFORM_WEBSITE],
   '/banners':       CAP.MANAGE_WEBSITE,
   '/website-embed': CAP.MANAGE_WEBSITE,
-  '/website-domain': CAP.MANAGE_WEBSITE,
+  '/website-domain': [CAP.MANAGE_WEBSITE, CAP.MANAGE_PLATFORM_WEBSITE],
   '/tracking':      CAP.MANAGE_WEBSITE,
   '/notifications': null, // Personal alerts. Server gates each shared control.
   '/email-sender':  CAP.MANAGE_WEBSITE,   // own SMTP sending identity (manager+)
