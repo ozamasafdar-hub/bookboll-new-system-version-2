@@ -13,7 +13,7 @@
 | 5 | Member register and Payments exports | Verified on Railway preview at `32875c99` |
 | 6 | Platform policy editor | Verified on Railway preview at `7d0a28d8` |
 | 7 | Versioned agreements at sign-in | Verified on Railway preview at `a57f0305` |
-| 8 | Complete preview checks and release evidence | [Preview verified, publication on hold](ADMIN_RELEASE_CHECKS.md) |
+| 8 | Complete preview checks and release evidence | [Corrections verified on preview](ADMIN_RELEASE_CHECKS.md) |
 
 ## Batch 1 results · 19 December 2026
 
@@ -97,12 +97,12 @@ Railway preview deployed `a57f03052b23740f64aa965cb2a017323071eb68`. Production 
 
 ## Batch 8 results · 20 December 2026
 
-See the [release checklist, deployment IDs, verification matrix and rollback guidance](ADMIN_RELEASE_CHECKS.md). Preview runs `8c7e84ec1a70` for admin and API, `532e46498a29` for marketplace and `30d2cf52172f` for the business site.
+See the [release checklist, deployment IDs, verification matrix and rollback guidance](ADMIN_RELEASE_CHECKS.md). Preview runs `146f0d62fed8` for admin and API and `d70d4c0964ff` for marketplace and business.
 
 - Completed 45 Arabic policy sections. The earlier translation task is closed. Check the [English and Arabic drafts](https://bookboll-admin-preview.up.railway.app/platform-policies) before approving any wording. Saved drafts keep their own text.
 - Verified desktop, mobile, narrow screens, light and dark themes, Arabic reading direction, touch and keyboard use. Fixed provider terms dark mode, language menu contrast and timestamps in Arabic.
 - 795 frontend tests passed. All 3,302 backend cases passed across the full run and rerun of 17 affected suites. Test policy versions and associated agreements were removed. Wallet balances were unchanged.
-- **Hold publication** until the event payment wording and acceptance rules agree across both languages and all audiences. No general policy release or production change took place.
+- Corrected online event payments, host credit, explicit agreement and privacy wording in both languages, including the public pages shown before the first release. Reran 795 frontend and 82 focused backend tests. Verified the editor, public pages and isolated acceptance on preview. No general policy release or production change took place.
 
 ## Original investigation before Batch 1
 
