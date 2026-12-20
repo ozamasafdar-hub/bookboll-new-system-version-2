@@ -4,7 +4,7 @@ import { FEATURE_DESTINATIONS } from './featureSearch.js'
 // Each sidebar item has one home. A newly added group stays discoverable even
 // before a section is chosen for it.
 const sections = [
-  ['Bookings & members', ['calendar', 'bookings', 'memberships', 'customers', 'special-days'], 'blue'],
+  ['Bookings & members', ['calendar', 'bookings', 'memberships', 'customers', 'events'], 'blue'],
   ['Listings & marketing', ['listings', 'marketing'], 'violet'],
   ['Money & reports', ['analytics', 'money'], 'green'],
   ['Website', ['website'], 'orange'],
@@ -23,14 +23,13 @@ export function homeDirectory(groups, { provider, editSite, can }) {
   const byKey = new Map()
   const targets = new Map()
   for (const group of groups) {
-    if (group.key === 'home' || (group.key === 'website' && !provider && !editSite)) continue
+    if (group.key === 'home') continue
     const pages = []
     for (const item of group.items || [{ ...group, path: group.to }]) {
       if (item.path === '/brand' && !editSite) continue
       const to = item.query ? item.path + '?' + new URLSearchParams(item.query) : item.path
-      const title = item.path === '/settings' && provider ? 'Business profile' : item.label
-      const page = { to, title, icon: item.icon, description: item.desc || '', group: group.label, keywords: '' }
-      if (to === '/settings') page.keywords = provider ? 'business details' : 'login change password sign in'
+      const page = { to, title: item.label, icon: item.icon, description: item.desc || '', group: group.label, section: group.section, keywords: '' }
+      if (to === '/settings') page.keywords = provider ? 'business profile details' : 'login change password sign in'
       if (to === '/platform-policies') page.keywords = 'terms conditions agreement privacy'
       if (to === '/customer-wallets') page.keywords = 'refund credit pool'
       pages.push(page)
@@ -50,8 +49,8 @@ export function homeDirectory(groups, { provider, editSite, can }) {
   // A restricted account may have only one link in several sections.
   if (targets.size <= 12) {
     directory = [
-      { title: 'Daily tasks', color: 'blue', pages: [...targets.values()].filter(page => !['Settings', 'Admin'].includes(page.group)) },
-      { title: 'Administration', color: 'slate', pages: [...targets.values()].filter(page => ['Settings', 'Admin'].includes(page.group)) },
+      { title: 'Daily tasks', color: 'blue', pages: [...targets.values()].filter(page => page.section !== 'Administration') },
+      { title: 'Administration', color: 'slate', pages: [...targets.values()].filter(page => page.section === 'Administration') },
     ].filter(section => section.pages.length)
   }
 

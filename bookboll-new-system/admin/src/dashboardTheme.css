@@ -85,31 +85,17 @@ html.adm-shell .wa-state[data-tone=reversed], html.adm-shell .treasury-status[da
 #app .app .form-label { color: var(--text-secondary); }
 
 /* Persistent labels and click-open groups replace the tall icon rail. */
-#app .app .rail { width: 232px; padding: 26px 14px 16px; gap: 24px; align-items: stretch; background: var(--surface); }
+#app .app .rail { width: 232px; padding: 21px 12px 15px; gap: 18px; align-items: stretch; background: var(--surface); }
 #app .app .rail-home { display: flex; align-items: center; gap: 11px; padding: 0 9px; }
 #app .app .rail-brand { width: 38px; height: 38px; border-radius: 11px; margin: 0; flex-shrink: 0; }
 #app .app .rail-brand img { width: 100%; height: 100%; object-fit: contain; }
 #app .app .rail-wordmark { font-size: 20px; font-weight: 750; letter-spacing: -.5px; color: var(--text); line-height: 1.2; }
 #app .app .rail-wordmark small { display: block; font-size: 11px; letter-spacing: .1px; font-weight: 500; color: var(--text-muted); margin-top: 4px; }
-#app .app .rail-nav { display: flex; flex-direction: column; gap: 5px; align-items: stretch; }
-#app .app .rail-group { display: flex; flex-direction: column; align-items: stretch; width: 100%; }
-#app .app .rail-btn { display: flex; flex-direction: row; justify-content: flex-start; gap: 11px; width: 100%; padding: 12px; min-height: 46px; border-radius: 9px; color: var(--text-secondary); }
-#app .app .rail-btn > svg { flex-shrink: 0; }
-#app .app .rail-btn:hover { background: var(--surface-hover); color: var(--text); }
-#app .app .rail-btn.active { background: var(--primary-soft); color: var(--primary-ink); }
-#app .app .rail-btn.active::before { display: none; }
-#app .app .rail-label { font-size: 13px; text-align: start; font-weight: 550; line-height: 1.35; }
-#app .app .rail-chevron { margin-inline-start: auto; transition: transform .15s; }
-#app .app .rail-chevron.expanded { transform: rotate(180deg); }
-#app .app .rail-subnav { display: flex; flex-direction: column; gap: 2px; padding: 6px 0 6px 24px; }
-#app .app .rail-subnav a { display: flex; align-items: center; min-height: 38px; border-inline-start: 1px solid var(--border); padding: 8px 12px; font-size: 12.5px; line-height: 1.35; color: var(--text-muted); }
-#app .app .rail-subnav a:hover { color: var(--text); background: var(--surface-hover); }
-#app .app .rail-subnav a.active { border-inline-start: 2px solid var(--primary-ink); color: var(--primary-ink); font-weight: 650; }
 #app .app .rail-business { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--border); padding: 16px 5px 0; }
 #app .app .rail-business > div { min-width: 0; }
 #app .app .rail-business-avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--primary-soft); color: var(--primary-ink); font-size: 11px; font-weight: 700; flex-shrink: 0; }
 #app .app .rail-business strong { display: block; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#app .app .rail-business small { display: block; font-size: 11px; color: var(--text-muted); margin-top: 3px; }
+#app .app .rail-business small { display: block; overflow-wrap: anywhere; font-size: 11px; color: var(--text-muted); margin-top: 3px; }
 #app .app .topbar { min-height: 76px; padding: 14px 32px; gap: 14px; background: var(--surface); }
 #app .app .top-actions { gap: 10px; }
 #app .app .theme-btn { min-width: 40px; min-height: 40px; border: 1px solid var(--border); border-radius: 50%; }

@@ -7,9 +7,10 @@ import BusinessSupportBanner from './components/BusinessSupportBanner.vue'
 import { supportSession } from './lib/businessSupport.js'
 import { ref, computed, defineAsyncComponent, onMounted, onUnmounted, nextTick, watch, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { canAccessPage, PLATFORM_ROLES } from './lib/permissions.js'
+import { canAccessPage } from './lib/permissions.js'
 import { User, Menu, X, ChevronRight, ChevronDown, LogOut, Moon, Sun } from 'lucide-vue-next'
-import { NAV_GROUPS, canShowNavItem } from './lib/navGroups.js'
+import { visibleNavigation, isCurrentItem } from './lib/navGroups.js'
+import DashboardNav from './components/DashboardNav.vue'
 import { useCurrentUser } from './lib/currentUser.js'
 import PublishNag from './components/PublishNag.vue'
 import SetupCoach from './components/SetupCoach.vue'
@@ -126,8 +127,10 @@ const roleLabel = {
   platform_staff: 'Platform Staff',
   platform_viewer: 'Viewer', data_room:'Data Room',
   country_admin: 'Country Admin',
-  provider_admin: 'Provider Admin',
-  facility_admin: 'Facility Admin',
+  provider_admin: 'Business owner',
+  facility_admin: 'Manager',
+  provider_supervisor: 'Supervisor',
+  provider_viewer: 'Viewer',
   senior_employee: 'Senior Employee',
   junior_employee: 'Junior Employee',
   guard: 'Guard',
@@ -139,7 +142,7 @@ function businessNameFor(u) {
   if (u.role === 'provider_admin') return u.business_name || null
   if (u.owner_user_id) {
     const owner = allUsers.value.find(x => x.id === u.owner_user_id)
-    return owner?.business_name || null
+    return u.business_name || owner?.business_name || null
   }
   return null
 }
@@ -155,48 +158,16 @@ provide('adminAppDownload', {
   open: () => appDownloadCard.value?.open(),
 })
 
-// Sidebar groups and their directory pages share one navigation definition.
-// Groups visible to the active role: Home always; single-link groups drop if their page
-// isn't accessible; grouped ones keep only accessible pages and drop if empty.
-const groups = computed(() =>
-  NAV_GROUPS
-    .map(g=>g.items ? {...g,items:g.items.filter(i=>!['/bookboll-balance','/payout-requests'].includes(i.path) || isSuperAdmin.value || !!currentUser.value?.platform_scope_all)} : g)
-    .filter(g => g.key !== 'team' || !canAccessPage('/team/businesses', role.value, currentOverrides.value))
-    .map(g => g.to ? g : { ...g, items: g.items.filter(i => canShowNavItem(i.path, role.value, currentOverrides.value)) })
-    .map(g => g.key === 'settings' && (PLATFORM_ROLES.includes(role.value) || role.value === 'country_admin')
-      ? { ...g, items: g.items.map(i => i.path === '/settings' ? { ...i, label: 'Account security' } : i) }
-      : g)
-    .filter(g => g.to ? canAccessPage(g.to, role.value, currentOverrides.value) : (g.items && g.items.length))
-)
+// Every menu and the Home directory use this same permission-filtered set.
+const groups = computed(() => visibleNavigation(currentUser.value))
 provide('dashboardGroups', groups)
-// Flat list (for the breadcrumb title) + the group the current route belongs to.
-const allItems = computed(() => groups.value.flatMap(g => g.items || (g.to ? [{ path: g.to, label: g.label }] : [])))
-const navItemActive = item => item.path === route.path && (!item.query || Object.entries(item.query).every(([key,value]) => (route.query[key] || (key==='type'?'venue':'')) === value))
+provide('navigationLabel', navLabel)
+const navItemActive = item => isCurrentItem(item, route)
 const activeGroupKey = computed(() => {
-  // A group's landing page (/nav/<key>) highlights that group.
-  if (route.path.startsWith('/nav/')) return route.path.slice(5)
-  if (route.path === '/listings') return 'listings'
-  for (const g of groups.value) {
-    // single-link groups match their path OR any sub-route (e.g. /wallet/subscription → My Wallets)
-    if (g.to && (g.to === route.path || route.path.startsWith(g.to + '/'))) return g.key
-    if (g.items && g.items.some(i => i.path === route.path || route.path.startsWith(i.path + '/'))) return g.key
-  }
-  return ''
+  if (route.path.startsWith('/nav/')) return route.params.group
+  return groups.value.find(g => g.items ? g.items.some(navItemActive) : navItemActive(g))?.key || ''
 })
-
-const expandedGroup = ref('')
-watch(activeGroupKey, key => { expandedGroup.value = key }, { immediate: true })
-const mobileExpandedGroup = ref('')
-watch(activeGroupKey, key => { mobileExpandedGroup.value = key }, { immediate: true })
 watch(() => route.fullPath, () => { sidebarOpen.value = false; accountOpen.value = false })
-function toggleNavGroup(key) {
-  if (railCollapsed.value) {
-    railCollapsed.value = false
-    expandedGroup.value = key
-    return
-  }
-  expandedGroup.value = expandedGroup.value === key ? '' : key
-}
 
 // Account menu (top-right of the topbar).
 const accountOpen = ref(false)
@@ -215,7 +186,7 @@ watch([role, () => route.path, currentUser], () => {
   } else if (!canAccessPage(route.path, role.value, currentOverrides.value)) router.replace(role.value==='data_room' ? '/dashboard' : ['platform_staff','platform_viewer'].includes(role.value) ? '/bookings' : '/admin')
 }, { immediate: true })
 
-const currentTitle = computed(() => allItems.value.find(navItemActive)?.label || 'Bookboll')
+const currentTitle = computed(() => route.path === '/payment-setup' ? 'Provider wallets' : 'Bookboll')
 
 // Breadcrumb: Bookboll (→ home) › nav group (→ its landing page /nav/<key>) ›
 // current page. Mirrors the sidebar hierarchy so the trail is the REAL path to
@@ -228,7 +199,7 @@ const crumbs = computed(() => {
       out.push({ label: g.label, to: null })   // ON the group landing page
     } else {
       const item = g.items.find(navItemActive) || g.items.find(i => !i.query && route.path.startsWith(i.path + '/'))
-      out.push({ label: g.label, to: `/nav/${g.key}` })
+      if (g.items.length > 1) out.push({ label: g.label, to: `/nav/${g.key}` })
       out.push({ label: item?.label || currentTitle.value, to: null })
     }
   } else if (g) {
@@ -262,23 +233,7 @@ const initials = computed(() => {
         <span class="rail-brand" :style="adminLogoSquareStyle"><img v-if="adminBrand.logo" :src="adminBrand.logo" alt="" /><BrandMark v-else /></span>
         <span class="rail-wordmark">Bookboll<small>for Business</small></span>
       </router-link>
-      <nav class="rail-nav" aria-label="Main navigation">
-        <div v-for="g in groups" :key="g.key" class="rail-group">
-          <router-link v-if="g.to" :to="g.to" class="rail-btn" :aria-label="g.label" :title="railCollapsed ? g.label : undefined" :class="{ active: activeGroupKey === g.key }">
-            <component :is="g.icon" :size="20" /><span class="rail-label">{{ g.label }}</span>
-          </router-link>
-          <template v-else>
-            <button type="button" class="rail-btn" :aria-label="g.label" :title="railCollapsed ? g.label : undefined" :class="{ active: activeGroupKey === g.key }"
-              :aria-expanded="!railCollapsed && expandedGroup === g.key" :aria-controls="'nav-' + g.key" @click="toggleNavGroup(g.key)">
-              <component :is="g.icon" :size="20" /><span class="rail-label">{{ g.label }}</span>
-              <ChevronDown :size="15" class="rail-chevron" :class="{ expanded: expandedGroup === g.key }" />
-            </button>
-            <div v-if="!railCollapsed && expandedGroup === g.key" :id="'nav-' + g.key" class="rail-subnav">
-              <router-link v-for="item in g.items" :key="item.label" :to="{path:item.path,query:item.query}" active-class="" exact-active-class="" :class="{active:navItemActive(item)}">{{ navLabel(item.label) }}</router-link>
-            </div>
-          </template>
-        </div>
-      </nav>
+      <DashboardNav :active-key="activeGroupKey" :collapsed="railCollapsed" @expand="railCollapsed = false" />
       <div class="rail-business" :title="currentBusinessName || currentUser?.full_name || 'Your workspace'"><span class="rail-business-avatar">{{ initials }}</span><div><strong>{{ currentBusinessName || currentUser?.full_name || 'Your workspace' }}</strong><small>{{ roleLabel[role] || role }}</small></div></div>
     </aside>
 
@@ -296,21 +251,7 @@ const initials = computed(() => {
         <div class="brand-text"><div class="brand-name">Bookboll</div><div class="brand-sub">for Business</div></div>
         <button ref="closeMenuButton" class="close-btn" aria-label="Close navigation" @click="sidebarOpen=false"><X :size="18" /></button>
       </div>
-      <nav class="drawer-nav" aria-label="Mobile navigation">
-        <template v-for="g in groups" :key="g.key">
-          <router-link v-if="g.to" :to="g.to" class="nav-item" active-class="active" @click="sidebarOpen=false">
-            <component :is="g.icon" :size="18" /><span>{{ g.label }}</span>
-          </router-link>
-          <div v-else class="nav-section">
-            <button type="button" class="nav-item nav-group-toggle" :class="{active:activeGroupKey===g.key}" :aria-expanded="mobileExpandedGroup===g.key" :aria-controls="'mobile-nav-'+g.key" @click="mobileExpandedGroup=mobileExpandedGroup===g.key?'':g.key">
-              <component :is="g.icon" :size="20"/><span>{{g.label}}</span><ChevronDown :size="16" :class="{expanded:mobileExpandedGroup===g.key}"/>
-            </button>
-            <div v-if="mobileExpandedGroup===g.key" :id="'mobile-nav-'+g.key" class="drawer-subnav">
-              <router-link v-for="item in g.items" :key="item.label" :to="{path:item.path,query:item.query}" class="nav-item" active-class="" exact-active-class="" :class="{active:navItemActive(item)}" :aria-current="navItemActive(item)?'page':undefined" @click="sidebarOpen=false">{{ navLabel(item.label) }}</router-link>
-            </div>
-          </div>
-        </template>
-      </nav>
+      <DashboardNav mobile :active-key="activeGroupKey" @navigate="sidebarOpen = false" />
       <label v-if="switchableUsers.length>1" class="drawer-account-switch" data-no-translate>Switch account
         <select :value="activeUserId" @change="setActiveUser($event.target.value); sidebarOpen=false"><option v-for="u in switchableUsers" :key="u.id" :value="u.id">{{u.full_name}} — {{roleLabel[u.role]||u.role}}</option></select>
       </label>
@@ -412,15 +353,6 @@ const initials = computed(() => {
   position: sticky; top: 0; height: 100vh; padding: 14px 0; z-index: 30; overflow-y: auto; }
 .rail::-webkit-scrollbar { width: 0; }
 .rail-brand { width: 46px; height: 46px; border-radius: 13px; background: linear-gradient(135deg, var(--brand-accent, #14b8a6), var(--brand, #0f766e)); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 15px; text-decoration: none; margin-bottom: 12px; flex-shrink: 0; overflow: hidden; }
-.rail-nav { flex: 1; display: flex; flex-direction: column; gap: 12px; width: 100%; align-items: center; }
-.rail-group { position: relative; width: 100%; display: flex; justify-content: center; }
-/* Theme tokens keep navigation readable in either palette. */
-.rail-btn { width: 92px; padding: 12px 4px; border-radius: 14px; border: none; background: none; color: var(--text-muted, #64748b); display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; transition: background .12s, color .12s; text-decoration: none; }
-.rail-btn:hover, .rail-btn.open { background: var(--bg, #f1f5f9); color: var(--text, #0f172a); }
-.rail-btn.active { background: var(--primary-soft, #f0fdfa); color: var(--primary-ink, #0f766e); }
-.rail-btn.active::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--brand, #0f766e); }
-.rail-label { font-size: 12px; font-weight: 500; line-height: 1.2; text-align: center; }
-
 /* ── Account menu (top-right) ─────────────────────────────────────────── */
 .acct { position: relative; }
 .acct-btn { display: inline-flex; align-items: center; gap: 8px; padding: 5px 8px 5px 5px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface, #ffffff); cursor: pointer; max-width: 220px; }
@@ -445,14 +377,6 @@ const initials = computed(() => {
 .brand-name { color: var(--text, #0f172a); font-weight: 800; font-size: 16px; }
 .brand-sub { font-size: 11px; color: var(--text-light, #94a3b8); }
 .close-btn { color: var(--text-muted, #64748b); padding: 6px; }
-.drawer-nav { flex: 1; padding: 12px 10px; overflow-y: auto; }
-.nav-section { margin-bottom: 14px; }
-.nav-section-title { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--text-light, #94a3b8); padding: 0 12px 6px; font-weight: 700; }
-.nav-section-link { display: block; text-decoration: none; }
-.nav-section-link:hover { color: var(--primary-ink); }
-.nav-item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 9px; font-size: 14px; font-weight: 600; color: var(--text-secondary, #334155); margin-bottom: 2px; text-decoration: none; }
-.nav-item:hover { background: var(--bg, #f1f5f9); }
-.nav-item.active { background: var(--primary-soft, #f0fdfa); color: var(--primary-ink, #0f766e); }
 .drawer-foot { display: flex; align-items: center; gap: 10px; padding: 12px; border-top: 1px solid var(--border); }
 .avatar { width: 36px; height: 36px; border-radius: 50%; background: linear-gradient(135deg, #f59e0b, #d97706); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; flex-shrink: 0; }
 .user-name { color: var(--text, #0f172a); font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -485,7 +409,7 @@ const initials = computed(() => {
 
 @media (max-width: 900px) {
   .rail { display: none; }
-  .drawer { display: flex; flex-direction: column; position: fixed; inset-inline-start: 0; top: var(--business-support-height, 0px); z-index: 40; width: 320px; height: calc(100dvh - var(--business-support-height, 0px)); background: var(--surface, #ffffff); border-inline-end: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); }
+  .drawer { display: flex; flex-direction: column; position: fixed; inset-inline-start: 0; top: var(--business-support-height, 0px); z-index: 40; width: min(340px, 94vw); height: calc(100dvh - var(--business-support-height, 0px)); background: var(--surface, #ffffff); border-inline-end: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); }
   .drawer.open { transform: translateX(0); }
   .menu-btn { display: flex; }
   .overlay { display: block; position: fixed; inset: 0; background: rgba(15,23,42,0.5); z-index: 30; }
@@ -493,14 +417,6 @@ const initials = computed(() => {
   /* 44px-friendly touch targets on the phone drawer */
   .drawer-nav { min-height: 0; overscroll-behavior: contain; }
   .brand, .drawer-foot, .drawer-account-switch { flex-shrink: 0; }
-  .nav-section { margin-bottom: 2px; }
-  .nav-item { padding: 12px; min-height: 46px; }
-  .nav-group-toggle { width: 100%; background: transparent; border: 0; text-align: start; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
-  .nav-group-toggle > span { flex: 1; }
-  .nav-group-toggle > svg { flex-shrink: 0; }
-  .nav-group-toggle > svg.expanded { transform: rotate(180deg); }
-  .drawer-subnav { margin: 2px 0 8px 21px; border-inline-start: 1px solid var(--border); padding-inline-start: 12px; }
-  .drawer-subnav .nav-item { font-size: 13px; }
   .drawer-account-switch { display: grid; gap: 6px; padding: 12px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-muted); }
   .drawer-account-switch select { width: 100%; min-width: 0; font-size: 16px; }
   .signout-btn, .close-btn { padding: 10px; }
@@ -537,10 +453,7 @@ const initials = computed(() => {
 #app .app.app--nav-collapsed { --dashboard-rail-width: 72px; }
 #app .app.app--nav-collapsed .rail { padding: 22px 10px 16px; gap: 24px; align-items: center; }
 #app .app.app--nav-collapsed .rail-home { padding: 0; }
-#app .app.app--nav-collapsed :is(.rail-wordmark, .rail-label, .rail-chevron, .rail-business > div) { display: none; }
-#app .app.app--nav-collapsed .rail-nav { align-items: center; }
-#app .app.app--nav-collapsed .rail-group { align-items: center; }
-#app .app.app--nav-collapsed .rail-btn { width: 44px; min-height: 44px; padding: 12px; justify-content: center; gap: 0; }
+#app .app.app--nav-collapsed :is(.rail-wordmark, .rail-business > div) { display: none; }
 #app .app.app--nav-collapsed .rail-business { width: 100%; justify-content: center; padding-inline: 0; }
 #app .app .rail-toggle { position: fixed; top: 50%; inset-inline-start: var(--dashboard-rail-width); z-index: 41; display: grid; place-items: center; width: 25px; height: 56px; border: 1px solid var(--border); border-inline-start: 0; border-radius: 0 10px 10px 0; background: var(--surface); color: var(--text-secondary); box-shadow: 3px 1px 10px #10203012; cursor: pointer; }
 #app .app .rail-toggle .reversed { transform: rotate(180deg); }

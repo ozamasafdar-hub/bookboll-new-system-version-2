@@ -72,7 +72,6 @@ const router = createRouter({
     { path: '/checkin', redirect: '/subscriptions' },
     admin('/calendar', Calendar),
     admin('/listings', Listings),
-    { path: '/nav/listings', redirect: '/listings' },
     { path: '/memberships', redirect: to => ({ path: '/listings', query: { ...to.query, type: 'membership' }, hash: to.hash }) },
     admin('/membership-calendar', MembershipCalendar),
     admin('/customers', Customers),

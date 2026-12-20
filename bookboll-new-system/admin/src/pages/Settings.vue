@@ -8,7 +8,6 @@ import { pushToast } from '../lib/toast.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { changeOwnPassword, authError } from '../lib/auth.js'
 import { PLATFORM_ROLES } from '../lib/permissions.js'
-import FeatureSearch from '../components/FeatureSearch.vue'
 import BusinessPhoneInput from '../components/BusinessPhoneInput.vue'
 import { askConfirm } from '../lib/confirm.js'
 import { loadProviderSettings, saveBusinessProfile, saveAccountDetails } from '../lib/providerSettings.js'
@@ -203,7 +202,6 @@ async function changePassword() {
         </button>
       </div>
 
-      <FeatureSearch />
 
       <div class="grid provider-settings">
         <div class="card" style="padding: 12px;">

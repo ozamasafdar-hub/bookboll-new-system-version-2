@@ -1,117 +1,100 @@
-/**
- * navGroups.js — the admin dashboard's navigation IA, shared by:
- *   • App.vue           — icon rail + hover flyouts + mobile drawer + breadcrumb
- *   • pages/GroupNav.vue — the group landing page (/nav/:group) opened by
- *                          CLICKING a grouped rail button (hover still flies out)
- *
- * Nav IA (redesigned 2026-07-05): task-based groups, ONE canonical home per page —
- * no page appears in two menus. The mental model:
- *   run the day    → Calendar · Bookings
- *   what you sell  → Listings · Schedule exceptions
- *   who buys       → Customers (customer profiles)
- *   your money     → Payments & Wallets (payments + both payout wallets)
- *   your presence  → My Website
- *   growth         → Marketing (promo codes + outbound channels)
- *   configuration  → My Team · Settings
- *   platform staff → Admin (approvals/moderation/countries/audit; capability-gated)
- * "Analytics" (the charts page) is top-level so it stops hiding inside a junk drawer.
- *
- * `desc` is the one-liner on the group landing page cards.
- */
-import { LayoutDashboard, Calendar, BookOpen, Users, Wallet, ArrowLeftRight, Building2, CalendarDays, Globe as Globe2, SquareCheck as CheckSquare, ScrollText, Settings, SlidersHorizontal, Bell, UsersRound, Store, Flag, Home, Megaphone, ShieldCheck, Repeat, Newspaper, LineChart, Images, Code2, Banknote, Link2, MailCheck, QrCode, Ticket, GraduationCap } from 'lucide-vue-next'
-import { canAccessPage, PLATFORM_ROLES } from './permissions.js'
-import { Gift, Percent } from 'lucide-vue-next'
-import WhatsappIcon from '../components/WhatsappIcon.vue'
+import {
+  ArrowLeftRight, Banknote, Bell, BookOpen, Building2, CalendarDays, CalendarClock,
+  CalendarRange, ChartColumn, CirclePercent, ClipboardCheck, Code2, FileClock, Flag,
+  Gift, Globe2, GraduationCap, House, Images, Landmark, Link2, MailCheck, MapPin,
+  Megaphone, MessageCircle, Newspaper, PanelsTopLeft, ScrollText, Settings,
+  ShieldCheck, SlidersHorizontal, Ticket, UserRound, Users, UsersRound, Wallet,
+} from 'lucide-vue-next'
+import { canAccessPage, PLATFORM_ROLES, CAP, can } from './permissions.js'
 
+// Shared by the sidebar, mobile drawer, breadcrumbs, Home and membership tabs.
+// The order here also determines keyboard navigation order.
 export const NAV_GROUPS = [
-  { key: 'home', label: 'Home', icon: Home, to: '/admin' },
-  { key: 'analytics', label: 'Analytics', icon: LayoutDashboard, to: '/dashboard' },
-  { key: 'calendar', label: 'Venue calendar', icon: Calendar, to: '/calendar' },
-  { key: 'bookings', label: 'Bookings', icon: BookOpen, to: '/bookings' },
-  { key: 'memberships', label: 'Memberships', icon: GraduationCap,
-    blurb: 'Manage members, attendance and scheduled classes.',
-    items: [
-      { path: '/subscriptions', label: 'Member register', icon: UsersRound, desc: 'Member access, payments and attendance' },
-      { path: '/membership-calendar', label: 'Class calendar', icon: CalendarDays, desc: 'Scheduled classes and attendance registers' },
-    ]},
-  { key: 'listings', label: 'Listings', icon: Building2, items: [
-    { path: '/listings', query: { type: 'venue' }, label: 'Venue booking listings', icon: Building2, desc: 'Bookable spaces, hours and prices' },
-    { path: '/listings', query: { type: 'membership' }, label: 'Membership listings', icon: GraduationCap, desc: 'Membership plans and class schedules' },
+  { key: 'home', label: 'Home', icon: House, to: '/admin' },
+  { key: 'analytics', label: 'Analytics', icon: ChartColumn, to: '/dashboard' },
+
+  { section: 'Operations', key: 'calendar', label: 'Venue calendar', icon: CalendarDays, to: '/calendar' },
+  { section: 'Operations', key: 'bookings', label: 'Bookings', icon: BookOpen, to: '/bookings' },
+  { section: 'Operations', key: 'memberships', label: 'Members & classes', icon: GraduationCap, items: [
+    { path: '/subscriptions', label: 'Member register', icon: UsersRound, desc: 'Memberships, payments and attendance' },
+    { path: '/membership-calendar', label: 'Class calendar', icon: CalendarRange, desc: 'Class schedules and attendance registers' },
   ] },
-  { key: 'special-days', label: 'Schedule exceptions', icon: CalendarDays, to: '/special-days' },
-  { key: 'customers', label: 'Customers', icon: Users, to: '/customers' },
-  { key: 'money', label: 'Payments', icon: Wallet,
-    blurb: 'Booking payments, business earnings and bank payouts.',
-    tips: [
-      'Full online payments go to your online wallet. Earnings become available 14 days after payment.',
-      'Add bank details for automatic payout requests.',
-    ],
-    items: [
-    { path: '/payments', label: 'Payment Records', icon: ArrowLeftRight, desc: 'Every payment, in and out' },
-    { path: '/payment-setup', label: 'Online wallet', icon: Banknote, desc: 'Earnings, bank details and scheduled payouts' },
-    { path: '/payout-requests', label: 'Payout requests', icon: Banknote, desc: 'Approve payouts and track bank transfers or returns' },
-    { path: '/bookboll-balance', label: 'Bookboll balance', icon: Banknote, desc: 'Company earnings, transfer fees and receipts' },
-    { path: '/customer-wallets', label: 'Customer wallets', icon: Wallet, desc: 'Customer credit, AUD backing and returns' },
-  ]},
-  { key: 'website', label: 'My Website', icon: Globe2,
-    blurb: 'Create, edit and publish your own booking website with your own branding — customers book you directly, no coding needed.',
-    tips: [
-      'Start in Site: add your logo, colors and pages, then hit Publish — your site goes live on your bookboll.com address.',
-      'Ready to look fully independent? Connect a custom domain and add extra hero slides in Home banners.',
-      'Embed & Widgets drops a booking button into any website you already have.',
-    ],
-    items: [
-    { path: '/brand', label: 'Site Editor', icon: Store, desc: 'Branding, pages & publishing' },
-    { path: '/website-domain', label: 'Custom domain', icon: Link2, desc: 'Use your own web address' },
-    { path: '/banners', label: 'Home banners', icon: Images, desc: 'Hero slides on your homepage' },
-    { path: '/website-blog', label: 'Blog', icon: Newspaper, desc: 'Posts on your own site' },
-    { path: '/website-embed', label: 'Embed & Widgets', icon: Code2, desc: 'Booking widgets for any website' },
-    { path: '/tracking', label: 'Tracking', icon: LineChart, desc: 'Analytics & ad pixels' },
-  ]},
-  { key: 'marketing', label: 'Marketing', icon: Megaphone,
-    blurb: 'Bring customers in and keep them coming back — discounts, and messages sent from your own channels.',
-    tips: [
-      'Promo codes work at online checkout AND at your front desk when collecting payment.',
-      'Connect WhatsApp and your own email sender so messages reach customers from YOUR business, not a generic address.',
-    ],
-    items: [
-    { path: '/promocodes', label: 'Promo codes', icon: Ticket, desc: 'Discounts & campaigns' },
-    { path: '/provider-rewards', label: 'Loyalty rewards', icon: Gift, desc: 'Your points and discount rules' },
-    { path: '/whatsapp', label: 'WhatsApp', icon: WhatsappIcon, desc: 'Your business messaging channel' },
-    { path: '/email-sender', label: 'Email sender', icon: MailCheck, desc: 'Send from your own email address' },
-    { path: '/blog-posts', label: 'Blogs', icon: Newspaper, desc: 'Marketplace & For Business posts' },
-  ]},
-  { key: 'team', label: 'My Team', icon: UsersRound, to: '/team' },
-  { key: 'accounts', label: 'Teams & accounts', icon: UsersRound, items: [
-    { path: '/team/businesses', label: 'Provider businesses', icon: UsersRound, desc: 'Business owners, staff and venue access' },
-    { path: '/team/platform', label: 'Platform team', icon: ShieldCheck, desc: 'Bookboll staff, roles and sign-in access' },
-  ]},
-  { key: 'admin', label: 'Admin', icon: ShieldCheck,
-    blurb: 'Platform controls for the Bookboll team — what goes live, where we operate, and who did what.',
-    tips: [
-      'Approvals is the daily queue: new venues, programs and payout requests wait there.',
-      'Audit Logs answers "who changed this?" for every important action.',
-    ],
-    items: [
-    { path: '/approvals', label: 'Approvals', icon: CheckSquare, desc: 'Venues, programs & payout requests' },
-    { path: '/moderation', label: 'Event Moderation', icon: Flag, desc: 'Review community games & events' },
-    { path: '/countries', label: 'Countries & Cities', icon: Globe2, desc: 'Where Bookboll operates' },
-    { path: '/audit-logs', label: 'Audit Logs', icon: ScrollText, desc: 'Who changed what, and when' },
-  ]},
-  { key: 'settings', label: 'Settings', icon: Settings,
-    blurb: 'Account preferences, service rules and notifications.',
-    tips: [
-      'Notifications includes your inbox, personal alerts and any business messages you manage.',
-    ],
-    items: [
-    { path: '/settings', label: 'General', icon: Settings, desc: 'Account & preferences' },
+  { section: 'Operations', key: 'customers', label: 'Customers', icon: Users, to: '/customers' },
+  { section: 'Operations', key: 'events', label: 'Venue events', platformLabel: 'Event moderation', icon: Flag, to: '/moderation' },
+
+  { section: 'Business tools', key: 'listings', label: 'Listings & hours', icon: Building2, items: [
+    { path: '/listings', query: { type: 'venue' }, label: 'Venue listings', icon: Building2, desc: 'Spaces, opening hours and prices' },
+    { path: '/listings', query: { type: 'membership' }, label: 'Membership listings', icon: GraduationCap, desc: 'Plans, passes and classes' },
+    { path: '/special-days', label: 'Schedule exceptions', icon: CalendarClock, desc: 'Holiday hours and closures' },
+  ] },
+  { section: 'Business tools', key: 'money', label: 'Payments & wallets', icon: Wallet, items: [
+    { path: '/payments', label: 'Payment records', icon: ArrowLeftRight, desc: 'Customer payments and refunds' },
+    { path: '/payment-setup', label: 'Wallet & payouts', icon: Landmark, providerOnly: true, desc: 'Earnings, bank details and transfers' },
+    { path: '/payout-requests', label: 'Provider payouts', icon: Landmark, desc: 'Provider wallets, payout requests and transfers' },
+    { path: '/bookboll-balance', label: 'Bookboll balance', icon: Banknote, desc: 'Company earnings and transfers' },
+    { path: '/customer-wallets', label: 'Customer wallets', icon: Wallet, desc: 'Credit balances, refunds and protected funds' },
+  ] },
+  { section: 'Business tools', key: 'website', label: 'Website', platformLabel: 'Marketplace site', icon: Globe2, items: [
+    { path: '/brand', label: 'Site editor', icon: PanelsTopLeft, desc: 'Branding, pages and publishing' },
+    { path: '/banners', label: 'Homepage banners', icon: Images, desc: 'Slides, links and promotions' },
+    { path: '/blog-posts', label: 'Blog posts', icon: Newspaper, desc: 'Marketplace and Bookboll for Business articles' },
+    { path: '/website-blog', label: 'Blog posts', icon: Newspaper, providerOnly: true, desc: 'Articles for your website' },
+    { path: '/website-domain', label: 'Custom domain', icon: Link2, desc: 'Your website address' },
+    { path: '/website-embed', label: 'Booking widgets', icon: Code2, providerOnly: true, desc: 'Embed bookings on another website' },
+    { path: '/tracking', label: 'Tracking integrations', icon: ChartColumn, desc: 'Analytics and advertising pixels' },
+  ] },
+  { section: 'Business tools', key: 'marketing', label: 'Marketing', icon: Megaphone, items: [
+    { path: '/promocodes', label: 'Promo codes', icon: Ticket, desc: 'Discounts and campaigns' },
+    { path: '/provider-rewards', label: 'Loyalty rewards', icon: Gift, desc: 'Points and discounts' },
+    { path: '/whatsapp', label: 'WhatsApp', icon: MessageCircle, desc: 'Business messaging' },
+    { path: '/email-sender', label: 'Email sender', icon: MailCheck, providerOnly: true, desc: 'Send from your own email address' },
+  ] },
+
+  { section: 'Administration', key: 'team', label: 'Team access', icon: UsersRound, to: '/team', providerOnly: true },
+  { section: 'Administration', key: 'accounts', label: 'Businesses & staff', icon: UsersRound, items: [
+    { path: '/team/businesses', label: 'Provider businesses', icon: Building2, desc: 'Businesses, owners and team access' },
+    { path: '/team/platform', label: 'Platform staff', icon: ShieldCheck, desc: 'Bookboll staff and permissions' },
+  ] },
+  { section: 'Administration', key: 'admin', label: 'Platform tools', icon: ShieldCheck, items: [
+    { path: '/approvals', label: 'Approvals', icon: ClipboardCheck, desc: 'Submissions, changes and review history' },
+    { path: '/countries', label: 'Countries & cities', icon: MapPin, desc: 'Where Bookboll operates' },
+    { path: '/audit-logs', label: 'Audit log', icon: FileClock, desc: 'Changes and account activity' },
+  ] },
+  { section: 'Administration', key: 'settings', label: 'Settings', icon: Settings, items: [
+    { path: '/settings', label: 'Business & account', platformLabel: 'Account security', icon: UserRound, desc: 'Account details and security' },
+    { path: '/notifications', label: 'Notifications', icon: Bell, desc: 'Inbox and alerts' },
     { path: '/service-rules', label: 'Service rules', icon: SlidersHorizontal, desc: 'Bookings, memberships and events' },
-    { path: '/commercial-terms', label: 'Commercial terms', icon: Percent, desc: 'Your commission rates and exceptions' },
-    { path: '/platform-policies', label: 'Platform policies', icon: ScrollText, desc: 'Review and publish Bookboll terms and privacy' },
-    { path: '/notifications', label: 'Notifications', icon: Bell, desc: 'Inbox and alert preferences' },
-  ]},
+    { path: '/commercial-terms', label: 'Commercial terms', icon: CirclePercent, desc: 'Commission rates and exceptions' },
+    { path: '/platform-policies', label: 'Platform policies', icon: ScrollText, desc: 'Terms and privacy policies' },
+  ] },
 ]
 
-// Keep direct business-wallet links accessible, without a duplicate staff menu item.
-export const canShowNavItem = (path, role, overrides) =>
-  !(path === '/payment-setup' && PLATFORM_ROLES.includes(role)) && canAccessPage(path, role, overrides)
+export function visibleNavigation(user) {
+  if (!user?.role) return []
+  const { role, custom_permissions: overrides } = user
+  const platform = PLATFORM_ROLES.includes(role) || role === 'country_admin'
+  const global = role === 'super_admin' || user.platform_scope_all
+  const label = item => platform && item.platformLabel ? { ...item, label: item.platformLabel } : item
+  function allowed(item) {
+    const path = item.path || item.to
+    if (platform && item.providerOnly) return false
+    if (!global && ['/bookboll-balance', '/payout-requests'].includes(path)) return false
+    if (platform && ['/brand', '/banners', '/website-domain', '/tracking'].includes(path)
+      && !can(CAP.MANAGE_PLATFORM_WEBSITE, role, overrides)) return false
+    if (path === '/brand' && !platform && role !== 'provider_admin' && !user.owner_user_id) return false
+    return canAccessPage(path, role, overrides)
+  }
+  return NAV_GROUPS.map(label).map(group => group.to ? group
+    : { ...group, items: group.items.filter(allowed).map(label) })
+    .filter(group => group.to ? allowed(group) : group.items.length > 0)
+}
+
+export function isCurrentItem(item, route) {
+  const path = item.path || item.to
+  // The operator's payout shortcut redirects to the selected provider's wallet.
+  if (path === '/payout-requests' && route.path === '/payment-setup') return true
+  if (path !== route.path) return false
+  if (!item.query) return true
+  return Object.entries(item.query).every(([key, value]) =>
+    (route.query[key] || (key === 'type' ? 'venue' : '')) === value)
+}
