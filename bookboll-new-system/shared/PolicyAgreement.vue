@@ -11,7 +11,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['signout','checked'])
 const modal=ref(null), panel=ref(null), state=ref(null), view=ref('review'), reading=ref(null)
-const busy=ref(false), error=ref(''), blocked=ref(false)
+const busy=ref(false), error=ref(''), locked=ref(true)
 const provider=computed(()=>props.surface==='dashboard')
 const path=computed(()=>provider.value?'/business/agreements':'/customer/agreements')
 const ar=computed(()=>props.locale==='ar')
@@ -20,12 +20,13 @@ const name=computed(()=>provider.value ? t('Provider terms','شروط مقدمي
 const ownerNeeded=computed(()=>state.value?.pending && !state.value?.subject.can_sign)
 const release=computed(()=>state.value?.current)
 const date=value=>new Date(value.replace(' ','T')+'Z').toLocaleDateString(ar.value?'ar':'en-GB',{year:'numeric',month:'short',day:'numeric'})
-let generation=0, previous='review', snoozed=''
-const stamp=data=>[data.user_id,data.subject.id,data.current?.id].join('-')
+let generation=0, previous='review'
+function lock(value){
+  locked.value=value
+  emit('checked',value)
+}
 function close(){
-  if(busy.value)return
-  if(state.value)snoozed=stamp(state.value)
-  modal.value?.close()
+  if(!busy.value && !locked.value)modal.value?.close()
 }
 async function display(page){
   view.value=page
@@ -36,31 +37,33 @@ async function display(page){
   modal.value.querySelector('h2')?.focus({preventScroll:true})
 }
 async function load(kind='login'){
-  if(!props.identity || busy.value || (kind==='login' && props.quiet))return
+  if(!props.identity || busy.value || props.quiet)return
   const id=++generation
-  const result=await props.api(path.value)
-  if(id!==generation)return
-  if(kind==='login') emit('checked',Boolean(result.data?.pending))
+  if(kind!=='history')lock(true)
+  busy.value=true
   error.value=''
-  blocked.value=kind==='required'
-  if(!result.success){
-    if(kind==='login' && [401,403].includes(result.status))return
+  const result=await props.api(path.value).catch(()=>null)
+  if(id!==generation)return
+  busy.value=false
+  if(!result?.success || typeof result.data?.pending!=='boolean'){
+    lock(true)
     state.value=null
     return display('retry')
   }
   state.value=result.data
+  lock(result.data.pending)
+  if(locked.value)return display('review')
   if(kind==='history')return display('history')
-  if(result.data.pending && (kind==='required'||stamp(result.data)!==snoozed))return display('review')
-  if(kind==='required')return display('done')
+  close()
 }
 async function read(version){
   const id=generation
   busy.value=true
   error.value=''
-  const result=await props.api('/marketplace/policies/'+state.value.document+'/'+version, {token:''})
+  const result=await props.api('/marketplace/policies/'+state.value.document+'/'+version, {token:''}).catch(()=>null)
   if(id!==generation)return
   busy.value=false
-  if(!result.success || !result.data?.release){
+  if(!result?.success || !result.data?.release){
     error.value=t('Could not load the terms. Try again.','تعذّر تحميل الشروط. حاول مرة أخرى.')
     return
   }
@@ -76,18 +79,18 @@ async function agree(){
   const res=await props.api(path.value,{method:'POST',body:{
     policy_id:release.value.id, subject_id:state.value.subject.id, user_id:state.value.user_id,
     accepted:true, locale:'en', surface:props.surface,
-  }})
+  }}).catch(()=>null)
   if(id!==generation)return
   busy.value=false
-  if(res.status===409)return load('required')
-  if(!res.success){
+  if(res?.status===409)return load('required')
+  if(!res?.success || typeof res.data?.pending!=='boolean'){
     error.value=t('Acceptance could not be confirmed. Try again.','تعذّر تأكيد الموافقة. حاول مرة أخرى.')
     return
   }
   state.value=res.data
   if(res.data.pending)return display('review')
   // Never replay a checkout or other write for the user.
-  if(blocked.value)return display('done')
+  lock(false)
   close()
 }
 function reset(){
@@ -95,15 +98,14 @@ function reset(){
   busy.value=false
   modal.value?.close()
   state.value=null
-  snoozed=''
+  lock(true)
   load()
 }
 function required(event){
-  if(event.detail===(provider.value?'provider':'customer'))load('required')
+  if(!locked.value && event.detail===(provider.value?'provider':'customer'))load('required')
 }
-function history(){ load('history') }
-watch(()=>props.identity,reset)
-watch(()=>props.quiet,value=>{if(!value && !modal.value?.open)load()})
+function history(){ if(!locked.value)load('history') }
+watch(()=>[props.identity,props.quiet],reset)
 onMounted(()=>{
   window.addEventListener('bookboll-policy-required',required)
   window.addEventListener('bookboll-agreements',history)
@@ -120,15 +122,14 @@ onUnmounted(()=>{
       aria-labelledby="agreement-title" @cancel.prevent="close" @click.self="close">
     <div class="sheet">
       <header>
-        <span class="seal"><component :is="ownerNeeded?LockKeyhole:view==='history'?History:view==='done'?CheckCircle2:ShieldCheck" :size="23"/></span>
+        <span class="seal"><component :is="ownerNeeded?LockKeyhole:view==='history'?History:ShieldCheck" :size="23"/></span>
         <span class="language">{{t('Terms in English','الشروط باللغة الإنجليزية')}}</span>
-        <button class="icon" :disabled="busy" :aria-label="t('Close','إغلاق')" @click="close"><X :size="20"/></button>
+        <button v-if="!locked" class="icon" :disabled="busy" :aria-label="t('Close','إغلاق')" @click="close"><X :size="20"/></button>
       </header>
       <main ref="panel">
         <h2 id="agreement-title" tabindex="-1">{{
           view==='history'?t('Agreements','الاتفاقيات'):
           view==='text'?name:
-          view==='done'?t('Terms accepted','تم قبول الشروط'):
           view==='retry'?t('Could not load terms','تعذّر تحميل الشروط'):
           ownerNeeded?t('Owner approval needed','موافقة المالك مطلوبة'):
           provider?t('Review the provider terms','راجع شروط مقدمي الخدمة'):t('Review your terms','راجع شروط العملاء')
@@ -142,7 +143,6 @@ onUnmounted(()=>{
           </section>
         </template>
         <template v-else-if="view==='history' && state">
-          <button v-if="state.pending" class="row" @click="display('review')"><FileText :size="18"/>{{t('Review updated terms','راجع الشروط المحدثة')}}<ChevronRight :size="16"/></button>
           <p v-if="!state.history.length">{{t('No accepted versions yet.','لم تتم الموافقة على أي إصدار بعد.')}}</p>
           <button v-for="item in state.history" :key="item.version" class="row" :disabled="busy" @click="read(item.version)">
             <CheckCircle2 :size="18"/><span>{{name}} · {{item.version}}<small>{{t('Accepted','تم القبول')}} {{date(item.accepted_at)}} · {{item.locale==='ar'?'العربية':'English'}}</small></span><ChevronRight :size="16"/>
@@ -150,7 +150,7 @@ onUnmounted(()=>{
         </template>
         <template v-else-if="view==='review' && release">
           <p v-if="ownerNeeded">{{t('Ask a business owner to sign in and accept the terms for your team.','اطلب من مالك النشاط تسجيل الدخول وقبول الشروط لفريقك.')}}</p>
-          <p v-else>{{provider?t('Accept on behalf of your business to continue managing it.','وافق نيابةً عن نشاطك لمتابعة إدارته.'):t('Accept before making a new booking, joining an event or starting a membership.','وافق قبل إجراء حجز جديد أو الانضمام إلى فعالية أو بدء عضوية.')}}</p>
+          <p v-else>{{provider?t('Accept on behalf of your business to continue managing it.','وافق نيابةً عن نشاطك لمتابعة إدارته.'):t('Accept the terms to continue to your account.','وافق على الشروط للمتابعة إلى حسابك.')}}</p>
           <div class="changes">
             <h3>{{t('What changed','ما الذي تغير؟')}}</h3>
             <div dir="ltr" lang="en">{{state.changes[0].summary}}</div>
@@ -162,23 +162,21 @@ onUnmounted(()=>{
           <button class="row terms" :disabled="busy" @click="read(release.version)">
             <FileText :size="19"/><span>{{t('Read full terms','اقرأ الشروط كاملة')}}<small>{{name}} · {{t('Version','الإصدار')}} {{release.version}} · {{date(release.effective_at)}}</small></span><ChevronRight :size="17"/>
           </button>
-          <p class="hint">{{provider?t('You can still view your existing records.','يمكنك الاطلاع على سجلاتك السابقة.'):t('You can still view past records and manage refunds.','يمكنك الاطلاع على السجلات السابقة وإدارة المبالغ المستردة.')}}</p>
         </template>
-        <p v-else-if="view==='done'">{{t('You can now retry your last action.','يمكنك الآن إعادة المحاولة.')}}</p>
         <p v-if="error" role="alert">{{error}}</p>
       </main>
       <footer>
         <button v-if="view==='text'" class="back" @click="display(previous)"><ArrowLeft :size="17"/>{{t('Back','رجوع')}}</button>
-        <button v-else-if="view==='retry'" class="accept" @click="load('required')">{{t('Try again','حاول مرة أخرى')}}</button>
-        <template v-else-if="view==='review' && !ownerNeeded">
-          <button class="later" :disabled="busy" @click="close">{{t('Not now','لاحقًا')}}</button>
+        <button v-else-if="view==='retry'" class="accept" :disabled="busy" @click="load('required')">{{t('Try again','حاول مرة أخرى')}}</button>
+        <button v-else-if="ownerNeeded" class="accept" :disabled="busy" @click="load('required')">{{t('Check again','تحقّق مجددًا')}}</button>
+        <template v-else-if="view==='review'">
           <button class="accept" :disabled="busy" @click="agree"><Check :size="18"/>{{t('Accept and continue','الموافقة والمتابعة')}}</button>
         </template>
         <button v-else class="accept" @click="close">{{t('Close','إغلاق')}}</button>
       </footer>
       <div class="more" v-if="view==='review'||view==='retry'">
         <a href="mailto:support@bookboll.com">{{t('Contact support','تواصل مع الدعم')}}</a>
-        <button :disabled="busy" @click="close(); emit('signout')">{{t('Sign out','تسجيل الخروج')}}</button>
+        <button :disabled="busy" @click="emit('signout')">{{t('Sign out','تسجيل الخروج')}}</button>
       </div>
     </div>
   </dialog>
@@ -211,10 +209,10 @@ summary{cursor:pointer;margin-top:8px;color:var(--link)}
 .row{width:100%;text-align:start;padding:13px 3px;gap:12px;justify-content:start}
 .row span{flex:1}
 .row svg:last-child{margin-inline-start:auto}
-small,.hint{display:block;font-size:13px;font-weight:400}
+small{display:block;font-size:13px;font-weight:400}
 footer{gap:12px}
 footer button{min-height:46px}
-.later,.back{border:1px solid var(--border,#dbe5ea);color:inherit;flex:1}
+.back{border:1px solid var(--border,#dbe5ea);color:inherit;flex:1}
 .accept{background:#185bdb;color:#fff;flex:2}
 .accept:hover{background:#1046b2}
 .more{justify-content:center;padding:0 10px 8px}

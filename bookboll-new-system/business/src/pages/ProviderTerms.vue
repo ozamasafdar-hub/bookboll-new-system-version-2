@@ -222,8 +222,8 @@ const SECTIONS = [
 
         <section id="changes">
           <h2>17. Changes to these terms</h2>
-          <p>We announce material changes in your dashboard with reasonable notice. When updated terms take effect, an authorised owner must select “Accept and continue” once for the business. Signing in or using the dashboard does not count as acceptance. We prompt the owner at the next sign-in or before an action that requires acceptance. Other team members cannot accept on the owner’s behalf. Until then, the team can view existing records and use permitted cancellation and refund options. Actions such as creating bookings or editing listings require acceptance.</p>
-          <p class="pt-contact">Questions about these terms? Contact Bookboll support from your dashboard.</p>
+          <p>We announce material changes in your dashboard with reasonable notice. When updated terms take effect, an authorised owner must select “Accept and continue” once for the business before anyone on the team can access the dashboard. Signing in does not count as acceptance. Other team members cannot accept for the owner. You can read the terms, contact support or sign out.</p>
+          <p class="pt-contact">Questions about these terms? Email support@bookboll.com.</p>
         </section>
       </article>
     </div>

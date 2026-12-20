@@ -39,10 +39,6 @@ watch(() => route.fullPath, () => { menuOpen.value = false })
 const inFlow = computed(() => /^\/(listings|programs|games|tournaments)\/[^/]+/.test(route.path) || route.path === '/host-game')
 
 // Scope the shared dark palette to the storefront while this shell is mounted.
-// The theme preference persists across areas; cust-shell keeps it off the admin dashboard.
-onMounted(() => document.documentElement.classList.add('cust-shell'))
-onUnmounted(() => document.documentElement.classList.remove('cust-shell'))
-
 // Storefront analytics/pixels. Runs ONLY here (the customer shell), so tags never load in the
 // admin dashboard. Injects the ACTIVE brand's config: a provider's own tags on their site, the
 // marketplace's tags on the apex — so a provider only ever measures their own storefront.
@@ -80,15 +76,11 @@ const bookbollCityUrl = computed(() => marketplaceUrl(selectedCity.value ? `/ven
 // a city picker over the text helps nobody (and app-store reviewers open the
 // privacy policy cold). A booking claim also already has its venue; no city selection is needed.
 const LOCATION_PROMPT_EXCLUDED_PATHS = ['/terms', '/privacy-policy', '/claim-booking', '/pay-booking','/pay-membership']
-const props = defineProps({waitForAgreement:Boolean})
 const skipLocationPrompt = computed(() => LOCATION_PROMPT_EXCLUDED_PATHS.includes(route.path.replace(/^\/ar(?=\/|$)/, '')))
 onMounted(() => router.isReady().then(() => {
   const editorPreview = window.parent !== window && route.query.preview === '1' && route.query.editor === '1'
   if (editorPreview || isWhiteLabel.value || locationPrompted.value || skipLocationPrompt.value) return
-  if (!props.waitForAgreement) showGate.value = true
-  else watch(() => props.waitForAgreement, waiting => {
-    if (!waiting && !skipLocationPrompt.value && !locationPrompted.value) showGate.value = true
-  }, { once:true })
+  showGate.value = true
 }))
 
 // Unread DM badge — poll lightly while signed in on the apex marketplace (social = apex only).

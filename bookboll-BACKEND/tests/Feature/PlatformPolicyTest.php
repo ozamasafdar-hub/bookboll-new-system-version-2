@@ -31,7 +31,7 @@ it('keeps default event settlement and explicit agreement notices consistent in 
     foreach (['customer','provider'] as $audience) {
         $terms = $defaults[$audience];
         expect($terms['events']['en'])->toContain('Wise', 'credit')->not->toContain('own connected Stripe account');
-        expect($terms['changes']['en'])->toContain('Accept and continue');
+        expect($terms['changes']['en'])->toContain('Accept and continue')->not->toContain('Not now', 'can view existing records');
     }
     expect($defaults['privacy']['changes']['en'])->toContain('No acceptance is required')->not->toContain('Accept and continue');
 });

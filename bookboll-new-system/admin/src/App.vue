@@ -71,24 +71,6 @@ const countryFilter = ref('All Countries')
 // once here and shared with the auth screens; applied scoped to the .app shell.
 onMounted(() => { loadAdminBrand() })
 
-// The provider's plan gates half the dashboard, so warm it as soon as there is a
-// session — every requirePremium() check is synchronous and must not have to wait.
-watch(authUser, (u) => { if (u) ensurePlan() }, { immediate: true })
-
-/**
- * Coming back from Stripe. A Premium checkout can be started from any page, so the
- * return is handled here rather than in one page: confirm it with the server (the
- * webhook may not have landed yet), then take the marker out of the URL so a reload
- * does not re-run it.
- */
-watch(() => route.query.plan_checkout, async (session) => {
-  if (!session) return
-  await completePlanCheckout(String(session))
-  const query = { ...route.query }
-  delete query.plan_checkout
-  router.replace({ path: route.path, query })
-}, { immediate: true })
-
 // Shell: auth (login) or admin dashboard.
 const area = computed(() => route.meta?.area || 'customer')
 
@@ -107,6 +89,27 @@ useHead(computed(() => (area.value === 'customer' || route.meta?.indexable) ? {}
 }))
 
 const { currentUser, activeUserId, allUsers, switchableUsers, role, isSuperAdmin, isProviderScoped, currentOverrides, setActiveUser, loadUserContext } = useCurrentUser()
+const policyUser = computed(() => authUser.value && isProviderScoped.value && !needsAccountChoice.value && !supportSession() ? currentUser.value?.id : null)
+const cleared = ref(null)
+watch(policyUser, () => { cleared.value = null }, {flush:'sync'})
+const canProceed = computed(() => !!currentUser.value && !needsAccountChoice.value && (!policyUser.value || cleared.value === policyUser.value))
+
+watch(() => canProceed.value && authUser.value, (u) => { if (u) ensurePlan() }, { immediate: true })
+
+/**
+ * Coming back from Stripe. A Premium checkout can be started from any page, so the
+ * return is handled here rather than in one page: confirm it with the server (the
+ * webhook may not have landed yet), then take the marker out of the URL so a reload
+ * does not re-run it.
+ */
+watch(() => canProceed.value && route.query.plan_checkout, async (session) => {
+  if (!session) return
+  await completePlanCheckout(String(session))
+  const query = { ...route.query }
+  delete query.plan_checkout
+  router.replace({ path: route.path, query })
+}, { immediate: true })
+
 // Only load the admin user roster when an admin is actually signed in — the public
 // customer storefront must not query admin_users.
 watch(authUser, (u) => { if (u && !needsAccountChoice.value) loadUserContext() }, { immediate: true })
@@ -250,6 +253,7 @@ const initials = computed(() => {
 
   <!-- Admin dashboard shell -->
   <div v-else class="app" :class="{ 'app--site-editor': isSiteEditor, 'app--nav-collapsed': railCollapsed }" :style="adminBrandVars">
+    <template v-if="canProceed">
     <!-- Labeled desktop navigation; groups open by click and keyboard. -->
     <aside id="dashboard-rail" class="rail" aria-label="Dashboard navigation">
       <router-link to="/admin" class="rail-home" aria-label="Bookboll dashboard" :title="railCollapsed ? 'Bookboll dashboard' : undefined">
@@ -380,14 +384,14 @@ const initials = computed(() => {
 
     <div v-if="sidebarOpen" class="overlay" @click="sidebarOpen=false"></div>
 
-    <!-- Global feedback hosts (mounted once) -->
-    <PolicyAgreement v-if="authUser && currentUser && isProviderScoped && !needsAccountChoice && !supportSession()"
-      :identity="currentUser.id" :api="policyApi" surface="dashboard" :locale="appLang" @signout="handleSignOut" />
     <ToastHost />
     <ConfirmDialog />
     <Teleport to="body"><div :style="adminBrandVars"><UpgradeModal /></div></Teleport>
     <InputDialog />
     <CustomerDetailModal v-if="customerModalId" />
+    </template>
+    <PolicyAgreement v-if="policyUser" :identity="policyUser" :api="policyApi" surface="dashboard"
+      :locale="appLang" @signout="handleSignOut" @checked="cleared = $event ? null : policyUser" />
   </div>
 </template>
 

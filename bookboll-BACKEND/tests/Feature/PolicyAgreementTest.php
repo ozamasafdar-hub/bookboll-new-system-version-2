@@ -35,9 +35,15 @@ it('never prompts for a privacy, provider or future release and checks the next 
     $this->travel(61)->seconds();
     $this->postJson($this->action)->assertStatus(428);
     $this->getJson($this->url)->assertOk()->assertJsonPath('data.pending',true);
+    $this->getJson('/api/customer/bookings/upcoming')->assertStatus(428);
+    $this->postJson('/api/customer/bookings/cancel')->assertStatus(428);
+    $this->postJson('/api/customer/booking-credits/refunds/999999/choice')->assertStatus(428);
+    $this->assertDatabaseCount('policy_agreements',0);
+    $this->postJson($this->url,['policy_id'=>DB::table('platform_policies')->where('document','customer')->value('id')]+$this->payload)
+        ->assertOk()->assertJsonPath('data.pending',false);
     $this->postJson('/api/customer/bookings/cancel')->assertStatus(422);
     $this->postJson('/api/customer/booking-credits/refunds/999999/choice')->assertStatus(422);
-    $this->assertDatabaseCount('policy_agreements',0);
+    $this->assertDatabaseCount('policy_agreements',1);
 });
 
 it('retains the first decision across sites, rejects stale submissions and handles skipped releases',function(){
@@ -73,6 +79,9 @@ it('separates a provider business from other businesses and personal acceptance'
     $this->actingAs($staff)->getJson($url)->assertOk()->assertJsonPath('data.subject.can_sign',false);
     $this->postJson($url,['user_id'=>$staff->id]+$data)->assertForbidden();
     $this->actingAs($this->buyer)->putJson('/api/business/brand')->assertStatus(428);
+    $this->getJson('/api/business/settings')->assertStatus(428);
+    $this->getJson('/api/admin/bookings/dashboard')->assertStatus(428);
+    $this->postJson('/api/admin/bookings/dashboard-cancel')->assertStatus(428);
     $this->postJson($url,['subject_id'=>$b->id]+$data)->assertStatus(409);
     $this->postJson($url,$data)->assertOk()->assertJsonPath('data.pending',false);
     $this->getJson($this->url)->assertJsonPath('data.pending',true);

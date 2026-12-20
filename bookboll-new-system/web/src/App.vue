@@ -1,6 +1,7 @@
 <script setup>
 const railwayWorkspace = import.meta.env.VITE_BOOKBOLL_WORKSPACE === 'true'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import PolicyAgreement from '../../shared/PolicyAgreement.vue'
 import { customer, customerSignOut } from './lib/customerSession.js'
 import { apiFetch, getCustomerToken } from './lib/api.js'
@@ -11,20 +12,26 @@ import ToastHost from './components/ToastHost.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import InputDialog from './components/InputDialog.vue'
 
-// A first visit should show a single prompt. The city selector stays available in the header.
-const waitForAgreement = ref(!!customer.value?.id && !!getCustomerToken())
+const route = useRoute()
+const publicPolicy = computed(() => /^\/(?:ar\/)?(terms|privacy-policy)\/?$/.test(route.path))
+const identity = computed(() => getCustomerToken() ? customer.value?.id : null)
+const cleared = ref(null)
+watch([identity, publicPolicy], () => { cleared.value = null }, {flush:'sync'})
 
 onMounted(() => {
   document.documentElement.classList.remove('adm-shell')
+  document.documentElement.classList.add('cust-shell')
 })
+onUnmounted(() => document.documentElement.classList.remove('cust-shell'))
 </script>
 
 <template>
   <div v-if="railwayWorkspace" class="railway-workspace-notice" role="status">Railway workspace · Shared database copy · Real payments and messages disabled</div>
-  <CustomerLayout :wait-for-agreement="waitForAgreement" />
-  <PolicyAgreement v-if="customer?.id && getCustomerToken()" :identity="customer.id"
+  <router-view v-if="identity && publicPolicy" />
+  <CustomerLayout v-else-if="!identity || cleared===identity" />
+  <PolicyAgreement v-if="identity" :identity="identity"
     :surface="isWhiteLabel?'provider_site':'marketplace'" :api="apiFetch" :locale="appLang"
-    :quiet="/\/(terms|privacy-policy)\/?$/.test($route.path)" @signout="customerSignOut" @checked="waitForAgreement = $event" />
+    :quiet="publicPolicy" @signout="customerSignOut" @checked="cleared = $event ? null : identity" />
   <ToastHost />
   <ConfirmDialog />
   <InputDialog />

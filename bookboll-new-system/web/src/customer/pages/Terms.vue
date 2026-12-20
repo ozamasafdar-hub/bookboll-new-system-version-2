@@ -211,7 +211,7 @@ const SECTIONS = [
 
       <section id="changes">
         <h2>16. Changes &amp; contact</h2>
-        <p>We announce material changes on the site. When updated terms take effect, we ask you to review and accept the current version at your next sign-in or before an action that requires it. Select “Accept and continue” to agree. Signing in or using Bookboll does not count as acceptance. If you choose “Not now”, you can still view existing records and use available cancellation and refund options. You must accept before making a new booking, buying a membership or hosting or joining an event. For help, contact support from your account.</p>
+        <p>We announce material changes on the site. When updated terms take effect, we ask you to review them at your next sign-in or when you next use your account. You must select “Accept and continue” to access your account. Signing in or using Bookboll does not count as acceptance. If you do not agree, you can sign out or contact support@bookboll.com.</p>
         <p class="tc-note">Businesses listing on Bookboll are covered by the separate <a :href="businessHomeUrl('/terms')">Provider Terms &amp; Conditions</a>.</p>
       </section>
     </article>

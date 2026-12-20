@@ -13,9 +13,12 @@ final class RequirePolicyAgreement
 
     public function handle(Request $request, Closure $next)
     {
-        if ($request->isMethodSafe() || $request->attributes->get('business_support_actor')) return $next($request);
+        if ($request->isMethod('OPTIONS') || $request->attributes->get('business_support_actor')) return $next($request);
         $provider = $request->is('api/admin/*','api/business/*');
-        if ($provider ? $this->providerExempt($request) : !$this->customerAction($request)) return $next($request);
+        // Gate reads and writes alike. Authentication, sign-out, agreement and public policy routes stay accessible.
+        if (!$provider && !$request->is('api/customer/*', 'api/marketplace/*', 'api/pay/*/checkout', 'api/membership-payment/*/checkout')) {
+            return $next($request);
+        }
 
         // Public payment links can also be used by a guest without an account.
         $user = $request->user('sanctum');
@@ -38,33 +41,5 @@ final class RequirePolicyAgreement
             }
         }
         return $next($request);
-    }
-
-    private function customerAction(Request $request): bool
-    {
-        if ($request->is('api/marketplace/my-online-memberships/*/state')) {
-            return $request->input('action') === 'resume';
-        }
-        return $request->is(
-            'api/customer/bookings/create','api/customer/bookings/confirm','api/customer/bookings/*/update',
-            'api/customer/payments/create-*','api/customer/booking-payment-links/checkout',
-            'api/customer/programs/*/enroll','api/customer/programs/subscriptions/*/resume',
-            'api/customer/games','api/customer/games/*/join','api/customer/games/*/join-by-link',
-            'api/customer/games/*/claim-invitation','api/customer/games/*/checkout','api/customer/tournaments',
-            'api/customer/communities/*/join','api/customer/gift-cards/redeem',
-            'api/marketplace/programs/*/trial','api/marketplace/programs/*/purchase',
-            'api/marketplace/my-online-memberships/*/pay','api/membership-payment/*/checkout','api/pay/*/checkout'
-        );
-    }
-
-    private function providerExempt(Request $request): bool
-    {
-        return $request->is(
-            'api/business/settings/account','api/business/settings/notifications','api/admin/mobile-app/*',
-            'api/admin/notifications/*','api/admin/*/export/*','api/admin/*/receipt/document',
-            'api/admin/*/cancel','api/admin/*/pause','api/admin/*/refund','api/admin/*/refund-*',
-            'api/admin/bookings/dashboard-cancel','api/admin/subscriptions/dashboard/bulk-cancel',
-            'api/admin/payments/confirm','api/admin/payments/*/fee-report'
-        );
     }
 }
