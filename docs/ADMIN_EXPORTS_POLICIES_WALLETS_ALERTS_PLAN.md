@@ -16,7 +16,7 @@
 | 4 | Shared export controls and Bookings | Verified on Railway preview at `9140320d` |
 | 5 | Member register and Payments exports | Verified on Railway preview at `32875c99` |
 | 6 | Platform policy editor | Verified on Railway preview at `7d0a28d8` |
-| 7 | Mandatory agreements at sign-in | Version 2 published on Railway preview with code at `824d0f8d` |
+| 7 | Mandatory agreements at sign-in and during active sessions | Version 2 published on preview. [Active session checks](ADMIN_RELEASE_CHECKS.md) verified at `59dbc2ad`. |
 | 8 | Complete preview checks and release evidence | [Corrections verified on preview](ADMIN_RELEASE_CHECKS.md) |
 
 ## Batch 1 results · 19 December 2026

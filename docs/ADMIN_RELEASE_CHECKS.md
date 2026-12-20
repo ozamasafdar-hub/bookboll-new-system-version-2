@@ -4,6 +4,17 @@
 
 **Published on Railway preview only.** All 45 English topics are live in the main preview workspace. Production was untouched. The earlier bilingual plan is superseded.
 
+## Updates during signed-in sessions · 20 December 2026
+
+Verified `59dbc2ad` on Railway preview. The main workspace remained on customer and provider terms version 2 and privacy version 1. Production was untouched.
+
+- Before the change, protected requests returned HTTP 428 as soon as new terms became effective. An idle page could keep displaying the previous screen until a request ran. Returning focus alone did not prompt either audience.
+- Open sessions now check the effective policy before in-app navigation, on return to the tab, on reconnect and every 15 seconds while visible. The routine check returns only the policy ID and pending flag. An idle screen may still display previously loaded content until the next check completes. Protected actions are enforced independently on the server.
+- Three separate browser contexts were already signed in as a customer, business owner and staff member at publication. All 12 checks passed across desktop light (navigation), mobile light (focus), desktop dark (visibility restored) and mobile dark (idle, Arabic controls). Idle prompts appeared about 9–10 seconds from the start of the publish requests. No browser or layout errors were detected.
+- Checked blocked reads, booking creation, cancellation and customer refund decisions with empty test payloads. Staff could not sign. A customer decision unlocked only the customer account. Owner acceptance restored team access in the existing sessions. Each subject recorded a single new agreement.
+- An update interrupted an open historical copy. A further update replaced the pending prompt for both audiences. The server rejected the stale version with HTTP 409. Verified the latest agreement and the original signed copy, then removed all rehearsal releases and decisions. Main QA histories and four company wallet totals were unchanged.
+- Both affected builds passed, with 790 frontend tests and 85 backend tests (836 assertions).
+
 ## Mandatory acceptance on Railway preview · 20 December 2026
 
 [Customer terms v2](https://bookboll-marketplace-preview.up.railway.app/terms?policyVersion=2) took effect at 01:10:47 UTC. [Provider terms v2](https://bookboll-business-preview.up.railway.app/terms?policyVersion=2) followed at 01:10:49 UTC. Only the section on changes to terms was revised for each audience. Privacy remained at version 1. Older references to deferral below describe the previous behaviour.
