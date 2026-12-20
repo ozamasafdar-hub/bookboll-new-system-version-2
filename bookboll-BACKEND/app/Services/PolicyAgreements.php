@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Models\{Business, User};
-use App\Support\{AccessScope, BusinessOwnership, RoleGrantGuard};
+use App\Support\{AccessScope, BusinessOwnership, PlatformPolicies, RoleGrantGuard};
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -72,7 +72,7 @@ final class PolicyAgreements
         $changes = $pending ? $this->versions($workspace,$document)
             ->whereBetween('version',[$last+1,$current->version])->orderByDesc('version')
             ->get(['version','content'])->map(fn($row)=>[
-                'version'=>$row->version,'summary'=>json_decode($row->content,true)['summary'],
+                'version'=>$row->version,'summary'=>PlatformPolicies::summary(json_decode($row->content,true)['summary']),
             ]) : [];
         return [
             'subject'=>$subject, 'user_id'=>$request->user()->id, 'document'=>$document,

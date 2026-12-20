@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ArrowLeft, Check, CheckCircle2, ChevronRight, FileText, History, Languages, LockKeyhole, ShieldCheck, X } from 'lucide-vue-next'
+import { ArrowLeft, Check, CheckCircle2, ChevronRight, FileText, History, LockKeyhole, ShieldCheck, X } from 'lucide-vue-next'
 
 const props = defineProps({
   api: {type:Function, required:true},
@@ -11,10 +11,10 @@ const props = defineProps({
 })
 const emit = defineEmits(['signout','checked'])
 const modal=ref(null), panel=ref(null), state=ref(null), view=ref('review'), reading=ref(null)
-const language=ref('en'), busy=ref(false), error=ref(''), blocked=ref(false)
+const busy=ref(false), error=ref(''), blocked=ref(false)
 const provider=computed(()=>props.surface==='dashboard')
 const path=computed(()=>provider.value?'/business/agreements':'/customer/agreements')
-const ar=computed(()=>language.value==='ar')
+const ar=computed(()=>props.locale==='ar')
 const t=(en,arabic)=>ar.value ? arabic : en
 const name=computed(()=>provider.value ? t('Provider terms','شروط مقدمي الخدمة') : t('Customer terms','شروط العملاء'))
 const ownerNeeded=computed(()=>state.value?.pending && !state.value?.subject.can_sign)
@@ -40,7 +40,6 @@ async function load(kind='login'){
   const id=++generation
   const result=await props.api(path.value)
   if(id!==generation)return
-  language.value=props.locale==='ar'?'ar':'en'
   if(kind==='login') emit('checked',Boolean(result.data?.pending))
   error.value=''
   blocked.value=kind==='required'
@@ -76,7 +75,7 @@ async function agree(){
   error.value=''
   const res=await props.api(path.value,{method:'POST',body:{
     policy_id:release.value.id, subject_id:state.value.subject.id, user_id:state.value.user_id,
-    accepted:true, locale:language.value, surface:props.surface,
+    accepted:true, locale:'en', surface:props.surface,
   }})
   if(id!==generation)return
   busy.value=false
@@ -103,7 +102,6 @@ function required(event){
   if(event.detail===(provider.value?'provider':'customer'))load('required')
 }
 function history(){ load('history') }
-watch(()=>props.locale,lang=>{ language.value=lang==='ar'?'ar':'en' })
 watch(()=>props.identity,reset)
 watch(()=>props.quiet,value=>{if(!value && !modal.value?.open)load()})
 onMounted(()=>{
@@ -118,12 +116,12 @@ onUnmounted(()=>{
 })
 </script>
 <template>
-  <dialog ref="modal" data-no-translate class="agreement" :dir="ar?'rtl':'ltr'" :lang="language"
+  <dialog ref="modal" data-no-translate class="agreement" translate="no" :dir="ar?'rtl':'ltr'" :lang="ar?'ar':'en'"
       aria-labelledby="agreement-title" @cancel.prevent="close" @click.self="close">
     <div class="sheet">
       <header>
         <span class="seal"><component :is="ownerNeeded?LockKeyhole:view==='history'?History:view==='done'?CheckCircle2:ShieldCheck" :size="23"/></span>
-        <button class="language" :disabled="busy" @click="language=ar?'en':'ar'"><Languages :size="16"/>{{ar?'English':'العربية'}}</button>
+        <span class="language">{{t('Terms in English','الشروط باللغة الإنجليزية')}}</span>
         <button class="icon" :disabled="busy" :aria-label="t('Close','إغلاق')" @click="close"><X :size="20"/></button>
       </header>
       <main ref="panel">
@@ -138,9 +136,9 @@ onUnmounted(()=>{
         <p v-if="state?.subject.business" class="business">{{state.subject.business}}</p>
         <template v-if="view==='text' && reading">
           <p>{{t('Version','الإصدار')}} {{reading.version}} · <bdi dir="ltr">{{reading.effective_at}}</bdi></p>
-          <section v-for="(s,key) in reading.sections" :key="key">
-            <h3>{{ar?s.title_ar:s.title}}</h3>
-            <div class="copy">{{s[language]}}</div>
+          <section v-for="(s,key) in reading.sections" :key="key" lang="en" dir="ltr">
+            <h3>{{s.title}}</h3>
+            <div class="copy">{{s.en}}</div>
           </section>
         </template>
         <template v-else-if="view==='history' && state">
@@ -155,10 +153,10 @@ onUnmounted(()=>{
           <p v-else>{{provider?t('Accept on behalf of your business to continue managing it.','وافق نيابةً عن نشاطك لمتابعة إدارته.'):t('Accept before making a new booking, joining an event or starting a membership.','وافق قبل إجراء حجز جديد أو الانضمام إلى فعالية أو بدء عضوية.')}}</p>
           <div class="changes">
             <h3>{{t('What changed','ما الذي تغير؟')}}</h3>
-            <div dir="auto">{{state.changes[0].summary}}</div>
+            <div dir="ltr" lang="en">{{state.changes[0].summary}}</div>
             <details v-if="state.changes.length>1">
               <summary>{{t('Earlier changes','التغييرات السابقة')}} ({{state.changes.length-1}})</summary>
-              <p v-for="item in state.changes.slice(1)" :key="item.version" dir="auto">{{item.version}} · {{item.summary}}</p>
+              <p v-for="item in state.changes.slice(1)" :key="item.version" dir="ltr" lang="en">{{item.version}} · {{item.summary}}</p>
             </details>
           </div>
           <button class="row terms" :disabled="busy" @click="read(release.version)">

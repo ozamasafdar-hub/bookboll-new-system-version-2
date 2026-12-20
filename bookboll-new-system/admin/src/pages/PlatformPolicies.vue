@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, onMounted, onUnmounted } from 'vue'
-import { FileText, Store, ShieldCheck, Search, PencilLine, Eye, History, Columns2, Check, Save, Send, Clock3, ArrowUpRight, AlertTriangle, Languages, ChevronDown, ClipboardCheck } from 'lucide-vue-next'
+import { FileText, Store, ShieldCheck, Search, PencilLine, Eye, History, Columns2, Check, Save, Send, Clock3, ArrowUpRight, AlertTriangle, ChevronDown, ClipboardCheck } from 'lucide-vue-next'
 import { apiFetch } from '../lib/api.js'
 import { businessBaseUrl, webBaseUrl } from '../lib/appBase.js'
 import { appLang } from '../lib/autoTranslate.js'
@@ -17,21 +17,20 @@ const modes = computed(()=>[
   ['compare',tr('Compare','مقارنة'),Columns2],['history',tr('History','السجل'),History],
   ['review',tr('Review','مراجعة'),ClipboardCheck]
 ])
-const doc = ref('customer'), mode = ref('edit'), lang = ref(appLang.value==='ar'?'ar':'en')
+const doc = ref('customer'), mode = ref('edit')
 const topic = ref(''), search = ref(''), state = ref(null), busy = ref(false), dirty = ref(false)
 const error = ref(''), message = ref(''), when = ref(''), reviewed = ref(false), confirmed = ref(false)
 const active = computed(()=>documents.value.find(d=>d[0]===doc.value))
 const draft = computed(()=>state.value?.draft)
 const entries = computed(()=>Object.entries(draft.value?.sections || {}))
 const section = computed(()=>draft.value?.sections[topic.value])
-const title = s => lang.value==='ar' ? s.title_ar : s.title
 const matches = computed(()=>entries.value.filter(([,s])=>Object.values(s).join(' ').toLowerCase().includes(search.value.toLowerCase().trim())))
 const latest = computed(()=>state.value?.history[state.value.scheduled?1:0])
 const tokens = s => s.match(/\[\[\w+\]\]/g) || []
-function resolved(text,language=lang.value){
+function resolved(text){
   return text.replace(/\[\[(\w+)\]\]/g,(tag,key)=>{
     const rule = state.value.rules[key]
-    return (typeof rule==='object' ? rule?.[language] : rule) ?? tag
+    return rule ?? tag
   })
 }
 const field = ref(null)
@@ -40,15 +39,15 @@ function insert(token){
   const el = field.value
   if(!el || readonly.value || el.value.includes(token))return
   el.setRangeText(token,el.selectionStart,el.selectionEnd,'end')
-  section.value[lang.value]=el.value
+  section.value.en=el.value
   el.focus()
   edit()
 }
 function correctTokens(id,text){
   return tokens(text).sort().join()===state.value.tokens[id].slice().sort().join()
 }
-const pending = computed(()=>entries.value.filter(([id,s])=>!/[a-z]/i.test(s.en.replace(/\[\[\w+\]\]/g,'')) || !/[\u0621-\u064a]/.test(s.ar) || !correctTokens(id,s.en) || !correctTokens(id,s.ar)))
-const changed = computed(()=>entries.value.filter(([k,s])=>['en','ar'].some(l=>resolved(s[l],l).trim()!==latest.value?.sections[k]?.[l])))
+const pending = computed(()=>entries.value.filter(([id,s])=>!/[a-z]/i.test(s.en.replace(/\[\[\w+\]\]/g,'')) || /\p{Script=Arabic}/u.test(s.en) || !correctTokens(id,s.en)))
+const changed = computed(()=>entries.value.filter(([k,s])=>resolved(s.en).trim()!==latest.value?.sections[k]?.en))
 const readonly = computed(()=>busy.value || state.value?.scheduled)
 const canRelease = computed(()=> !readonly.value && !dirty.value && !state.value.rules_changed && changed.value.length && !pending.value.length && draft.value.summary.trim() && reviewed.value && confirmed.value)
 function resetReview(){ reviewed.value=false; confirmed.value=false; when.value='' }
@@ -92,7 +91,7 @@ async function load(action='get'){
     }
     body={confirmed:true,reviewed:true,effective_at:when.value?new Date(when.value).toISOString():null}
   } else if(action==='save'){
-    body={summary:draft.value.summary,sections:Object.fromEntries(entries.value.map(([key,{en,ar}])=>[key,{en,ar}]))}
+    body={summary:draft.value.summary,sections:Object.fromEntries(entries.value.map(([key,{en}])=>[key,{en}]))}
   }
   if(body) Object.assign(body,{revision:state.value.revision,rule_id:state.value.rule_id})
   error.value=message.value=''
@@ -126,10 +125,10 @@ onUnmounted(()=>clearTimeout(timer))
 </script>
 
 <template>
-<div class="page policy" data-no-translate :dir="appLang==='ar'?'rtl':'ltr'">
+<div class="page policy" data-no-translate translate="no" :dir="appLang==='ar'?'rtl':'ltr'">
   <header>
     <div><h1>{{tr('Platform policies','سياسات المنصة')}}</h1>
-      <p>{{tr('Manage the terms people see across Bookboll.','إدارة الشروط التي تظهر لمستخدمي بوكبول.')}}</p>
+      <p>{{tr('All policies are written and shown in English.','تُكتب جميع السياسات وتُعرض باللغة الإنجليزية.')}}</p>
     </div>
     <a :href="active[3]" target="_blank" rel="noopener">{{tr('View live page','عرض الصفحة الحالية')}} <ArrowUpRight :size="16"/></a>
   </header>
@@ -147,30 +146,27 @@ onUnmounted(()=>clearTimeout(timer))
         <nav>
           <button v-for="[key,name,icon] in modes" :key="key" :aria-pressed="mode===key" @click="changeMode(key)"><component :is="icon" :size="16"/>{{name}}</button>
         </nav>
-        <div class="languages"><Languages :size="16"/>
-          <button v-for="l in ['en','ar']" :key="l" :aria-pressed="lang===l" @click="lang=l">{{l==='en'?'English':'العربية'}}</button>
-        </div>
       </div>
       <div v-if="mode==='edit'" class="split">
         <aside>
           <label class="search"><Search :size="16"/><input type="search" v-model="search" :placeholder="tr('Find a topic','ابحث عن موضوع')" :aria-label="tr('Find a topic','ابحث عن موضوع')"></label>
-          <select v-if="!search" class="mobile" v-model="topic" :aria-label="tr('Topic','الموضوع')">
-            <option v-for="[id,s] in entries" :key="id" :value="id">{{title(s)}}</option>
+          <select lang="en" dir="ltr" v-if="!search" class="mobile" v-model="topic" :aria-label="tr('Topic','الموضوع')">
+            <option v-for="[id,s] in entries" :key="id" :value="id">{{s.title}}</option>
           </select>
           <div class="topics" :class="{results:search}">
-            <button v-for="[id,s] in matches" :key="id" :aria-pressed="topic===id" @click="openTopic(id)">
-              <span>{{entries.findIndex(([k])=>k===id)+1}}</span>{{title(s)}}
+            <button lang="en" dir="ltr" v-for="[id,s] in matches" :key="id" :aria-pressed="topic===id" @click="openTopic(id)">
+              <span>{{entries.findIndex(([k])=>k===id)+1}}</span>{{s.title}}
             </button>
             <p v-if="!matches.length">{{tr('No topics found','لا توجد نتائج')}}</p>
           </div>
         </aside>
-        <div class="write" :dir="lang==='ar'?'rtl':'ltr'">
-          <h2><label for="policy-text">{{title(section)}}</label></h2>
-          <textarea ref="field" id="policy-text" :lang="lang" :readonly="readonly" v-model="section[lang]" @input="edit" maxlength="15000" :placeholder="lang==='ar'?'أضف النص العربي للمراجعة':'Enter the English text for review'"></textarea>
+        <div class="write" dir="ltr">
+          <h2><label lang="en" for="policy-text">{{section.title}}</label></h2>
+          <textarea ref="field" id="policy-text" lang="en" dir="ltr" :readonly="readonly" v-model="section.en" @input="edit" maxlength="15000" placeholder="Enter the English text for review"></textarea>
           <div v-if="required.length" class="rules">
             <p>{{tr('Checkout values · Select a missing value to insert it.','قيم الدفع · اضغط لإدراج القيمة الناقصة.')}}</p>
-            <button v-for="token in required" :key="token" :disabled="readonly || section[lang].includes(token)" @click="insert(token)">
-              <Check v-if="section[lang].includes(token)" :size="14"/><span v-else>+</span>
+            <button v-for="token in required" :key="token" :disabled="readonly || section.en.includes(token)" @click="insert(token)">
+              <Check v-if="section.en.includes(token)" :size="14"/><span v-else>+</span>
               <code dir="ltr">{{token}}</code>
             </button>
           </div>
@@ -179,15 +175,15 @@ onUnmounted(()=>clearTimeout(timer))
       <div v-else-if="mode==='review'" class="read review">
         <h2>{{tr('Review changes','مراجعة التغييرات')}}</h2>
         <p>{{active[4]}}</p>
-        <details v-if="pending.length"><summary>{{tr('Topics to review in both languages','مواضيع للمراجعة باللغتين')}} · {{pending.length}}</summary>
-          <button v-for="[key,s] in pending" :key="key" @click="openTopic(key)">{{title(s)}}</button>
+        <details v-if="pending.length"><summary>{{tr('Topics to review','مواضيع للمراجعة')}} · {{pending.length}}</summary>
+          <button lang="en" dir="ltr" v-for="[key,s] in pending" :key="key" @click="openTopic(key)">{{s.title}}</button>
         </details>
-        <label>{{tr('Change summary','ملخص التغييرات')}}<textarea maxlength="500" rows="2" :readonly="readonly" v-model="draft.summary" @input="edit" /></label>
+        <label>{{tr('Change summary in English','ملخص التغييرات بالإنجليزية')}}<textarea lang="en" dir="ltr" maxlength="500" rows="2" :readonly="readonly" v-model="draft.summary" @input="edit" /></label>
         <template v-if="state.can_publish && !state.scheduled">
           <label>{{tr('Publish now or pick a local time','انشر الآن أو حدد وقتًا محليًا')}} · {{Intl.DateTimeFormat().resolvedOptions().timeZone}}
             <input type="datetime-local" v-model="when">
           </label>
-          <label><input type="checkbox" v-model="reviewed">{{tr('I reviewed both languages and the checkout rules.','راجعت اللغتين وقواعد الدفع.')}}</label>
+          <label><input type="checkbox" v-model="reviewed">{{tr('I reviewed the terms and checkout rules.','راجعت النص وقواعد الدفع.')}}</label>
           <label><input type="checkbox" v-model="confirmed">{{tr('I confirm the audience and pages above. Published versions are permanent.','أؤكد الجمهور والصفحات أعلاه. النسخ المنشورة دائمة.')}}</label>
           <button class="primary publish" :disabled="!canRelease" @click="load('publish')"><Send :size="16"/>{{when?tr('Schedule publication','جدولة النشر'):tr('Publish now','النشر الآن')}}</button>
           <p v-if="dirty || !draft.summary.trim()">{{tr('Save a draft with a summary first.','احفظ مسودة مع ملخص أولاً.')}}</p>
@@ -197,19 +193,19 @@ onUnmounted(()=>clearTimeout(timer))
       <div v-else-if="mode==='history'" class="read">
         <p v-if="!state.history.length">{{tr('No releases yet. The existing page is still live.','لا توجد إصدارات بعد. لا تزال الصفحة الحالية منشورة.')}}</p>
         <details v-for="(item,i) in state.history" :key="item.version">
-          <summary>v{{item.version}} · {{i===0 && state.scheduled?tr('Scheduled','مجدول'):tr('Effective','تاريخ السريان')}} · <bdi dir="ltr">{{item.effective_at}}</bdi><strong>{{item.summary}}</strong></summary>
+          <summary>v{{item.version}} · {{i===0 && state.scheduled?tr('Scheduled','مجدول'):tr('Effective','تاريخ السريان')}} · <bdi dir="ltr">{{item.effective_at}}</bdi><strong lang="en" dir="ltr">{{item.summary}}</strong></summary>
           <p>{{tr('Drafted by','المحرر')}} #{{item.editor}} · {{tr('Approved by','المعتمد')}} #{{item.publisher}} · {{item.published_at}}</p>
-          <section v-for="(s,id) in item.sections" :key="id" :dir="lang==='ar'?'rtl':'ltr'"><h3>{{title(s)}}</h3><div>{{s[lang]}}</div></section>
+          <section v-for="(s,id) in item.sections" :key="id" dir="ltr" lang="en"><h3>{{s.title}}</h3><div>{{s.en}}</div></section>
         </details>
       </div>
-      <div v-else class="read" :dir="lang==='ar'?'rtl':'ltr'">
+      <div v-else class="read" dir="ltr" lang="en">
         <p v-if="mode==='compare' && !latest">{{tr('First release. Use View live page to check the original text.','الإصدار الأول. افتح الصفحة الحالية لمراجعة النص الأصلي.')}}</p>
         <p v-else-if="mode==='compare' && !changed.length">{{tr('No changes','لا توجد تغييرات')}}</p>
         <section v-for="[key,s] in (mode==='compare'?changed:entries)" :key="key">
-          <h3>{{title(s)}}</h3>
+          <h3>{{s.title}}</h3>
           <div :class="{pair:mode==='compare'&&latest}">
-            <div v-if="mode==='compare' && latest"><strong>{{tr('Published','منشور')}}</strong>{{latest.sections[key]?.[lang]}}</div>
-            <div><strong v-if="mode==='compare'">{{tr('Draft','مسودة')}}</strong>{{resolved(s[lang]) || tr('Translation needed','الترجمة مطلوبة')}}</div>
+            <div v-if="mode==='compare' && latest"><strong>{{tr('Published','منشور')}}</strong>{{latest.sections[key]?.en}}</div>
+            <div><strong v-if="mode==='compare'">{{tr('Draft','مسودة')}}</strong>{{resolved(s.en) || tr('Text required','النص مطلوب')}}</div>
           </div>
         </section>
       </div>
@@ -224,7 +220,7 @@ onUnmounted(()=>clearTimeout(timer))
 
 <style scoped>
 .policy{max-width:1160px;margin:auto;color:var(--text);padding-bottom:44px;--tint:color-mix(in srgb,var(--primary) 9%,var(--surface))}
-header,.docs,nav,footer,.tools,.languages,.search,.warn,footer span,a,button{display:flex;align-items:center;gap:8px}
+header,.docs,nav,footer,.tools,.search,.warn,footer span,a,button{display:flex;align-items:center;gap:8px}
 header,footer,.tools{justify-content:space-between;flex-wrap:wrap}
 h1,h2,h3,p{margin:0}
 h1{font-size:25px;letter-spacing:-.5px}
@@ -239,14 +235,12 @@ button:disabled{cursor:default;opacity:.62}
 .docs{margin:22px 0 14px;gap:10px}
 .docs button,.paper,textarea,input[type=datetime-local],.search,select{border:1px solid var(--border);background:var(--surface);color:var(--text)}
 .docs button{padding:12px 16px;min-height:46px}
-nav button,.languages button{color:var(--text-muted)}
+nav button{color:var(--text-muted)}
 button[aria-pressed=true],.topics button:hover{background:var(--tint);color:var(--primary-ink)}
 .docs button[aria-pressed=true]{border-color:var(--primary)}
 .paper{border-radius:16px;box-shadow:0 4px 15px #17294206}
 .tools{padding:12px 16px;border-bottom:1px solid var(--border)}
-.tools nav,.languages{gap:3px}
-.languages{color:var(--text-muted)}
-.languages button{padding:7px 10px;min-height:38px}
+.tools nav{gap:3px}
 .split{display:grid;grid-template-columns:270px minmax(0,1fr)}
 aside{border-inline-end:1px solid var(--border);padding:16px 10px;min-width:0}
 .search{padding:0 10px;border-radius:9px;margin:0 5px 10px;color:var(--text-muted)}

@@ -17,7 +17,7 @@ final class PolicyAgreementController extends Controller
                 'policy_id'=>'required|integer|min:1',
                 'subject_id'=>'required|integer|min:1',
                 'user_id'=>'required|integer|min:1',
-                'locale'=>'required|in:en,ar',
+                'locale'=>'required|in:en',
                 'surface'=>$document==='provider' ? 'required|in:dashboard' : 'required|in:marketplace,provider_site',
             ]);
             $policies->accept($request,$document,$data);

@@ -42,6 +42,7 @@ it('never prompts for a privacy, provider or future release and checks the next 
 
 it('retains the first decision across sites, rejects stale submissions and handles skipped releases',function(){
     $this->payload['policy_id']=agreementRelease('customer');
+    $this->postJson($this->url,['locale'=>'ar']+$this->payload)->assertStatus(422);
     $this->postJson($this->url,['accepted'=>false]+$this->payload)->assertStatus(422);
     $this->postJson($this->url,['user_id'=>123456]+$this->payload)->assertStatus(409);
     $this->postJson($this->url,['surface'=>'provider_site']+$this->payload)->assertOk()->assertJsonPath('data.pending',false);

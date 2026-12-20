@@ -17,32 +17,26 @@ beforeEach(function () {
     $this->public = '/api/marketplace/policies/customer';
     $item = $this->getJson($this->url)->assertOk()->json('data');
     $this->payload = ['revision'=>0,'rule_id'=>$item['rule_id'],'summary'=>'Test terms',
-        'sections'=>array_map(fn($s)=>['en'=>$s['en'],'ar'=>$s['ar']],$item['draft']['sections'])];
+        'sections'=>array_map(fn($s)=>['en'=>$s['en']],$item['draft']['sections'])];
     $this->approve = ['revision'=>1,'rule_id'=>$item['rule_id'],'confirmed'=>true,'reviewed'=>true];
 });
 
-it('keeps default event settlement and explicit agreement notices consistent in both languages', function () {
+it('keeps default event settlement and explicit agreement notices consistent in English', function () {
     $defaults = [];
     foreach (['customer','provider','privacy'] as $document) {
         $defaults[$document] = $this->getJson('/api/admin/platform-policies/'.$document)
             ->assertOk()->json('data.draft.sections');
     }
 
-    foreach (['en'=>'Accept and continue', 'ar'=>'الموافقة والمتابعة'] as $language=>$action) {
-        foreach (['customer','provider'] as $audience) {
-            $terms = $defaults[$audience];
-            expect($terms['events'][$language])->toContain('Wise')
-                ->toContain($language === 'en' ? 'credit' : 'رصيد')
-                ->not->toContain('own connected Stripe account', 'حسابه الخاص المرتبط بمنصة Stripe');
-            expect($terms['changes'][$language])->toContain($action);
-        }
-        expect($defaults['privacy']['changes'][$language])
-            ->toContain($language === 'en' ? 'No acceptance is required' : 'لا يلزم قبول')
-            ->not->toContain($action);
+    foreach (['customer','provider'] as $audience) {
+        $terms = $defaults[$audience];
+        expect($terms['events']['en'])->toContain('Wise', 'credit')->not->toContain('own connected Stripe account');
+        expect($terms['changes']['en'])->toContain('Accept and continue');
     }
+    expect($defaults['privacy']['changes']['en'])->toContain('No acceptance is required')->not->toContain('Accept and continue');
 });
 
-it('keeps drafts private and releases both languages at the UTC boundary', function () {
+it('keeps drafts private and releases English terms at the UTC boundary', function () {
     $this->putJson($this->url,$this->payload)->assertOk();
     $this->getJson($this->public)->assertJsonPath('data.release',null);
     $this->putJson($this->url,$this->payload)->assertStatus(409);
@@ -51,7 +45,7 @@ it('keeps drafts private and releases both languages at the UTC boundary', funct
     $this->getJson($this->public)->assertJsonPath('data.release',null);
     $this->travel(61)->minutes();
     $this->getJson($this->public)->assertJsonPath('data.release.version',1)
-        ->assertJsonPath('data.release.sections.about.ar',$this->payload['sections']['about']['ar'])
+        ->assertJsonPath('data.release.sections.about.en',$this->payload['sections']['about']['en'])
         ->assertDontSee('[[event]]')->assertDontSee('editor_id');
     $first=$this->getJson($this->public.'/1')->json('data.release');
     $this->payload['sections']['about']['en']='Updated text';
@@ -76,8 +70,8 @@ it('requires the editor grant and reserves publication for super admins',functio
     }
 });
 
-it('requires review, both languages and current checkout rules', function () {
-    $this->payload['sections']['events']['ar']='';
+it('requires review, English text and current checkout rules', function () {
+    $this->payload['sections']['events']['en']='';
     $this->putJson($this->url,$this->payload)->assertOk();
     $this->postJson($this->url.'/publish',$this->approve)->assertStatus(422);
     $this->postJson($this->url.'/publish',array_diff_key($this->approve,['confirmed'=>1]))->assertStatus(422);
@@ -100,32 +94,51 @@ it('isolates disposable preview releases from the live policy',function(){
     $this->assertDatabaseCount('platform_policies',0);
 });
 
-it('releases complete Arabic defaults with the same rule tokens and figures as English', function () {
+it('publishes all English topics with resolved checkout values', function () {
     foreach (['customer'=>16, 'provider'=>17, 'privacy'=>12] as $document=>$count) {
         $url = '/api/admin/platform-policies/'.$document;
         $item = $this->getJson($url)->assertOk()->json('data');
         $sections = $item['draft']['sections'];
         expect($sections)->toHaveCount($count);
-        foreach ($sections as $key=>$section) {
-            expect($section['title_ar'])->toMatch('/\p{Arabic}/u');
-            expect($section['ar'])->toMatch('/\p{Arabic}/u');
-            foreach (['en','ar'] as $locale) {
-                preg_match_all('/\[\[\w+\]\]%?|\d+|•|\n\n|support@bookboll\.com/u', $section[$locale], $matches);
-                $values[$locale] = $matches[0];
-                sort($values[$locale]);
-            }
-            $this->assertSame($values['en'], $values['ar'], "$document/$key");
-        }
-
         $this->putJson($url, [
-            'revision'=>0, 'rule_id'=>$item['rule_id'], 'summary'=>'Test terms',
-            'sections'=>array_map(fn($s)=>['en'=>$s['en'],'ar'=>$s['ar']], $sections),
+            'revision'=>0, 'rule_id'=>$item['rule_id'], 'summary'=>'Updated terms',
+            'sections'=>array_map(fn($s)=>['en'=>$s['en']], $sections),
         ])->assertOk();
-        $this->postJson($url.'/publish', array_replace($this->approve, ['rule_id'=>$item['rule_id']]))->assertOk();
+        $this->postJson($url.'/publish', ['rule_id'=>$item['rule_id']]+$this->approve)->assertOk();
         $released = $this->getJson('/api/marketplace/policies/'.$document)->assertOk()->json('data.release.sections');
         expect(array_keys($released))->toBe(array_keys($sections));
-        foreach ($released as $section) {
-            expect($section['ar'])->toMatch('/\p{Arabic}/u')->not->toContain('[[');
+        foreach ($sections as $key=>$section) {
+            expect(array_keys($section))->toBe(['title','en']);
+            $expected = $section['en'];
+            foreach ($item['rules'] as $name=>$value) {
+                $expected = str_replace("[[$name]]", (string)$value, $expected);
+            }
+            expect($released[$key])->toBe(['title'=>$section['title'], 'en'=>trim($expected)]);
+            expect($expected)->not->toContain('[[')->not->toMatch('/\p{Arabic}/u');
         }
     }
+});
+
+it('rejects translated fields and mixed-language copy', function () {
+    $data = $this->payload;
+    $data['sections']['about']['ar'] = 'الموافقة';
+    $this->putJson($this->url,$data)->assertUnprocessable();
+    $this->payload['sections']['about']['en'] .= ' الموافقة';
+    $this->payload['summary'] = 'الموافقة';
+    $this->putJson($this->url,$this->payload)->assertJsonValidationErrors(['sections.about.en','summary']);
+});
+
+it('reads only English from older releases without rewriting or republishing them', function () {
+    $this->putJson($this->url,$this->payload)->assertOk();
+    $this->postJson($this->url.'/publish',$this->approve)->assertOk();
+    $row = \Illuminate\Support\Facades\DB::table('platform_policies')->where('version',1);
+    $snapshot = json_decode($row->value('snapshot'),true);
+    $snapshot['about'] += ['ar'=>'الموافقة', 'title_ar'=>'شروط'];
+    $saved = json_encode($snapshot);
+    $row->update(['snapshot'=>$saved]);
+    $this->getJson($this->public.'/1')->assertOk()->assertJsonMissingPath('data.release.sections.about.ar');
+    $this->getJson($this->url)->assertOk()->assertJsonMissingPath('data.history.0.sections.about.title_ar');
+    $this->putJson($this->url,['revision'=>2]+$this->payload)->assertOk();
+    $this->postJson($this->url.'/publish',['revision'=>3]+$this->approve)->assertUnprocessable();
+    expect($row->value('snapshot'))->toBe($saved);
 });

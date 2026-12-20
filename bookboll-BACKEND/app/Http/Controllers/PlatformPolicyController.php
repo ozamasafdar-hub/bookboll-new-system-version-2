@@ -42,7 +42,7 @@ class PlatformPolicyController extends Controller
         $next = $version === null ? $query->where('effective_at','>',$time)->min('effective_at') : null;
         return $this->reply([
             'release'=>$row ? ['version'=>$row->version, 'effective_at'=>$row->effective_at.' UTC',
-                'sections'=>json_decode($row->snapshot,true)] : null,
+                'sections'=>Policy::englishSections(json_decode($row->snapshot,true))] : null,
             'refresh_seconds'=>$next ? max(1, strtotime($next.' UTC') - $time->timestamp) : null,
         ]);
     }
@@ -55,9 +55,11 @@ class PlatformPolicyController extends Controller
         $latest = $history->first();
         $rules = Policy::rules($document);
         $content = json_decode($draft->content ?? 'null', true) ?? ['sections'=>Policy::seed($document),'summary'=>''];
+        $content['sections'] = Policy::englishSections($content['sections']);
+        if (Policy::summary($content['summary']) !== $content['summary']) $content['summary'] = '';
         $now = now('UTC')->toDateTimeString();
         return $this->reply([
-            'revision'=>$draft->revision ?? 0, 'draft'=>$content,
+            'revision'=>$draft->revision ?? 0, 'draft'=>['sections'=>$content['sections'],'summary'=>$content['summary']],
             'can_publish'=>RoleGrantGuard::primaryTeamRole($request->user()) === 'super_admin',
             'tokens'=>array_map(function ($section) {
                 preg_match_all('/\[\[(\w+)\]\]/', $section['en'], $matches);
@@ -69,7 +71,7 @@ class PlatformPolicyController extends Controller
             'history'=>$history->map(fn($row)=>[
                 'version'=>$row->version, 'effective_at'=>$row->effective_at.' UTC',
                 'published_at'=>$row->created_at.' UTC','editor'=>$row->editor_id,'publisher'=>$row->publisher_id,
-                'summary'=>json_decode($row->content,true)['summary'], 'sections'=>json_decode($row->snapshot,true),
+                'summary'=>Policy::summary(json_decode($row->content,true)['summary']), 'sections'=>Policy::englishSections(json_decode($row->snapshot,true)),
             ]),
         ]);
     }
@@ -94,10 +96,10 @@ class PlatformPolicyController extends Controller
         if ($publish) {
             $fields += ['effective_at'=>'nullable|date|after:now','confirmed'=>'accepted','reviewed'=>'accepted'];
         } else {
-            $fields += ['summary'=>'nullable|string|max:500','sections'=>'required|array:'.implode(',',array_keys($seed))];
+            $fields += ['summary'=>['nullable','string','max:500','not_regex:/\p{Arabic}/u'],'sections'=>'required|array:'.implode(',',array_keys($seed))];
             foreach ($seed as $key => $_) {
-                $fields["sections.$key"] = 'required|array:en,ar';
-                foreach (['en','ar'] as $lang) $fields["sections.$key.$lang"] = 'present|nullable|string|max:15000';
+                $fields["sections.$key"] = 'required|array:en';
+                $fields["sections.$key.en"] = ['present','nullable','string','max:15000','not_regex:/\p{Arabic}/u'];
             }
         }
         $input = $request->validate($fields);
@@ -116,8 +118,10 @@ class PlatformPolicyController extends Controller
             if ($publish) {
                 $content = json_decode($draft->content ?? 'null',true);
                 abort_unless(!empty(trim($content['summary'] ?? '')) && $content['rules'] == $rules, 422, 'Save the reviewed draft and change summary first.');
+                abort_unless(Policy::summary($content['summary']) === $content['summary'], 422, 'Save an English change summary first.');
+                $content['sections'] = Policy::englishSections($content['sections']);
                 $snapshot = Policy::resolve($content['sections'],$rules,$document);
-                abort_if($latest && json_decode($latest->snapshot,true) === $snapshot, 422, 'No changes to publish.');
+                abort_if($latest && Policy::englishSections(json_decode($latest->snapshot,true)) === $snapshot, 422, 'No changes to publish.');
                 DB::table('platform_policies')->insert([
                     'workspace'=>$draft->workspace,'document'=>$document,'version'=>($latest->version ?? 0)+1,
                     'revision'=>$draft->revision,'editor_id'=>$draft->editor_id,'publisher_id'=>$user->id,
@@ -128,7 +132,7 @@ class PlatformPolicyController extends Controller
                 $content['summary'] = '';
             } else {
                 foreach ($input['sections'] as $id => $text) {
-                    foreach (['en','ar'] as $lang) $seed[$id][$lang] = $text[$lang] ?? '';
+                    $seed[$id]['en'] = $text['en'] ?? '';
                 }
                 $content = ['sections'=>$seed, 'summary'=>$input['summary'] ?? '', 'rules'=>$rules];
                 $changes['editor_id'] = $user->id;
