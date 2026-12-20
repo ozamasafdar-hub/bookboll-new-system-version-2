@@ -20,12 +20,17 @@ beforeEach(function () {
         foreach(['payment_id','source_type','type','method','status','currency','recipient','notes','charge_id','payment_intent_id']as$k)$t->string($k)->nullable();
         $t->decimal('amount',12,3);$t->json('financial_context')->nullable();$t->json('processing_cost')->nullable();$t->json('processor_adjustment')->nullable();$t->date('date')->nullable();$t->timestamp('paid_at')->nullable();$t->timestamps();
     });
-    Schema::create('payment_refunds',function(Blueprint $t){$t->id();$t->string('status');});
+    Schema::create('payment_refunds',function(Blueprint $t){
+        $t->id(); $t->string('status'); $t->string('charge_id')->nullable(); $t->string('booking_scope')->nullable();
+        $t->unique(['charge_id', 'booking_scope'], 'refund_charge_scope_unique');
+    });
     Schema::create('payment_allocations',function(Blueprint $t){$t->id();$t->unsignedBigInteger('payment_id');$t->string('bucket');$t->bigInteger('amount_minor');$t->string('currency');$t->decimal('fee_rate')->nullable();$t->string('basis');$t->timestamps();});
     Schema::create('loyalty_checkout_quotes',function(Blueprint $t){$t->id();$t->string('quote_id')->nullable();});
     (require database_path('migrations/2026_12_10_000002_create_customer_booking_credits.php'))->up();
     (require database_path('migrations/2026_12_11_000001_add_credit_refund_delivery.php'))->up();
     (require database_path('migrations/2026_12_12_000001_add_native_customer_credit.php'))->up();
+    // Exercise the current credit schema. Eloquent caches these columns for the rest of this process.
+    (require database_path('migrations/2026_12_19_000003_partial_refund_portions.php'))->up();
     Schema::create('bookboll_treasury_accounts',function(Blueprint $t){$t->id();$t->string('mode')->unique();$t->string('currency');$t->timestamps();});
     Schema::create('bookboll_treasury_entries',function(Blueprint $t){$t->id();$t->unsignedBigInteger('account_id');$t->unsignedBigInteger('payment_id');$t->string('event_key')->unique();$t->string('type');$t->bigInteger('amount_minor');$t->string('description');$t->json('metadata')->nullable();$t->timestamps();});
     Schema::create('stripe_wallet_payouts',function(Blueprint $t){$t->string('payout_id');$t->string('currency');$t->string('status');$t->boolean('automatic');$t->string('reconciliation_status');$t->timestamp('transactions_synced_at');});

@@ -214,3 +214,13 @@ function walletStripePayoutEvidence(\App\Models\BusinessWallet $wallet, $paidAt 
             'payout_id'=>$po,'balance_transaction_id'=>$bt,'charge_id'=>$charge,'currency'=>$wallet->currency]);
     }
 }
+
+/** Give test owners an active business, as required by the dashboard. */
+function dashboardBusinessFor(\App\Models\User $owner): \App\Models\Business
+{
+    $business = \App\Models\Business::create(['name'=>'QA '.$owner->id, 'username'=>'qa-owner-'.$owner->id,
+        'owner_id'=>$owner->id,'plan'=>'free','status'=>'active']);
+    \App\Models\BusinessMembership::create(['business_id'=>$business->id,'user_id'=>$owner->id,
+        'role'=>'owner','scope'=>'all','status'=>'active']);
+    return $business;
+}

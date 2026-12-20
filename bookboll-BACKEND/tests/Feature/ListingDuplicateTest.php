@@ -35,6 +35,7 @@ function dupUser(string $role): User
 {
     $u = User::factory()->create(['status' => User::ACTIVE, 'uuid' => (string) Str::uuid()]);
     $u->assignRole($role);
+    if ($role === 'provider_admin') dashboardBusinessFor($u);
 
     return $u->fresh();
 }

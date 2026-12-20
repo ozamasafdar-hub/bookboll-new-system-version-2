@@ -42,6 +42,7 @@ jobs:
         with:
           node-version: '22'
       - run: node scripts/check-payment-policy.mjs
+      - run: node --test scripts/prepare-payment-release.test.mjs
       - run: npm ci
         working-directory: bookboll-new-system/web
       - run: node --test tests/businessSignup.test.js tests/holdSession.test.js

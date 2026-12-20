@@ -108,6 +108,7 @@ it('allows a provider to edit owned rows but atomically rejects foreign rows and
     $role = Role::findOrCreate('provider_admin', 'web');
     $role->givePermissionTo(Permission::findOrCreate('manage_listings','web'));
     $provider->assignRole($role);
+    dashboardBusinessFor($provider);
     $owned = Venue::create(['name'=>'Owned venue','owner_user_id'=>$provider->id,'status'=>Venue::ACTIVE,'maps_url'=>'https://example.org']);
     $this->postJson($this->url, ['rows'=>[$this->closure, array_merge($this->closure,['location_id'=>$owned->id,'name'=>'Owned'])]])->assertOk();
     $ids = \App\Models\SpecialDay::orderBy('id')->pluck('id')->all();

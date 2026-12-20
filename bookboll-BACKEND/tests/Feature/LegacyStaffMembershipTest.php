@@ -289,7 +289,7 @@ it('refuses the platform settings to a provider account that resolves to no busi
     $stray = User::factory()->create(['status' => User::ACTIVE, 'owner_user_id' => null]);
     $stray->assignRole('facility_admin');
 
-    $this->actingAs($stray->fresh())->putJson('/api/admin/site-settings', ['brand_enabled' => true])->assertStatus(404);
+    $this->actingAs($stray->fresh())->putJson('/api/admin/site-settings', ['brand_enabled' => true])->assertForbidden();
 
     expect(\App\Models\Setting::where('key', 'brand_enabled')->exists())->toBeFalse();
 });

@@ -12,6 +12,7 @@ it('saves show_slot_capacity both ways', function () {
     Role::findOrCreate('provider_admin', 'web');
     $u = User::factory()->create(['status'=>User::ACTIVE,'uuid'=>(string)Str::uuid()]);
     $u->assignRole('provider_admin');
+    dashboardBusinessFor($u);
     $v = Venue::create(['name'=>'V','status'=>Venue::ACTIVE,'owner_user_id'=>$u->id,
         'maps_url'=>'https://maps.google.com/?q=0,0','min_advance_booking'=>0,'max_bookings_per_slot'=>1]);
     $l = Listing::create(['name'=>'C','venue_id'=>$v->id,'status'=>'active','base_price'=>100,

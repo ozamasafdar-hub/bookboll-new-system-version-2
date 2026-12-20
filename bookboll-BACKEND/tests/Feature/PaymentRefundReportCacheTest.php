@@ -26,7 +26,8 @@ beforeEach(function () {
         $table->timestamps();
     });
     $this->travelTo(now()->startOfSecond());
-    $this->refund = PaymentRefund::create(['stripe_refund_id'=>'re_cache', 'status'=>'pending',
+    // Keep this partial schema out of Eloquent's shared guardable-column cache.
+    $this->refund = PaymentRefund::forceCreate(['stripe_refund_id'=>'re_cache', 'status'=>'pending',
         'processor'=>['id'=>'re_cache','status'=>'pending'], 'synced_at'=>now()])->fresh();
 });
 
@@ -43,8 +44,8 @@ it('keeps replayed refund checks fresh without discarding cached reports', funct
     $previousCheck = $this->refund->synced_at->toIso8601String();
     for ($i=0; $i<3; $i++) {
         $this->travel(1)->minutes();
-        DB::transaction(fn () => $this->refund->update(['stripe_refund_id'=>'re_cache', 'status'=>'pending',
-            'processor'=>['id'=>'re_cache','status'=>'pending'], 'receipt_url'=>null, 'synced_at'=>now()]));
+        DB::transaction(fn () => $this->refund->forceFill(['stripe_refund_id'=>'re_cache', 'status'=>'pending',
+            'processor'=>['id'=>'re_cache','status'=>'pending'], 'receipt_url'=>null, 'synced_at'=>now()])->save());
         expect(PaymentReportCache::version())->toBe($version);
         expect(PaymentReportCache::remember('platform','rows',$build))->toBe(['build'=>1]);
     }
@@ -55,12 +56,12 @@ it('keeps replayed refund checks fresh without discarding cached reports', funct
 it('invalidates a changed refund status only after commit and ignores rolled back changes', function () {
     $version = PaymentReportCache::version();
     DB::beginTransaction();
-    $this->refund->update(['status'=>'succeeded','synced_at'=>now()]);
+    $this->refund->forceFill(['status'=>'succeeded','synced_at'=>now()])->save();
     expect(PaymentReportCache::version())->toBe($version);
     DB::rollBack();
     expect(PaymentReportCache::version())->toBe($version);
     DB::beginTransaction();
-    $this->refund->fresh()->update(['status'=>'succeeded','synced_at'=>now()]);
+    $this->refund->fresh()->forceFill(['status'=>'succeeded','synced_at'=>now()])->save();
     expect(PaymentReportCache::version())->toBe($version);
     DB::commit();
     expect(PaymentReportCache::version())->not->toBe($version);
@@ -72,7 +73,7 @@ it('invalidates changed processor evidence and receipt or amount facts after com
         ['stripe_refund_id'=>'re_verified']] as $facts) {
         $version = PaymentReportCache::version();
         DB::beginTransaction();
-        $this->refund->fresh()->update($facts+['synced_at'=>now()]);
+        $this->refund->fresh()->forceFill($facts+['synced_at'=>now()])->save();
         expect(PaymentReportCache::version())->toBe($version);
         DB::commit();
         expect(PaymentReportCache::version())->not->toBe($version);

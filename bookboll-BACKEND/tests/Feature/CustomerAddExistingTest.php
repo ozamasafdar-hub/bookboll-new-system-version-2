@@ -33,6 +33,7 @@ beforeEach(function () {
             'loyalty_tier_id' => $bronze,
         ], $extra));
         $u->assignRole($role);
+        if ($role === 'provider_admin') dashboardBusinessFor($u);
 
         return $u->fresh();
     };

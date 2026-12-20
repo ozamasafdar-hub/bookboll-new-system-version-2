@@ -17,7 +17,7 @@
 use App\Models\Booking;
 use App\Models\ClassProgram;
 use App\Models\BusinessCustomer;
-use App\Models\ClassSubscription;
+use App\Models\{ProviderMember, MembershipCollection};
 use App\Models\LoyaltyTier;
 use App\Models\User;
 use App\Models\Venue;
@@ -50,6 +50,7 @@ beforeEach(function () {
             'loyalty_tier_id' => $bronze,
         ]);
         $u->assignRole($role);
+        if ($role === 'provider_admin') dashboardBusinessFor($u);
 
         return $u->fresh();
     };
@@ -79,11 +80,11 @@ beforeEach(function () {
         'uuid'     => (string) Str::uuid(), 'name' => 'Program A',
         'venue_id' => $venA->id, 'mapped_owner_user_id' => $this->provA->id,
     ]);
-    ClassSubscription::create([
-        'uuid'           => (string) Str::uuid(), 'program_id' => $program->id,
-        // Deliberately different case: the rule matches on LOWER(email).
-        'customer_email' => 'Subscribed-To-A@test.local',
-    ]);
+    $member = ProviderMember::create(['program_id'=>$program->id,'created_by'=>$this->member->id,
+        'name'=>'Active member','starts_on'=>today(),'currency'=>'QAR']);
+    MembershipCollection::create(['reference'=>(string) Str::uuid(),'program_id'=>$program->id,'member_id'=>$member->id,
+        'customer_id'=>$this->member->id,'business_id'=>$this->provA->ownedBusiness->id,'channel'=>'marketplace',
+        'title'=>'Program A','interval'=>'month','currency'=>'QAR','amount_minor'=>1000,'status'=>'paid']);
 });
 
 /**
@@ -407,6 +408,8 @@ it('attributes a client added by staff to the owner, not the staff member', func
         'owner_user_id'   => $this->provA->id,
     ]);
     $staff->assignRole('staff');
+    \App\Models\BusinessMembership::create(['business_id'=>$this->provA->ownedBusiness->id,'user_id'=>$staff->id,
+        'role'=>'staff','scope'=>'all','status'=>'active']);
 
     $this->actingAs($staff->fresh())->postJson('/api/admin/customers', [
         'full_name' => 'Staff Added Client',
@@ -461,14 +464,18 @@ it('keeps platform loyalty points out of provider customer screens', function ()
  */
 function deskStaff($test, string $email, Venue $venue): User
 {
-    Role::findOrCreate('staff', 'web');
+    $deskRole = Role::findOrCreate('platform_staff', 'web');
+    foreach (\App\Support\Capabilities::roleMap()['platform_staff'] as $permission) {
+        $deskRole->givePermissionTo(\Spatie\Permission\Models\Permission::findOrCreate($permission, 'web'));
+    }
     $u = User::factory()->create([
         'email'           => $email,
         'status'          => User::ACTIVE,
         'loyalty_tier_id' => (int) LoyaltyTier::where('slug', 'bronze')->value('id'),
         'owner_user_id'   => null,            // no business behind this account
     ]);
-    $u->assignRole('staff');
+    $u->assignRole($deskRole);
+    $u->forceFill(['platform_scope_all'=>false, 'assigned_location_ids'=>[$venue->id]])->save();
     DB::table('user_venue')->insert(['user_id' => $u->id, 'venue_id' => $venue->id]);
 
     return $u->fresh();
@@ -494,9 +501,28 @@ it('lets desk staff on a Bookboll-operated venue see the clients they typed in',
         ->toContain('walk-in@test.local');
 });
 
-it('shares a desk-added client with colleagues pinned to the same venue', function () {
-    $desk      = deskVenue('Bookboll Desk Venue');
-    $jana      = deskStaff($this, 'jana@test.local', $desk);
+it('does not expose customers created by other platform staff through a shared venue pin', function () {
+    $desk = deskVenue('Bookboll Desk Venue');
+    $creator = deskStaff($this, 'creator@test.local', $desk);
+    $other = deskStaff($this, 'colleague@test.local', $desk);
+    $this->actingAs($creator)->postJson('/api/admin/customers', [
+        'full_name'=>'Private client', 'email'=>'private@test.local', 'status'=>'active',
+    ])->assertCreated();
+    $client = User::where('email', 'private@test.local')->firstOrFail();
+    expect(customersSeenBy($this, $other, '/api/admin/customers?records_per_page=50'))
+        ->not->toContain('private@test.local');
+    $this->actingAs($other)->getJson("/api/admin/customers/{$client->id}/profile")->assertNotFound();
+});
+
+it('shares a provider desk client with colleagues pinned to the same venue', function () {
+    // Only provider-side creators are included by AccessScope::venueTeamIds.
+    $desk = Venue::where('owner_user_id', $this->provA->id)->firstOrFail();
+    $jana = User::factory()->create(['status'=>User::ACTIVE, 'owner_user_id'=>$this->provA->id,
+        'loyalty_tier_id'=>$this->provA->loyalty_tier_id]);
+    $jana->assignRole(Role::findOrCreate('staff', 'web'));
+    \App\Models\BusinessMembership::create(['business_id'=>$this->provA->ownedBusiness->id,'user_id'=>$jana->id,
+        'role'=>'staff','scope'=>'selected','location_ids'=>[$desk->id],'status'=>'active']);
+    DB::table('user_venue')->insert(['user_id'=>$jana->id, 'venue_id'=>$desk->id]);
     $colleague = deskStaff($this, 'colleague@test.local', $desk);
 
     $this->actingAs($jana)->postJson('/api/admin/customers', [

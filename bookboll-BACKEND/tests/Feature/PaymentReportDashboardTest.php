@@ -19,7 +19,7 @@ uses(RefreshDatabase::class);
 beforeEach(function () {
     $this->seed(LoyaltyTierTableSeeder::class);
     $tier = LoyaltyTier::where('slug','bronze')->value('id');
-    foreach (['super_admin','provider_admin'] as $name) {
+    foreach (['super_admin','provider_admin','provider_viewer'] as $name) {
         $role = Role::findOrCreate($name,'web');
         $permissions = Capabilities::roleMap()[$name];
         foreach ($permissions as $permission) Permission::findOrCreate($permission,'web');
@@ -277,11 +277,15 @@ it('uses the ledger filters and permissions for payment analytics without leakin
     expect(array_column($provider['analytics']['venues'],'key'))->toBe([(string)$this->externalVenue->id]);
     $this->getJson('/api/admin/payments/analytics?business_id=bookboll')->assertOk()->assertJsonPath('data.summary',[]);
     $this->getJson('/api/admin/payments/analytics?from_date=2026-11-11&to_date=2026-11-01')->assertUnprocessable();
-    $viewer=Role::findOrCreate('provider_viewer','web');
-    $this->provider->syncRoles([$viewer]);
+    $viewer=User::factory()->create(['status'=>User::ACTIVE,'provider_id'=>$this->provider->id,
+        'loyalty_tier_id'=>$this->provider->loyalty_tier_id]);
+    $viewer->assignRole('provider_viewer');
+    \App\Models\BusinessMembership::create(['business_id'=>$this->business->id,'user_id'=>$viewer->id,
+        'role'=>'provider_viewer','scope'=>'all','status'=>'active']);
     app(PermissionRegistrar::class)->forgetCachedPermissions();
-    // Viewer has scoped view_payments. Export and document sharing remain separate permissions.
-    $this->actingAs($this->provider->fresh())->getJson('/api/admin/payments/analytics')->assertOk();
+    // A scoped viewer can read the report but cannot export or share documents.
+    $this->actingAs($viewer->fresh())->getJson('/api/admin/payments/analytics')->assertOk()
+        ->assertJsonPath('data.summary.0.total_sales',525);
     $this->getJson('/api/admin/payments/analytics?export=1')->assertForbidden();
     $this->postJson('/api/admin/payments/1/invoice/document',['action'=>'link'])->assertForbidden();
 });

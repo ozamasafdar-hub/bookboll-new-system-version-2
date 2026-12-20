@@ -18,10 +18,18 @@ const policy = JSON.parse(policyText)
 assert.equal(policy.status.production_plan_apply_verify_reverse_runner_implemented, true, 'Historical runner certification outstanding')
 const rules = policy.rules.map(rule => rule.id).sort()
 const plan = read('plan.json')
-const {source, operations, exceptions, inventory} = JSON.parse(plan)
+const {schema_version, source, operations, exceptions, inventory} = JSON.parse(plan)
+assert.equal(schema_version, 1)
+assert.equal(source.policy_version, policy.policy_version)
 assert.equal(JSON.stringify(source.identity), JSON.stringify(identity))
 assert.equal(source.environment, 'production')
 assert.equal(inventory?.unclassified, 0, 'Unclassified receipts require review')
+assert.ok(Array.isArray(source.cohort) && Array.isArray(operations) && Array.isArray(exceptions))
+let previous = 0
+for (const {booking_id} of source.cohort) {
+  assert.ok(Number.isSafeInteger(booking_id) && booking_id > previous, 'Expected unique ordered bookings')
+  previous = booking_id
+}
 assert.deepEqual(operations.map(op => op.scope), source.cohort, 'Incomplete plan coverage')
 assert.ok(operations.length <= 100 && operations.length && exceptions.length === 0 && source.cohort.length === operations.length)
 const plan_sha256 = sha(plan)

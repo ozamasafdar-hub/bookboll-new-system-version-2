@@ -273,6 +273,9 @@ it('pays the venue on the court price, not on what was left after a reward', fun
         'status' => BookingStatus::CONFIRMED, 'subtotal' => 500, 'total_price' => 500,
     ]);
 
+    // Settlement requires the commission frozen at booking, even if the listing changes.
+    $booking->forceFill(['commission_effective_pct'=>20, 'commission_currency'=>'QAR'])->save();
+
     // The court row as recordHostPayments writes it: collected net of a QAR 100
     // reward, which is exactly Bookboll's 20% fee on this court.
     Payment::create([
