@@ -19,5 +19,5 @@ const { policies, failed, reload } = useBookingPolicies()
 .booking-policy-notice { margin:12px 0; padding:10px 0; border-block:1px solid var(--border); font-size:13px; line-height:1.5; text-align:start; }
 .booking-policy-notice summary { cursor:pointer; font-weight:650; }
 .booking-policy-notice p { margin:8px 0; white-space:pre-line; overflow-wrap:anywhere; }
-.booking-policy-notice a,.booking-policy-notice button { color:var(--brand); text-decoration:underline; }
+.booking-policy-notice a,.booking-policy-notice button { color:var(--brand-ink, var(--text)); text-decoration:underline; text-underline-offset:3px; }
 </style>

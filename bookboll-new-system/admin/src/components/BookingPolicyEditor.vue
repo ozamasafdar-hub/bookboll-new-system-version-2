@@ -80,7 +80,8 @@ function focusNotice(key) {
 <style scoped>
 .rule-workspace {
   display:grid;grid-template-columns:minmax(0,1.45fr) minmax(300px,1fr);
-  grid-template-areas:"fields preview" "actions preview";column-gap:22px;align-items:start;color:var(--text);
+  grid-template-areas:"fields preview" "actions preview";grid-template-rows:max-content 1fr;
+  column-gap:22px;align-items:start;color:var(--text);
 }
 .rule-body,.rule-actions,.customer-view {min-width:0;background:var(--surface);border:1px solid var(--border);padding:22px 24px;border-radius:14px}
 .rule-body {grid-area:fields}
@@ -118,7 +119,7 @@ function focusNotice(key) {
 .rule-actions span {margin-inline-end:auto}
 .rule-actions button {min-height:44px}
 @media(max-width:1020px) {
-  .rule-workspace {grid-template-columns:minmax(0,1fr);grid-template-areas:"fields" "preview" "actions";gap:14px}
+  .rule-workspace {grid-template-columns:minmax(0,1fr);grid-template-areas:"fields" "preview" "actions";grid-template-rows:auto auto auto;gap:14px}
   .rule-workspace:has(.rule-actions) .rule-body {border-radius:14px;border:1px solid var(--border)}
   .customer-view {position:static}
   .rule-actions {border-radius:12px}
