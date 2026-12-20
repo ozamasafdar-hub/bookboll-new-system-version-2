@@ -1,4 +1,5 @@
 <script setup>
+import { appLang } from '../lib/autoTranslate.js'
 import PublishedPolicy from '../../../shared/PublishedPolicy.vue'
 /** Provider terms: the booking wallet applies only to new bookings after rollout. */
 import { webBaseUrl } from '../lib/appBase.js'
@@ -62,7 +63,7 @@ const SECTIONS = [
         <section id="who">
           <h2>1. Who we are &amp; what these terms cover</h2>
           <p>Bookboll ("Bookboll", "we", "us") operates (a) the <b>Bookboll marketplace</b> — the public website where customers discover and book sports venues, classes and membership programs — and (b) <b>provider booking websites</b> — branded storefronts we host for each provider (e.g. <i>yourclub.bookboll.com</i>), including embed widgets for a provider's own external website.</p>
-          <p v-if="$i18n.locale === 'ar'" data-no-translate>تنظّم هذه الشروط استخدام منشأتك لبوكبول. يقبل مالك مخوّل شروط مقدمي الخدمة نيابةً عن المنشأة. تسري شروط مستقلة على العملاء الذين يجرون الحجوزات.</p>
+          <p v-if="appLang === 'ar'" data-no-translate>تنظّم هذه الشروط استخدام منشأتك لبوكبول. يقبل مالك مخوّل شروط مقدمي الخدمة نيابةً عن المنشأة. تسري شروط مستقلة على العملاء الذين يجرون الحجوزات.</p>
           <p v-else>These terms govern your business’s use of Bookboll. An authorised business owner accepts the provider terms on behalf of the business. Customers who book have separate terms.</p>
         </section>
 
@@ -146,11 +147,11 @@ const SECTIONS = [
           <ul>
             <li>Customers ("hosts") can book your courts to run community games, hangouts and tournaments. <b>A host's court reservation reaches you as a normal booking</b> — same pricing, deposit and payout rules as any other booking — and you must honour it like any other booking.</li>
             <li>The event itself (participants, entry fees, brackets, results, prizes) is organised by the host, not by you and not by Bookboll — unless you separately agree something with the host directly.</li>
-            <li v-if="$i18n.locale === 'ar'" data-no-translate><b>مدفوعات اللاعبين.</b> تعالج بوكبول الدفعات الإلكترونية الكاملة والعربون الإلكتروني للفعاليات المدفوعة الجديدة. يدفع اللاعبون أي مبلغ متبقٍ للمضيف مباشرةً عند الوصول. يقتصر المبلغ المحوّل إليك على حجز المكان.</li>
+            <li v-if="appLang === 'ar'" data-no-translate><b>مدفوعات اللاعبين.</b> تعالج بوكبول الدفعات الإلكترونية الكاملة والعربون الإلكتروني للفعاليات المدفوعة الجديدة. يدفع اللاعبون أي مبلغ متبقٍ للمضيف مباشرةً عند الوصول. يقتصر المبلغ المحوّل إليك على حجز المكان.</li>
             <li v-else><b>Player payments.</b> Bookboll processes full online payments and online deposits for new paid events. Players pay any balance on arrival directly to the host. Your venue payout covers the venue booking only.</li>
-            <li v-if="$i18n.locale === 'ar'" data-no-translate><b>رصيد المضيف.</b> بعد خصم رسومها من الدفعة الإلكترونية، تضيف بوكبول أي مبلغ متبقٍ إلى محفظة المضيف بعملة الفعالية. يمكن للمضيف استخدام الرصيد للحجوزات المؤهلة بالعملة نفسها بعد انتهاء الفعالية وتحقّق بوكبول من توفر الأموال. للمدفوعات بالبطاقة، يلزم تأكيد وصول الأموال إلى Wise. لا يمكن سحب الرصيد أو تحويله أو استبداله بنقود. قد تؤدي عمليات الاسترداد والنزاعات إلى إلغاء الرصيد.</li>
+            <li v-if="appLang === 'ar'" data-no-translate><b>رصيد المضيف.</b> بعد خصم رسومها من الدفعة الإلكترونية، تضيف بوكبول أي مبلغ متبقٍ إلى محفظة المضيف بعملة الفعالية. يمكن للمضيف استخدام الرصيد للحجوزات المؤهلة بالعملة نفسها بعد انتهاء الفعالية وتحقّق بوكبول من توفر الأموال. للمدفوعات بالبطاقة، يلزم تأكيد وصول الأموال إلى Wise. لا يمكن سحب الرصيد أو تحويله أو استبداله بنقود. قد تؤدي عمليات الاسترداد والنزاعات إلى إلغاء الرصيد.</li>
             <li v-else><b>Host credit.</b> After deducting its fee from the online payment, Bookboll credits any remainder to the host’s wallet in the event currency. The host can use it for eligible same-currency bookings after the event ends and Bookboll verifies the funds. For card payments, this requires confirmed receipt in Wise. The credit cannot be withdrawn, transferred or exchanged for cash. Refunds and disputes may reverse it.</li>
-            <li v-if="$i18n.locale === 'ar'" data-no-translate>يمول المضيف الجوائز ويدفعها وحده. لا تحتفظ بوكبول ولا المنشأة بأموال الجوائز ولا تضمنان دفعها. تظل شروط الدفع والإلغاء المسجّلة للفعاليات السابقة سارية عليها.</li>
+            <li v-if="appLang === 'ar'" data-no-translate>يمول المضيف الجوائز ويدفعها وحده. لا تحتفظ بوكبول ولا المنشأة بأموال الجوائز ولا تضمنان دفعها. تظل شروط الدفع والإلغاء المسجّلة للفعاليات السابقة سارية عليها.</li>
             <li v-else>The host alone funds and pays prizes. Neither Bookboll nor the venue holds or guarantees them. Earlier events retain their recorded payment and cancellation terms.</li>
             <li>Your normal venue rules apply to event attendees, and you may refuse entry on the same grounds as for any customer (section 13).</li>
           </ul>
@@ -219,7 +220,7 @@ const SECTIONS = [
           <ul>
             <li>The services are provided "as is". We work to keep them available and accurate but do not guarantee uninterrupted or error-free operation, or any particular volume of bookings or customers.</li>
             <li>You contract with your customers directly for the services you provide at your venue; Bookboll is not a party to that relationship and is not liable for what happens at your premises.</li>
-            <li v-if="$i18n.locale === 'ar'" data-no-translate>يتحمل المضيف مسؤولية نتائج الفعالية والجوائز وأي مدفوعات يتفق عليها مباشرةً مع اللاعبين. يوضح القسم 9 كيفية معالجة بوكبول لمدفوعات المشاركة الإلكترونية.</li>
+            <li v-if="appLang === 'ar'" data-no-translate>يتحمل المضيف مسؤولية نتائج الفعالية والجوائز وأي مدفوعات يتفق عليها مباشرةً مع اللاعبين. يوضح القسم 9 كيفية معالجة بوكبول لمدفوعات المشاركة الإلكترونية.</li>
             <li v-else>The host is responsible for event results, prizes and any payments arranged directly with players. Section 9 explains how Bookboll handles online spot payments.</li>
             <li>To the fullest extent permitted by law, Bookboll's total liability to you under these terms is limited to the platform fees Bookboll earned from your bookings in the 12 months before the claim. Nothing in these terms excludes liability that cannot lawfully be excluded.</li>
           </ul>
@@ -227,7 +228,7 @@ const SECTIONS = [
 
         <section id="changes">
           <h2>17. Changes to these terms</h2>
-          <p v-if="$i18n.locale === 'ar'" data-no-translate>نعلن عن التغييرات الجوهرية في لوحة التحكم قبل سريانها بمهلة معقولة. عند سريان الشروط المحدّثة، يجب على مالك مخوّل اختيار «الموافقة والمتابعة» مرة واحدة نيابةً عن المنشأة لقبول النسخة الحالية. لا يُعد تسجيل الدخول أو استخدام لوحة التحكم موافقةً. نطلب منه ذلك عند تسجيل الدخول التالي أو قبل إجراء يتطلب الموافقة. لا يمكن لبقية أعضاء الفريق القبول نيابةً عن المالك. إلى حين القبول، يمكن للفريق الاطلاع على السجلات الحالية واستخدام خيارات الإلغاء والاسترداد المسموح بها. يلزم القبول لإجراءات مثل إنشاء الحجوزات أو تعديل العروض.</p>
+          <p v-if="appLang === 'ar'" data-no-translate>نعلن عن التغييرات الجوهرية في لوحة التحكم قبل سريانها بمهلة معقولة. عند سريان الشروط المحدّثة، يجب على مالك مخوّل اختيار «الموافقة والمتابعة» مرة واحدة نيابةً عن المنشأة لقبول النسخة الحالية. لا يُعد تسجيل الدخول أو استخدام لوحة التحكم موافقةً. نطلب منه ذلك عند تسجيل الدخول التالي أو قبل إجراء يتطلب الموافقة. لا يمكن لبقية أعضاء الفريق القبول نيابةً عن المالك. إلى حين القبول، يمكن للفريق الاطلاع على السجلات الحالية واستخدام خيارات الإلغاء والاسترداد المسموح بها. يلزم القبول لإجراءات مثل إنشاء الحجوزات أو تعديل العروض.</p>
           <p v-else>We announce material changes in your dashboard with reasonable notice. When updated terms take effect, an authorised owner must select “Accept and continue” once for the business. Signing in or using the dashboard does not count as acceptance. We prompt the owner at the next sign-in or before an action that requires acceptance. Other team members cannot accept on the owner’s behalf. Until then, the team can view existing records and use permitted cancellation and refund options. Actions such as creating bookings or editing listings require acceptance.</p>
           <p class="pt-contact">Questions about these terms? Contact Bookboll support from your dashboard.</p>
         </section>
