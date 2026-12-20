@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Models\{Booking, BookingOnlineCollection, BookingPaymentLink, Business, ClassSubscription, MembershipCollection, Payment, ProviderMember, User};
-use App\Support\{BookingPaymentSync, Money};
+use App\Support\{BookingPaymentSync, CustomerServiceTerms, Money};
 use Carbon\CarbonImmutable as Time;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -50,7 +50,8 @@ final class ServiceNotices
         return implode("\n",array_filter([
             ($b->booking_id ?: 'Booking #'.$b->id).' · '.$b->listing?->name.' · '.$b->venue?->name,
             $start?->format('D, j M Y · H:i T'),
-            'Paid '.$b->currency.' '.number_format($paid,2).' · Balance due '.$b->currency.' '.number_format($b->due_amount,2),
+            'Paid '.$b->currency.' '.number_format($paid,Money::exponent($b->currency)).' · Balance due '.$b->currency.' '.number_format($b->due_amount,Money::exponent($b->currency)),
+            CustomerServiceTerms::booking($b),
         ]));
     }
 
@@ -293,11 +294,15 @@ final class ServiceNotices
             if ($expired) return self::mail($row,$email,[...$lines,'Ask your provider for a new link if you still need to pay.']);
             $lines[] = 'Pay '.$order->currency.' '.Money::toMajor($order->amount_minor,$order->currency)
                 .($order->expires_at ? ' by '.$order->expires_at->timezone($t['zone'])->format('j M Y · H:i T') : '');
+            $lines[] = CustomerServiceTerms::membership($m, $order);
             $lines[] = app(MembershipCollections::class)->shareUrl($order);
         } else {
             if ($row->event==='member_cancelled') $lines[]='Your membership has ended.';
             if ($row->event==='member_cancelling' && !$t['end']) $lines[]='Ends on '.Time::createFromTimestamp($t['cancel'],$t['zone'])->format('j M Y');
             if ($active || $t['expired']) $lines[] = $t['line'];
+            if (!$legacy && $active && !$t['expired'] && !$t['cancel'] && !$failed && !$t['trial']) {
+                $lines[] = CustomerServiceTerms::membership($m);
+            }
             if ($failed) $lines[] = 'Open My memberships to check the payment and update your card.';
             if ($user) $lines[] = rtrim(config('app.frontend_url'),'/').'/my-memberships';
             elseif ($active && $t['next']) $lines[] = 'Contact your provider to arrange payment.';

@@ -38,7 +38,14 @@ class BookingCancelledUserNotification extends Notification
             $decision = json_decode($saved ?? 'null', true);
             if ($decision && $decision['early'] === false) $mail->line('The refundable window had closed when you cancelled. No refund is due.');
             if ($decision && $decision['deposit_paid']) $mail->line('Your online deposit is non-refundable on customer cancellation.');
-            if ($decision && $decision['refund_minor']) $mail->line('Online refund requested: '.$decision['currency'].' '.$decision['refund_amount'].'. No gateway fee is deducted.');
+            if ($decision && $decision['refund_minor']) {
+                $mail->line('Online refund requested: '.$decision['currency'].' '.$decision['refund_amount'].'. No gateway fee is deducted.');
+                $mail->line(!empty($decision['credit_refund']['customer_choice'])
+                    ? 'Choose where to receive the refund in My Wallet.' : 'Check My Wallet for refund updates.');
+            }
+            if (!empty($decision['booking_credit_refund_minor'])) {
+                $mail->line('Bookboll credit to return to My Wallet · '.$decision['booking_credit_currency'].' '.$decision['booking_credit_refund_amount']);
+            }
         }
         if ($booking->venue?->maps_url) {
             $mail->line('Venue Location: ' . $booking->venue->maps_url);

@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Models\{Booking,CustomerBookingCredit as Credit,GameJoinRequest as Join,HostedGame as Game,User};
-use App\Support\Money;
+use App\Support\{CustomerServiceTerms, Money};
 use Illuminate\Support\Facades\DB;
 
 /** IDs only in the outbox. Rebuild the message and recheck participation at read and delivery time. */
@@ -148,6 +148,7 @@ final class EventNotices
         $link='/games/'.$g->uuid.($host?'/requests':'');
         $action=false;
         $body=null;
+        $mode = $r && !$host ? CustomerServiceTerms::eventMode($r) : null;
         switch ($event) {
             case 'event_hosted':
                 if ($active) $body='Invite players or manage your roster.';
@@ -166,7 +167,7 @@ final class EventNotices
                 break;
             case 'event_confirmed':
                 if ($status==='accepted') $body=$r->host_added?'You joined by invitation. No payment is needed.'
-                    :($r->payment_status==='paid'?($g->payment_mode==='full_online'?'Paid online. Leaving at least 48 hours before the start returns booking credit.':'Deposit paid. Pay the rest on arrival. Your deposit is non-refundable if you leave.'):'No payment is needed.');
+                    :($r->payment_status==='paid'?(($mode==='deposit'?'Deposit paid. Pay the rest on arrival. ':'Paid online. ').CustomerServiceTerms::event($g, $mode)):'No payment is needed.');
                 break;
             case 'event_waitlist':
                 if ($active && $status==='waitlisted') $body='No payment taken. We’ll let you know when a spot opens.';
@@ -198,8 +199,8 @@ final class EventNotices
             case 'event_left':
                 if ($status!=='cancelled') break;
                 $paid=in_array($r->payment_status,['paid','refunded','refund_pending'],true);
-                $body=!$paid?'No payment was taken.':($r->payment_status==='refunded'?'Check My Wallet for the returned credit.'
-                    :($g->payment_mode==='full_online'?'The 48-hour credit window had closed.':'Deposits are non-refundable when you leave.'));
+                $body=!$paid?'No payment was taken.':($r->payment_status==='refunded'?'Check My Wallet for your refund.'
+                    :($mode==='full_online'?'The refund deadline had passed.':'Deposits are non-refundable when you leave.'));
                 if ($r->payment_status==='refund_pending') $body='Your refund is being processed. Check My Wallet for updates.';
                 if (in_array($r->payment_status,['refunded','refund_pending'],true)) $link='/my-credit-wallet';
                 break;
@@ -255,10 +256,11 @@ final class EventNotices
             ->where('due_at','<=',now()->timestamp)->where('due_at','>=',now()->subDays(30)->timestamp)
             ->orderByDesc('due_at')->orderByDesc('id')->limit(35)->get();
         if ($rows->isEmpty()) return [];
-        $players=Join::whereIn('id',$rows->where('source','event_player')->pluck('source_id'))->get()->keyBy('id');
+        $players=Join::with('payment:id,type,financial_context')->whereIn('id',$rows->where('source','event_player')->pluck('source_id'))->get()->keyBy('id');
         $credits=Credit::with('payment')->whereIn('id',$rows->where('source','event_credit')->pluck('source_id'))->get()->keyBy('id');
         $games=Game::with('eventVenue:id,timezone_override')->whereIn('id',$rows->where('source','event_host')->pluck('source_id')
             ->concat($players->pluck('game_id'))->concat($credits->pluck('game_id'))->unique())->get()->keyBy('id');
+        foreach ($players as $player) $player->setRelation('game', $games->get($player->game_id));
         $models=compact('players','credits','games');
         return $rows->map(fn($row)=>self::resolve($row,$user,$models))->filter()->values()->all();
     }

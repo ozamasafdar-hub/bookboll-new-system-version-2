@@ -1,4 +1,5 @@
 <script setup>
+import ServiceTerms from '../components/ServiceTerms.vue'
 import { ref, onMounted, watch } from 'vue'
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { loadMyHostedGames, loadMyJoinRequests } from '../../customer/apiGames.js'
@@ -74,6 +75,7 @@ const reqStatus = { pending: { t: 'Pending', c: 'p' }, payment_pending:{t:'Payme
           <div class="mg-info">
             <div class="mg-title">{{ r.game?.title || r.game?.sport || 'Event' }}</div>
             <div class="mg-meta"><CalendarDays :size="13" /> {{ dlabel(r.game?.game_date) }} · {{ r.game?.locationName }}</div>
+              <ServiceTerms v-if="r.status === 'accepted' && r.game?.status !== 'cancelled' && !isRemoved(r.game)" :text="r.leaving_terms" />
           </div>
           <span v-if="isRemoved(r.game)" class="mg-removed">Removed by Bookboll</span><span v-else class="mg-status" :class="'s-' + (reqStatus[r.status]?.c || 'p')">{{ r.checkout_required && ['payment_pending','pending','waitlisted'].includes(r.status) ? 'Payment needed' : r.status === 'accepted' && r.payment_status === 'paid' ? 'Paid · confirmed' : reqStatus[r.status]?.t || r.status }}</span>
         </component>

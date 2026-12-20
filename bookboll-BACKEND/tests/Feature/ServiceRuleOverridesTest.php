@@ -131,12 +131,27 @@ it('resolves all three modules per field and uses the venue instead of the visit
     expect(\Carbon\Carbon::parse($expires)->timestamp)->toBe(now()->addMinutes(27)->timestamp);
     $booking = Booking::create(['user_id'=>$this->owner->id,'venue_id'=>$this->venue->id,'date'=>now()->addDay()->toDateString(),
         'start_time'=>'20:00','end_time'=>'21:00','status'=>BookingStatus::CONFIRMED,'subtotal'=>45,'total_price'=>45]);
+    $checkout = \App\Support\CustomerServiceTerms::checkout($this->venue, [
+        ['date'=>$booking->date,'start_time'=>'20:00'], ['date'=>$booking->date,'start_time'=>'21:00'],
+    ], 'online_payment');
+    expect($checkout['rules'])->toHaveCount(4)->not->toHaveKey('payment_timeout_grace_minutes')
+        ->and($checkout['deadlines'])->toHaveCount(2)
+        ->and($checkout['deadlines'][0]['deadline'])->toContain('20:00')
+        ->and($checkout['deadlines'][1]['deadline'])->toContain('21:00');
     $this->postJson($this->url,['scope'=>'business','target'=>$this->business->id,'changes'=>[
         ['key'=>'cancellation_hours','action'=>'inherit','expected'=>$result['own']['cancellation_hours']],
     ]])->assertOk();
     expect(Rules::venue($this->venue)['cancellation_hours'])->toBe(24)
         ->and($booking->fresh()->creation_context['refundable_window']['hours'])->toBe(0)
         ->and($booking->fresh()->creation_context['payment_minutes'])->toBe(8);
+    $booking->refresh()->forceFill(['payment_method'=>'online_payment'])->saveQuietly();
+    $deadline = $checkout['deadlines'][0]['deadline'];
+    expect(\App\Support\CustomerServiceTerms::booking($booking))->toContain($deadline);
+    $docs = app(\App\Services\CustomerDocuments::class);
+    $doc = $docs->issue($booking)->document;
+    expect($doc->snapshot['details']['Cancellation'])->toContain($deadline)
+        ->and(\App\Services\ServiceNotices::bookingSummary($booking))->toContain($deadline)
+        ->and($docs->bytes($doc))->toStartWith('%PDF');
 });
 
 it('activates and expires scheduled changes on exact UTC boundaries without touching other markets',function(){

@@ -150,7 +150,7 @@ class OnlineMembershipController extends Controller
                 'payment_action' => $action, 'next_due_on' => $nextDue, 'currency' => $member->currency,
                 'next_amount' => $nextDue ? (float) $member->agreed_fee : null,
                 'can_pause' => !$trial && ($order->terms['pause_mode'] ?? '') === 'allowed',
-                'cancel_mode' => $order->terms['cancel_mode'] ?? 'immediate',
+                'cancel_mode' => $order->terms['sale_quote']['cancel_mode'] ?? $order->terms['cancel_mode'] ?? 'immediate',
                 'billing_mode' => 'manual',
             ];
         }

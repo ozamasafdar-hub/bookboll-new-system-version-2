@@ -22,6 +22,7 @@ import { getPrefillPhone, saveCustomerPhone } from '../../customer/customerPhone
 import { avatarColor } from '../../lib/avatarColor.js'
 import PhoneInput from '../components/PhoneInput.vue'
 import JoinModal from '../components/JoinModal.vue'
+import { leaveEventMessage } from '../../lib/customerTerms.js'
 import EventPaymentNotice from '../components/EventPaymentNotice.vue'
 import EventArtwork from '../components/EventArtwork.vue'
 import { eventPaymentSummary } from '../../lib/eventPayments.js'
@@ -206,7 +207,13 @@ const deadlineLabel = computed(() => {
 const isOwnSpot = computed(() => !!game.value?.custom_location_name)
 // Luma-style online tickets: host connected Stripe → joiners pay online on acceptance
 // (fee split per ticket). Otherwise the default: settle with the host on arrival.
-const paymentSummary = computed(() => eventPaymentSummary(game.value))
+const paymentSummary = computed(() => {
+  const offer = eventPaymentSummary(game.value)
+  const paid = myReq.value
+  if (!offer || paid?.payment_status !== 'paid' || !paid.paid_mode) return offer
+  return { ...offer, mode: paid.paid_mode, currency: paid.currency || offer.currency,
+    onlineDue: Number(paid.amount_paid), arrivalDue: Number(paid.arrival_due), leavingTerms: paid.leaving_terms }
+})
 const needsSpotPayment = computed(() => ['payment_pending','pending','accepted'].includes(myReq.value?.status) && (!!myReq.value?.checkout_required || myReq.value?.status === 'payment_pending' || myReq.value?.payment_status === 'awaiting_payment' || (!!paymentSummary.value && myReq.value?.status === 'waitlisted' && spotsLeft.value > 0 && !requestsClosed.value)))
 const stripeTickets = computed(() => !!paymentSummary.value?.onlineDue || game.value?.charge?.ticketMode === 'stripe' && Number(game.value?.price_per_person) > 0)
 // Instant-join events: no host approval — requestToJoin inserts an accepted row directly.
@@ -300,12 +307,7 @@ function waLink(num) { return 'https://wa.me/' + String(num || '').replace(/[^\d
 const cancelling = ref(false)
 async function cancelMyRequest() {
   if (!myReq.value || cancelling.value) return
-  const paid = myReq.value.payment_status === 'paid'
-  const eligible = paid && Date.parse(myReq.value.credit_deadline) >= Date.now()
-  const message = !paid ? 'Your spot will open for another player.'
-    : paymentSummary.value?.mode === 'deposit' ? 'You will lose your deposit if you leave.'
-    : eligible ? 'You qualify for a full refund. Check My Wallet after cancellation.'
-    : 'The refund deadline has passed. You won’t receive a refund.'
+  const message = leaveEventMessage(myReq.value, paymentSummary.value?.mode)
   if (!(await confirm({title:'Leave this event?',message,confirmText:'Leave event',cancelText:'Keep my spot'}))) return
   cancelling.value = true
   const { error } = await cancelJoinRequest(myReq.value.id)

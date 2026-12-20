@@ -62,6 +62,7 @@ class BookingConfirmedUserNotification extends Notification
             $mail->action('View Location on Google Maps', $this->booking->venue->maps_url);
         }
 
+        if ($line = \App\Support\CustomerServiceTerms::booking($this->booking)) $mail->line($line);
         $mail->action('View Booking', rtrim(config('app.frontend_url'), '/').'/my-bookings');
 
         if ($invoice = $this->invoice()) {

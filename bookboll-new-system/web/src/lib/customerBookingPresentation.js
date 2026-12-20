@@ -17,12 +17,14 @@ export function mapCustomerBooking(row) {
   // An unpaid/failed deposit row must not be labelled paid because of an old flag.
   else if (payment_status === 'partial' && !depositPaid) payment_status = 'pending'
 
+  const currencies = [...new Set((row.payments || []).filter(p => p.status === 'paid' && p.method === 'online' && p.currency).map(p => p.currency))]
   return {
     id: row.id,
     bookingRef: row.booking_id || String(row.id),
     listingName: row.listing?.name || 'Court',
     locationName: row.venue?.name || '',
-    currency: row.currency || '',
+    currency: row.currency || row.commission_currency || (currencies.length === 1 ? currencies[0] : ''),
+    cancellationTerms: row.cancellation_terms || '',
     booking_date: String(row.date || '').slice(0, 10),
     start_time: row.start_time,
     end_time: row.end_time,

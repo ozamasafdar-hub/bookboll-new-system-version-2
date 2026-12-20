@@ -1,4 +1,5 @@
 <script setup>
+import ServiceTerms from '../components/ServiceTerms.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Dumbbell, CalendarDays, CreditCard, ArrowRight, CircleAlert, CheckCircle2, Clock3, Wallet, LoaderCircle } from 'lucide-vue-next'
@@ -50,7 +51,8 @@ async function pay(){
           <div class="mp-total" aria-live="polite"><div><span>{{reward?'Discounted total':'Amount to pay'}}</span><small>{{details.periods?.length||1}} {{details.periods?.length>1?'periods':'period'}}</small></div><strong>{{money(due)}}</strong></div>
           <details v-if="details.periods?.length" class="mp-periods"><summary><CalendarDays :size="17"/>View payment periods</summary><article v-for="(p,i) in details.periods" :key="i"><span>{{p.start}} – {{p.end}}</span><b>{{money(p.amount)}}</b></article></details>
           <p v-if="details.expires_at" class="mp-expiry"><Clock3 :size="16"/>Pay before {{new Date(details.expires_at).toLocaleString()}}</p>
-          <BookingCredit v-if="isCustomer" checkout purpose="membership" :currency="details.currency" :due-now="due" v-model="selected" @quote="quote=$event" @amount="credit=$event"/>
+          <ServiceTerms :text="details.cancellation_terms" />
+        <BookingCredit v-if="isCustomer" checkout purpose="membership" :currency="details.currency" :due-now="due" v-model="selected" @quote="quote=$event" @amount="credit=$event"/>
           <button v-else type="button" class="mp-credit-login" @click="ensureSignedIn()"><Wallet :size="20"/><span>Have credit or points?<small>Sign in to see your balance</small></span><ArrowRight :size="18"/></button>
           <div v-if="selected" class="mp-split"><span>Bookboll credit <b>{{money(credit)}}</b></span><span>Pay by card <b>{{money(Math.max(0,due-credit))}}</b></span></div>
         </div>

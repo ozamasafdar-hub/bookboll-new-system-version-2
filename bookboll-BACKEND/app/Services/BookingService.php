@@ -4448,6 +4448,7 @@ class BookingService
         return $bookings->map(function (Booking $booking) {
             $category = $booking->listing?->sportsCategory;
 
+            $booking->setAttribute('cancellation_terms', \App\Support\CustomerServiceTerms::booking($booking));
             $booking->setAttribute('sport', $category?->name);
             $booking->setAttribute('sports_type', $category ? [
                 'id'    => $category->id,

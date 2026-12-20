@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Models\{Booking, CustomerDocument, Invoice, MembershipCollection, Payment, PaymentRefund, ProviderMember, ProviderMemberPayment};
-use App\Support\{BookingDate, BookingPaymentSync, Money, SaleTax};
+use App\Support\{BookingDate, BookingPaymentSync, CustomerServiceTerms, Money, SaleTax};
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\{DB, Storage};
 use Illuminate\Support\Str;
@@ -90,6 +90,7 @@ final class CustomerDocuments
                 'details'=>['Venue'=>$b->venue?->name,'Booking'=>$b->booking_id,
                     'Date'=>BookingDate::labelOrUnknown($b->date),'Time'=>BookingDate::rangeOrUnknown($b->start_time,$b->end_time),
                     'Payment status'=>Str::headline($b->payment_status ?: 'pending'),
+                    'Cancellation'=>$b->status==='cancelled' ? null : CustomerServiceTerms::booking($b),
                     'Paid at issue'=>$this->minor($paid,$currency),
                     'Balance at issue'=>$b->status==='cancelled' ? null : $this->minor(max(0,$total-$paid),$currency)],
             ]);
@@ -142,6 +143,10 @@ final class CustomerDocuments
             'Date'=>$b ? BookingDate::labelOrUnknown($b->date) : null,
             'Time'=>$b ? BookingDate::rangeOrUnknown($b->start_time,$b->end_time) : null,
             'Payment method'=>$this->method($p->method)];
+        if (!$refund && $b && $b->status !== 'cancelled') $details['Cancellation'] = CustomerServiceTerms::booking($b, true);
+        if (!$refund && $p->source_type === 'event_join' && isset($ctx['leaving_terms'])) {
+            $details['Cancellation'] = $ctx['leaving_terms'].' If the host or Bookboll cancels, online payments including deposits are refundable.';
+        }
         if ($sale = RewardSettlement::forPayment($p)) {
             foreach (['original'=>'Original price','promo'=>'Promotion','discount'=>'Provider rewards','added_tax'=>'Tax added','net'=>'Discounted sale','credit'=>'Bookboll credit','card'=>'Card payment'] as $key=>$label) {
                 if ($sale[$key]) $details[$label]=$this->minor($sale[$key],$currency);
@@ -152,11 +157,13 @@ final class CustomerDocuments
         }
         if (!$refund && $p->source_type==='membership' && !empty($ctx['member_id'])) {
             $order=MembershipCollection::where('payment_id',$p->id)->where('member_id',$ctx['member_id'])->first();
+            $enrolment = ProviderMember::find($ctx['member_id']);
+            $details['Cancellation'] = CustomerServiceTerms::membership($enrolment, $order);
             if ($order) {
                 $parts=ProviderMemberPayment::where('member_id',$order->member_id)
                     ->where('collection_reference',$order->reference)
                     ->where('method',$p->method==='account_credit'?'account_credit':'stripe')->get();
-                $charges=ProviderMember::find($order->member_id)?->charges()->whereIn('id',$parts->pluck('charge_id'))->get()->keyBy('id');
+                $charges=$enrolment?->charges()->whereIn('id',$parts->pluck('charge_id'))->get()->keyBy('id');
                 foreach ($parts as $i=>$part) {
                     $charge=$charges[$part->charge_id] ?? null;
                     if ($charge) $details['Period '.($i+1).' · '.substr($charge->period_start,0,10)]=$this->amount($part->amount,$currency);
@@ -201,6 +208,7 @@ final class CustomerDocuments
             'business'=>$member->program?->venue?->name,'subject'=>$member->program?->name,
             'name'=>$member->name,'email'=>$member->email,'total'=>$this->amount($r->amount,$member->currency),
             'details'=>['Payment method'=>$this->method($r->method),
+                'Cancellation'=>CustomerServiceTerms::membership($member, $order),
                 'Provider rewards on order'=>$discount ? $this->minor($discount,$member->currency) : null,
                 'Discounted order total'=>$discount ? $this->minor($order->amount_minor,$member->currency) : null,
                 'Period'=>$period ? substr($period->period_start,0,10).($period->period_end?' – '.substr($period->period_end,0,10):'') : null],

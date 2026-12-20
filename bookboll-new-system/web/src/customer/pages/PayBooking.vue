@@ -1,5 +1,6 @@
 <script setup>
-import BookingPolicyNotice from '../components/BookingPolicyNotice.vue'
+import ServiceTerms from '../components/ServiceTerms.vue'
+import { formatServiceMoney } from '../../lib/customerTerms.js'
 /**
  * PayBooking.vue — /pay/:id, the page behind the desk "Pay by QR" code.
  * The customer scans the QR shown in the admin's Booking Details, lands here,
@@ -31,7 +32,7 @@ const total = computed(() => Number(bill.value?.total) || 0)
 const paidSoFar = computed(() => Number(bill.value?.paidSoFar) || 0)
 const currency = computed(() => bill.value?.currency || '')
 const bookingRef = computed(() => bill.value?.reference ? '#' + bill.value.reference : '')
-const fmtMoney = (n) => Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const fmtMoney = n => formatServiceMoney(n, currency.value)
 const fmtDate = (d) => d ? new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : ''
 
 // Stripe sends the customer back to /thank-you (paid) or /payment/cancel, so a
@@ -88,10 +89,10 @@ async function pay() {
         </div>
 
         <div class="pb-bill">
-          <div class="pb-row"><span>Total</span><span>{{ currency }} {{ fmtMoney(total) }}</span></div>
-          <div class="pb-row"><span>Already paid</span><span>{{ currency }} {{ fmtMoney(paidSoFar) }}</span></div>
-          <div v-for="p in (bill?.payments || [])" :key="p.id" class="pb-row"><span>{{ p.label }}</span><span>{{ currency }} {{ fmtMoney(p.amount) }}</span></div>
-          <div class="pb-row pb-due"><span>To pay now</span><span>{{ currency }} {{ fmtMoney(due) }}</span></div>
+          <div class="pb-row"><span>Total</span><span>{{ fmtMoney(total) }}</span></div>
+          <div class="pb-row"><span>Already paid</span><span>{{ fmtMoney(paidSoFar) }}</span></div>
+          <div v-for="p in (bill?.payments || [])" :key="p.id" class="pb-row"><span>{{ p.label }}</span><span>{{ fmtMoney(p.amount) }}</span></div>
+          <div class="pb-row pb-due"><span>To pay now</span><span>{{ fmtMoney(due) }}</span></div>
         </div>
 
         <div v-if="!due" class="pb-paid-note"><ShieldCheck :size="16" /> Nothing left to pay — this booking is fully paid. 🎉</div>
@@ -99,11 +100,11 @@ async function pay() {
         <template v-else>
           <div class="pb-payhead"><CreditCard :size="15" /> Card payment</div>
           <div class="pb-secure"><ShieldCheck :size="14" /> You'll finish on Stripe's secure checkout. Your card details never touch Bookboll.</div>
-          <BookingPolicyNotice />
+          <ServiceTerms :text="bill?.cancellation_terms" />
           <div v-if="payErr" class="pb-payerr"><AlertTriangle :size="14" /> {{ payErr }}</div>
           <button type="button" class="pb-btn" :disabled="paying" @click="pay">
             <Loader2 v-if="paying" :size="16" class="pb-spin" />
-            {{ paying ? 'Opening secure checkout…' : `Pay ${currency} ${fmtMoney(due)}` }}
+            {{ paying ? 'Opening secure checkout…' : `Pay ${fmtMoney(due)}` }}
           </button>
         </template>
       </div>

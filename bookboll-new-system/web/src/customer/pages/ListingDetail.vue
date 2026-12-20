@@ -347,6 +347,7 @@ function removePromo() { promo.value = null; promoInput.value = ''; promoError.v
 // Bookboll marketplace uses the standard options.
 const surface = computed(() => (isWhiteLabel.value ? 'site' : 'marketplace'))
 const providerHasPayout = computed(() => !!data.value?.providerHasPayout)
+const bookingTerms = ref(null)
 const payMethod = ref('')
 const paymentAttempted = ref(false)
 const paymentMethods = ref(null)
@@ -742,6 +743,7 @@ function checkoutOptions() {
 watch(() => step.value === 2 && !success.value && !selectMode.value && paymentSelected.value && isCustomer.value
   ? JSON.stringify([taxRetry.value, l.value.id, selectedByDate.value, selectedAddons.value, players.value, surface.value, checkoutOptions().payment]) : '',
   (key, _, cleanup) => {
+    bookingTerms.value = null
     tax.value = null
     taxBusy.value = !!key
     taxError.value = ''
@@ -751,6 +753,7 @@ watch(() => step.value === 2 && !success.value && !selectMode.value && paymentSe
       try {
         const result = await quoteBookingTax(checkoutOptions())
         if (!current) return
+        bookingTerms.value = result.booking_terms || null
         tax.value = result.tax || null
         taxError.value = result.error || ''
       } catch {
@@ -1207,7 +1210,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
             </div>
 
             <p v-else-if="!paymentSelected && !bookingUnavailable" class="ld-pay-prompt">Choose a payment method to see what you’ll pay now and at the venue.</p>
-            <BookingPolicyNotice v-if="!bookingUnavailable" :rules="data?.serviceRules" :online="paymentSelected && payMethod !== 'cash'" />
+            <BookingPolicyNotice v-if="!bookingUnavailable" :rules="bookingTerms?.rules || data?.serviceRules" :deadlines="bookingTerms?.deadlines" :method="payMethod" :online="paymentSelected && payMethod !== 'cash'" />
             <div v-if="err" class="ld-err">{{ err }}</div>
             <button type="button" class="ld-book-btn" :disabled="saving || bookingUnavailable || taxBusy || !!taxError" @click="confirm">{{ confirmLabel }}</button>
             <div v-if="paymentSelected && payMethod !== 'cash'" class="ld-pay-note"><ShieldCheck :size="14" /> Secure payment by Stripe. Cards are never seen by Bookboll.</div>

@@ -130,6 +130,7 @@ class BookingPaymentLinks
             'currency'=>$rows->first()->currency,'amount'=>Money::toMajor($rows->sum('amount_minor'),$rows->first()->currency),
             'bookings'=>$rows->map(function($c)use($bookings){$b=$bookings[$c->booking_id];return [
                 'reference'=>$b->booking_id,'listing'=>$b->listing?->name,'venue'=>$b->venue?->name,
+            'cancellation_terms'=>\App\Support\CustomerServiceTerms::booking($b, true),
                 'date'=>substr((string)$b->date,0,10),'start_time'=>$b->start_time,'end_time'=>$b->end_time,
                 'amount'=>Money::toMajor($c->amount_minor,$c->currency)];})->values()])->header('Cache-Control','no-store');
     }

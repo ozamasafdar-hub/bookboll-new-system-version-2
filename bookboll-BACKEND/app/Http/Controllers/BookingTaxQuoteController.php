@@ -19,6 +19,10 @@ final class BookingTaxQuoteController extends Controller
         }
         $tax = $result['tax'];
         if ($tax) unset($tax['slots']);
-        return sendSuccess('Checkout totals', ['tax' => $tax]);
+        $terms = \App\Support\CustomerServiceTerms::checkout(
+            \App\Models\Venue::findOrFail($result['formData']['venue_id']),
+            $result['quotedItems'], $result['formData']['payment_method']
+        );
+        return sendSuccess('Checkout totals', ['tax' => $tax, 'booking_terms' => $terms]);
     }
 }

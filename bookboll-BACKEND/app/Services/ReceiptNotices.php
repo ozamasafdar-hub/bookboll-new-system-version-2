@@ -105,6 +105,9 @@ final class ReceiptNotices
                     }
                 }
             }
+            if (!$b && ($termsLine = $receipt->snapshot['details']['Cancellation'] ?? null)) {
+                $line = trim($line."\n".$termsLine);
+            }
             $items[] = ['receipt'=>$receipt,'line'=>$line];
         }
         if (count($items)>1 && $doc->snapshot['title']==='Booking receipt') $title = str_contains($title,'confirmed')?'Bookings confirmed · Receipts':'Booking receipts';

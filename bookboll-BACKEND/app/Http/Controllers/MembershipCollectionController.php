@@ -124,7 +124,9 @@ class MembershipCollectionController extends Controller
         $order=MembershipCollection::where('reference',$reference)->where('channel','dashboard')->firstOrFail();
         $this->collections->expireDue($order);
         $status=$this->collections->refresh($order);
-        return sendSuccess('Membership payment',['title'=>$order->title,'status'=>$status,'currency'=>$order->currency,
+        return sendSuccess('Membership payment',[
+            'cancellation_terms'=>\App\Support\CustomerServiceTerms::membership(\App\Models\ProviderMember::find($order->member_id), $order),
+            'title'=>$order->title,'status'=>$status,'currency'=>$order->currency,
             'amount'=>\App\Support\Money::toMajor($order->amount_minor,$order->currency),
             'expires_at'=>$order->expires_at?->toIso8601String(),
             'periods'=>collect($order->terms['allocations']??[])->map(fn($a)=>['start'=>$a['period_start'],'end'=>$a['period_end'],

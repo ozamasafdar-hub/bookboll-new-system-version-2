@@ -1,4 +1,6 @@
 <script setup>
+import ServiceTerms from './ServiceTerms.vue'
+import { membershipCancellation } from '../../lib/customerTerms.js'
 import { computed, ref } from 'vue'
 import { billingDate as date, billingMoney as money, billingTime, datedTermPricing, intervalNoun, membershipFormat, programmeDates, prepaidAccess, safeInvoiceUrl } from '../../lib/membershipBilling.js'
 import TermPaymentDates from './TermPaymentDates.vue'
@@ -109,6 +111,7 @@ const status = computed(() => {
     <p v-if="!programmeDates(member) && !fixedPackage && member.ends_on && !member.cancel_scheduled_for && !member.trial && ['active','paused','upcoming','expired'].includes(member.status)" class="access-end">
       {{ member.status === 'expired' ? 'Access ended' : 'Access through' }} <time :datetime="member.ends_on">{{ date(member.ends_on) }}</time>
     </p>
+    <ServiceTerms v-if="canManage && member.can_cancel !== false && !fixedPackage && !dated && !member.trial && !trialing && !member.commitment_ends_on" :text="membershipCancellation(member)" />
     <footer>
       <a v-if="invoice" :href="invoice" class="personal-button primary">{{ firstInvoice ? 'Pay first instalment in Stripe' : 'Pay overdue invoice' }}</a>
       <button v-if="member.can_change_payment_card" type="button" class="plan-link" :aria-controls="'card-setup-'+member.id" :aria-expanded="changingCard" :disabled="busy" @click="toggleCardSetup">{{cardLabel}}</button>

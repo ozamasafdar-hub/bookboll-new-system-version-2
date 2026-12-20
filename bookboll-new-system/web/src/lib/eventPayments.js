@@ -15,7 +15,8 @@ export function eventPaymentSummary(game) {
   const summary = game.payment_summary || game.charge || {}
   const mode = summary.paymentMode || game.payment_mode
   if (!['full_online', 'deposit'].includes(mode)) return null
-  return { ...summary, ...(game.serviceRules ? { serviceRules: game.serviceRules } : {}), mode, currency: game.currency || summary.currency || '',
+  return { ...summary, ...(game.serviceRules ? { serviceRules: game.serviceRules } : {}), mode, currency: summary.currency || game.currency || '',
+    ...(game.leaving_terms ? { leavingTerms: game.leaving_terms } : {}),
     onlineDue: Number(summary.onlineDue || 0), arrivalDue: Number(summary.arrivalDue || 0),
     platformFee: Number(summary.platformFee || 0), hostCredit: Number(summary.hostCredit || 0),
     nonRefundable: Number(summary.onlineDue || 0) > 0 }

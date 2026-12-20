@@ -25,7 +25,11 @@ final class CustomerBookingCancellation
         $hours = (int) ($policy['hours'] ?? BookingPolicies::published()['cancellation_hours']);
         $zone = $policy['timezone'] ?? ($booking->venue?->timezone_override ?: config('app.timezone'));
         $date = \App\Support\BookingDate::iso($booking->date);
-        $time = $booking->getRawOriginal('start_time');
+        return self::slotTiming($date, (string) $booking->getRawOriginal('start_time'), $hours, $zone);
+    }
+
+    public static function slotTiming(?string $date, ?string $time, int $hours, string $zone): array
+    {
         if (!$date || !preg_match('/(\d{2}:\d{2}(?::\d{2})?)$/', (string) $time, $match)) {
             return ['hours' => $hours, 'timezone' => $zone, 'cutoff' => null, 'early' => null];
         }

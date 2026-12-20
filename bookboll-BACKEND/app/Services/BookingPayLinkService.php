@@ -204,6 +204,7 @@ class BookingPayLinkService
             'customerName'  => trim(explode(' ', (string) ($booking->user?->name ?: ''))[0] ?? ''),
             'currency'      => strtoupper($this->currencyFor($booking)),
             'total'         => $total,
+            'cancellation_terms' => \App\Support\CustomerServiceTerms::booking($booking, true),
             'paidSoFar'     => max(0, round($total - $due, 2)),
             'due'           => $due,
             'status'        => $booking->status,

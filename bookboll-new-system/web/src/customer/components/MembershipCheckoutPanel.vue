@@ -217,12 +217,12 @@ async function submit() {
       <details v-if="quote.dated_sessions?.length || quote.schedule?.length" class="checkout-policies"><summary>Class schedule</summary>
         <ul><li v-for="s in quote.schedule" :key="'w'+s.weekday+s.start_time">{{['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][s.weekday-1]}} · {{s.start_time}} – {{s.end_time}}</li><li v-for="s in quote.dated_sessions" :key="s.date+s.start_time">{{billingDate(s.date)}} · {{s.start_time}} – {{s.end_time}}</li></ul><p>{{quote.timezone || 'Venue local time'}}</p>
       </details>
-      <details v-if="!expires" class="checkout-policies" open>
+      <details v-if="!expires" class="checkout-policies" open lang="en" dir="ltr" translate="no" data-no-translate>
         <summary>{{ cardTrial ? 'Once paid access starts' : 'Cancellation and pauses' }}</summary>
-        <p v-if="dated && !packageMonthly">Your upfront payment covers access through {{billingDate(quote.term_ends_on)}}. Refund requests are handled separately by Bookboll.</p>
+        <p v-if="dated && !packageMonthly">Your upfront payment covers access through {{billingDate(quote.term_ends_on)}}.</p>
         <p v-else-if="dated && quote.package_cancel==='term_end'">You commit to all {{quote.package_months}} payments. Ending attendance early does not cancel the agreed instalments.</p>
         <p v-else-if="dated">You can cancel future instalments in My memberships. Access ends at the end of your paid month or on {{billingDate(quote.term_ends_on)}}, whichever comes first.</p>
-        <p v-else-if="packageQuote && !packageMonthly">Your payment covers access through the full package term. Refunds are handled separately by Bookboll.</p>
+        <p v-else-if="packageQuote && !packageMonthly">Your payment covers access through the full package term.</p>
         <p v-else-if="packageMonthly && quote.package_cancel === 'term_end'">You commit to all {{ quote.package_months }} instalments. Payments stop at the end of the package.</p>
         <p v-else-if="packageMonthly">You can cancel in My memberships before the next instalment. Access ends after the month you have paid for.</p>
         <p v-else-if="prepaid && quote.cancel_mode === 'period_end'">Your payment covers the full access shown above. There are no future payments to cancel.</p>
@@ -232,6 +232,7 @@ async function submit() {
         <p v-else>{{ membershipMessages.immediate }}</p>
         <p v-if="quote.pause_mode === 'allowed' && !automatic">You can pause and resume in My memberships.<template v-if="prepaid"> The original expiry date still applies while access is paused.</template></p>
         <p v-else>This plan does not allow pauses.</p>
+        <p>Membership refunds are handled separately by Bookboll.</p>
       </details>
       <BookingCredit v-if="!startTrial && Number(quote.amount_due_today)>0" checkout purpose="membership" :currency="quote.currency" :due-now="netDue" v-model="useCredit" @quote="creditQuote=$event" @amount="creditAmount=$event" />
       <section v-if="automatic || packageMonthly" class="membership-credit-card">

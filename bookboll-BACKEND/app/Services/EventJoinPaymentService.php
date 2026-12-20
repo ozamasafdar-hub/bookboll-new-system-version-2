@@ -118,6 +118,7 @@ class EventJoinPaymentService
                         'hosted_game_id' => $game->id, 'hosted_game_uuid' => $game->uuid,
                         'event_join_request_id' => $request->id, 'host_customer_id' => $hostId,
                         'event_title' => $game->title, 'event_payment_mode' => $game->payment_mode,
+                'leaving_terms' => \App\Support\CustomerServiceTerms::event($game, $game->payment_mode),
                         'event_fee_rate' => $policy['eventFeeRate'],
                         'currency' => $policy['currency'], 'total_minor' => $policy['online_minor'],
                         'net_fee_minor' => $policy['platform_fee_minor'], 'platform_fee_minor' => $policy['platform_fee_minor'],
@@ -198,7 +199,7 @@ class EventJoinPaymentService
             'line_items' => [['quantity' => 1, 'price_data' => ['currency' => strtolower($policy['currency']), 'unit_amount' => Money::toMinor($payment->amount,$payment->currency),
                 'product_data' => ['name' => 'Spot: '.$game->title, 'description' => $game->payment_mode === 'deposit'
                     ? 'Deposit is non-refundable if you leave. Pay '.$policy['currency'].' '.$policy['arrivalDue'].' directly to the host on arrival.'
-                    : 'Leave at least '.self::CREDIT_HOURS.' hours before the start for a full refund in Bookboll credit. No refund for late cancellations or no-shows.']]]],
+                    : ($payment->financial_context['leaving_terms'] ?? \App\Support\CustomerServiceTerms::event($game, 'full_online'))]]]],
         ], ['idempotency_key' => 'event-spot-'.$payment->id]);
         StripeSession::firstOrCreate(['session_id' => $session->id], ['source' => self::CHECKOUT_SOURCE, 'booking_ids' => [], 'processed' => false,
             'settlement' => ['source' => self::CHECKOUT_SOURCE, 'event_join_request_id' => $request->id, 'payment_id' => $payment->id, 'amount_minor' => Money::toMinor($payment->amount,$payment->currency), 'currency' => $policy['currency']]]);

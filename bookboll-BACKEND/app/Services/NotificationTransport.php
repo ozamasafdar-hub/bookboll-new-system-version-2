@@ -94,7 +94,10 @@ class NotificationTransport
         $body = $render($template['body'] ?? '');
         if ($body === '') $body = $render($title."\n[listing] · [venue]\n[date] · [start_time] – [end_time]\n[booking_code]");
         if ($row->event==='booking_reminder' && $b->due_amount>0) {
-            $body .= "\nBalance due · ".$b->currency.' '.number_format($b->due_amount,2);
+            $body .= "\nBalance due · ".$b->currency.' '.number_format($b->due_amount,\App\Support\Money::exponent($b->currency));
+        }
+        if ($row->audience === 'client' && in_array($row->event, ['booking_confirmation','booking_changed','booking_reminder'], true)) {
+            $body .= "\n".\App\Support\CustomerServiceTerms::booking($b);
         }
         if ($payment) $body .= "\n".$vars['currency'].' '.$payment->amount;
         if ($link && str_contains($body,$link)) $link = '';

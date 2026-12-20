@@ -8,7 +8,7 @@ import { setMembershipCreditPreference } from '../data.js'
  */
 import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { billingDate, datedTermPricing, prepaidAccess } from '../../lib/membershipBilling.js'
+import { membershipCancellation } from '../../lib/customerTerms.js'
 import { cardSetupReturn, cardSetupResult } from '../../lib/membershipCardSetup.js'
 import { apiFetch } from '../../lib/api.js'
 import { customer, isCustomer } from '../../lib/customerSession.js'
@@ -117,21 +117,9 @@ async function payOnline(member,creditQuoteId=null) {
 async function manageOnline(m, action) {
   if (pendingAction.value) return
   if (action === 'cancel') {
-    let message = 'Cancel this membership and end access now?'
-    if (m.auto_status === 'trialing' || (m.trial && m.status === 'active')) {
-      message = 'Cancel your free trial now? Access ends immediately and you will pay nothing.'
-    } else if (datedTermPricing(m) && m.payment_option==='monthly') {
-      message = 'Stop future instalments? Your access ends at the end of your paid month or on '+billingDate(m.term_ends_on)+', whichever comes first.'
-    } else if (prepaidAccess(m)) {
-      message = 'End this pass now? You will lose any remaining access and visits.'
-    } else if (m.package_months && m.package_cancel === 'period_end') {
-      message = 'End this package after your current paid month? Future instalments will stop.'
-    } else if (m.billing_mode === 'automatic' && m.commitment_ends_on) {
-      message = 'Schedule cancellation on the first date allowed by your plan? Your minimum paid term ends ' + billingDate(m.commitment_ends_on) + '.'
-    } else if (!m.trial && m.cancel_mode === 'period_end') {
-      message = 'Cancel this membership at the end of your paid period?'
-    }
-    if (!window.confirm(message)) return
+    const trial = m.auto_status === 'trialing' || (m.trial && m.status === 'active')
+    const message = (trial ? 'Cancel your trial?' : 'Cancel your membership?') + '\n\n' + membershipCancellation(m)
+    if (!window.confirm(message + (trial ? '' : ' Refunds are handled separately by Bookboll.'))) return
   }
   pendingAction.value=true
   try {

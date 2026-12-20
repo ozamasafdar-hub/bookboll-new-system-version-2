@@ -1761,6 +1761,7 @@ class CustomerGameService
             : null;
 
         $decorated['serviceRules'] = \App\Support\ServiceRuleOverrides::event($game);
+        $decorated['leaving_terms'] = \App\Support\CustomerServiceTerms::event($game, $game->payment_mode);
         return sendSuccess('Event', [
             'game'      => $decorated,
             'myRequest' => $mine ? $this->mapRequest($mine) : null,
@@ -2361,12 +2362,15 @@ class CustomerGameService
     /** @return array<string, mixed> */
     public function mapRequest(GameJoinRequest $r): array
     {
+        $paidMode = \App\Support\CustomerServiceTerms::eventMode($r);
         $paymentState = $r->payment_id && $r->payment?->status === 'refunded' ? 'refunded' : $r->payment_status;
         return [
             'id'                 => $r->uuid,
             'game_id'            => $r->game?->uuid,
+            'paid_mode' => $paidMode,
+            'leaving_terms' => $paymentState === 'paid' && $r->game ? \App\Support\CustomerServiceTerms::event($r->game, $paidMode) : null,
             'credit_deadline' => $paymentState === 'paid' && $r->game && EventJoinPaymentService::uses($r->game)
-                && ($r->payment?->financial_context['event_payment_mode'] ?? $r->payment_snapshot['paymentMode'] ?? $r->game->payment_mode) === 'full_online' && $r->payment?->type !== 'deposit'
+                && $paidMode === 'full_online'
                 ? app(EventJoinPaymentService::class)->creditDeadline($r->game)->toIso8601String() : null,
             'joiner_customer_id' => $r->joiner_customer_id,
             'host_added' => (bool)$r->host_added,

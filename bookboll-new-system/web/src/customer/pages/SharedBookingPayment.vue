@@ -1,4 +1,5 @@
 <script setup>
+import ServiceTerms from '../components/ServiceTerms.vue'
 import { ref, onMounted, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { CalendarDays, MapPin, ShieldCheck, CreditCard, ArrowRight, CheckCircle2, CircleAlert, LoaderCircle } from 'lucide-vue-next'
@@ -45,7 +46,7 @@ async function pay() {
     <header><span class="booking-pay-icon"><CheckCircle2 v-if="details?.status==='paid'" :size="28"/><CreditCard v-else :size="28"/></span><div><h1 id="booking-pay-title">{{details?.status==='paid'?'Payment received':details?'Payment pending':'Booking payment'}}</h1><p>{{details?.status==='paid'?'You’re all set.':details?'Pay online before you arrive.':'Secure online payment'}}</p></div></header>
     <p v-if="loading" class="booking-pay-loading" role="status"><LoaderCircle :size="22"/>Loading your booking…</p>
     <template v-if="details">
-      <div class="booking-pay-bookings"><article v-for="b in details.bookings" :key="b.reference"><strong>{{b.listing}}</strong><span><MapPin :size="16"/>{{b.venue}}</span><span><CalendarDays :size="16"/>{{b.date}} · {{fmt12(b.start_time)}}–{{fmt12(b.end_time)}}</span><small>{{b.reference}}</small></article></div>
+      <div class="booking-pay-bookings"><article v-for="b in details.bookings" :key="b.reference"><strong>{{b.listing}}</strong><span><MapPin :size="16"/>{{b.venue}}</span><span><CalendarDays :size="16"/>{{b.date}} · {{fmt12(b.start_time)}}–{{fmt12(b.end_time)}}</span><small>{{b.reference}}</small><ServiceTerms v-if="details.status==='offered'" :text="b.cancellation_terms" /></article></div>
       <div v-if="details.status==='offered'" class="booking-pay-points">
         <ProviderPoints v-if="isCustomer" v-model="reward" kind="booking_link" :subject="token" :total="details.amount" :currency="details.currency" :busy="busy" />
         <button v-else-if="!details.requires_account" type="button" @click="ensureSignedIn()">Sign in for provider rewards</button>

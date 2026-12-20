@@ -63,6 +63,7 @@ class BookingUpdatedUserNotification extends Notification
             $mail->action('View Location on Google Maps', $booking->venue->maps_url);
         }
 
+        if ($line = \App\Support\CustomerServiceTerms::booking($booking)) $mail->line($line);
         $mail->action('View Booking', rtrim(config('app.frontend_url'), '/').'/my-bookings')
             ->line('If you have any questions about these changes, please contact us.')
             ->salutation('Best regards, ' . config('app.name') . ' Team');
