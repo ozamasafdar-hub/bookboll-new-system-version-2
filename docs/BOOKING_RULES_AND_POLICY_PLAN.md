@@ -2,7 +2,7 @@
 
 ## Scope
 
-Use this roadmap for work on booking, membership and event rules, regional rates and provider exceptions. The [earlier admin plan](ADMIN_EXPORTS_POLICIES_WALLETS_ALERTS_PLAN.md) covers the original policy editor and acceptance rollout. Policies remain in English. Railway preview is the only release target for Batches 1 through 4.
+Use this roadmap for work on booking, membership and event rules, regional rates and provider exceptions. The [earlier admin plan](ADMIN_EXPORTS_POLICIES_WALLETS_ALERTS_PLAN.md) covers the original policy editor and acceptance rollout. Policies remain in English. Railway preview is the only release target for Batches 1 through 5.
 
 ## Batches
 
@@ -133,3 +133,24 @@ Open **Settings → Commercial terms** in the provider dashboard. Choose a venue
 - Compared 332 rates and their sources with the preview admin schedule for QA business 25. This covered 15 booking listings, 64 memberships, two venues, four defaults per service per venue and four listing or membership channel exceptions. Checked the venue commission and paid spot fee separately in Events.
 - Chrome used desktop (1474 × 980) and mobile (390 × 844) viewport sizes with light and dark themes. Checked the controls, venue changes, individual rates, exceptions, help, refresh, provider access and platform exclusion. At 320 pixels also checked a failed request and retry, a 0% exception and searching many exceptions with browser-only responses.
 - The tests used the QA provider’s existing rates and made no fee edits, bookings, payments or transfers. The before and after fee schedule and all four Bookboll wallet totals matched. Production remained untouched.
+
+## Batch 5 · Customer terms across storefronts
+
+The Railway preview API runs `750bbda7`. The storefronts run `53e8f1c8`. Both include the initial changes in `0283a8c7`. This release leaves signed agreements, refund processing, commission rates and payout calculations unchanged.
+
+### What customers see
+
+- **Venue bookings** use the same deadline calculation for the checkout quote and cancellation estimate. Each selected slot has its own deadline in the venue’s time zone. My bookings uses the recorded window and currency. The cancellation preview distinguishes an online refund from credit returning to My Wallet and explains any retained deposit. Customers arrange repayment of money paid directly at the venue with that venue.
+- **Memberships** distinguish immediate cancellation, the end of a paid period, commitments, instalments, trials and unused visits. Ending access and requesting a refund are separate actions.
+- **Events** show the deadline for a full online payment or explain that the player loses their deposit if they leave. Cancelling the whole event covers online deposits and removes instructions to pay on arrival. Player messages use the recorded payment method. Provider event links open the corresponding Bookboll event because the marketplace processes event registration and payment. Private player tokens stay in the URL fragment.
+- **Receipts and messages** use the booking, enrolment or event payment details. New documents show cancellation terms in a full-width section. Existing documents and their links remain intact. PDF downloads are generated on demand.
+
+### Verification
+
+- Two local runs covered 689 backend tests with 6,772 assertions. All 299 storefront tests passed and the web build succeeded. Checks included a zero-hour exception, different slots, a daylight-saving transition, the exact cutoff, currencies with zero to three decimal places, saved terms after an override changed, receipt rendering and accounting.
+- Chrome checked desktop (1474 × 980) and mobile (390 × 844) in light and dark mode on Railway preview. The provider sites use a fixed brand background. The dark tests changed only the browser’s copy of that background, leaving provider settings unchanged.
+- Verified full and deposit quotes on both storefronts, distinct deadlines for two non-adjacent court slots, membership checkout, and the event link from a provider site to Bookboll. Checked the payment notices for overflow and contrast. The browser simulated slot holds while the quote requests used the preview API.
+- The signed-in QA account’s saved deadlines matched the cancellation estimates. Membership confirmation dialogs matched the account cards. Checked existing signed links and generated PDFs for a booking invoice, booking receipt and refund receipt. The available event was cancelled. Active player cases used browser-only examples for early departure, late departure and a deposit, including a paid currency different from the public offer.
+- No purchase, cancellation, refund, payout or outbound customer email was submitted. Production remained untouched.
+
+Batch 6 covers targeted acceptance when material terms change.
