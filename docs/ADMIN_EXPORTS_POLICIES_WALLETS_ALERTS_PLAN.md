@@ -6,7 +6,7 @@
 
 **Current policy language decision · 20 December 2026** — Bookboll customer terms, provider terms, privacy, topic titles and change summaries are English only. Keep the policy text left-to-right and exclude it from automatic translation. The surrounding app and acceptance controls follow the site language. Record English for new acceptances. Preserve prior versions and agreement history. This decision supersedes the bilingual publishing plan and earlier test notes.
 
-**Published on preview · 20 December 2026** — Version 1 of customer terms, provider terms and privacy is live in the main Railway preview workspace. Customer and authorised owner acceptance passed on desktop and mobile in both themes. Privacy did not trigger an agreement. See the [publication and verification record](ADMIN_RELEASE_CHECKS.md). Earlier unpublished status notes below describe pre-release checks. Production was untouched.
+**Published on preview · 20 December 2026** — Customer and provider terms are at version 2. Both require explicit acceptance before account access. An owner accepts once for the business. Privacy remains at version 1 with no acceptance prompt. [Release checks](ADMIN_RELEASE_CHECKS.md) include the earlier version 1 behaviour. Production was untouched.
 
 | Batch | Work | Status |
 |---|---|---|
@@ -16,7 +16,7 @@
 | 4 | Shared export controls and Bookings | Verified on Railway preview at `9140320d` |
 | 5 | Member register and Payments exports | Verified on Railway preview at `32875c99` |
 | 6 | Platform policy editor | Verified on Railway preview at `7d0a28d8` |
-| 7 | Versioned agreements at sign-in | Verified on Railway preview at `a57f0305` |
+| 7 | Mandatory agreements at sign-in | Version 2 published on Railway preview with code at `824d0f8d` |
 | 8 | Complete preview checks and release evidence | [Corrections verified on preview](ADMIN_RELEASE_CHECKS.md) |
 
 ## Batch 1 results · 19 December 2026
@@ -92,11 +92,11 @@ Railway preview deployed `7d0a28d8646243e05a5bef033c9c6074a57e574e` for the edit
 
 Railway preview deployed `a57f03052b23740f64aa965cb2a017323071eb68`. Production was untouched.
 
-- The customer prompt covers [marketplace accounts](https://bookboll-marketplace-preview.up.railway.app/account) and branded provider sites. Open **Account settings → Agreements** to review an accepted version or resume after choosing **Not now**. Acceptance is per customer account across sites. A separate provider acceptance belongs to the business resolved by the authenticated dashboard session. Open the [dashboard](https://bookboll-admin-preview.up.railway.app/bookings) account menu and choose **Agreements**. Only a verified business owner can sign. Staff see that an owner needs to act.
-- Only effective customer and provider terms trigger a decision. Privacy notices and marketing permissions stay separate. The dialog shows the latest summary, earlier missed changes, the full version in English, and links for support or sign-out. Write the summary in English. The user can defer. New bookings, participation, membership purchases and protected business changes require the applicable version. Existing records, cancellation and refund routes remain accessible under their ordinary permissions.
+- The customer prompt covers [marketplace accounts](https://bookboll-marketplace-preview.up.railway.app/account) and branded provider sites. Open **Account settings → Agreements** to review an accepted version. Acceptance is per customer account across sites. A separate provider acceptance belongs to the business resolved by the authenticated dashboard session. Open the [dashboard](https://bookboll-admin-preview.up.railway.app/bookings) account menu and choose **Agreements**. Only a verified business owner can sign. Staff see that an owner needs to act.
+- Only effective customer and provider terms trigger a decision. Privacy notices and marketing permissions stay separate. The dialog shows the latest summary, earlier missed changes, the full version in English, and links for support or sign-out. Write the summary in English. Account pages, records, cancellations, refunds and new transactions remain locked until acceptance. Staff can check again after an owner accepts.
 - A protected request from an outdated session receives HTTP 428. The app requests the current version and asks for a manual retry after acceptance to avoid repeating a payment or other write. A stale decision receives HTTP 409 and refreshes the prompt. The database keeps the first decision for each subject and immutable release, including the signer, role, business if applicable, language, surface and UTC time. No previous purchases or marketing choices were changed.
 - Both frontend builds passed, along with 495 admin and 295 marketplace tests. The focused backend suite passed 35 tests with 278 assertions. Preview checks used authenticated test accounts and private rehearsal versions. They covered three concurrent submissions, stale versions, skipped summaries, a privacy-only release, separate customer and business decisions, owner approval, staff restrictions and branded site acceptance carrying over to the marketplace.
-- Chrome preview checks passed using both sign-in forms and fresh sessions after acceptance. For both customer and provider prompts the English matrix covered 390 and 1474 pixels in light and dark, and Arabic covered 320 pixels in dark and 1474 in light. Tested keyboard access, history, reading earlier versions, deferral, sign-out, a new version published while the prompt was open and first-visit location picker behavior. Final runs reported no layout overflow or page errors.
+- Earlier version 1 preview checks passed using both sign-in forms and fresh sessions after acceptance. For both customer and provider prompts the English matrix covered 390 and 1474 pixels in light and dark, and Arabic covered 320 pixels in dark and 1474 in light. Tested keyboard access, history, reading earlier versions, deferral, sign-out, a new version published while the prompt was open and first-visit location picker behavior. Final runs reported no layout overflow or page errors.
 - All test releases and linked agreements were removed. Available, processing, in-transfer and statement totals were unchanged. No general terms were published. Before a general rollout, review the English text and approve the intended documents. No production deployment or approval is implied.
 
 ## Batch 8 results · 20 December 2026
@@ -204,7 +204,7 @@ Comment 4, agreements
 
 - At the next sign-in after a published update, present the applicable version with **What changed**, a full text link and **Accept and continue**. For existing sessions check again before the next protected action. Avoid bulk emails and prompts for dormant users.
 - Prompt once per applicable published agreement version. A customer who accepted on a provider site should see the same acceptance on the marketplace. Handle dual-role accounts separately. Record provider acceptance against the business by an authorised representative. Staff without signing rights should see who needs to act.
-- Keep privacy notices separate from contractual acceptance and optional marketing consent. Allow reading terms, signing out, contacting support and accessing existing records and refund routes if acceptance is deferred.
+- Keep privacy notices separate from contractual acceptance and optional marketing consent. Allow reading policies, signing out and contacting support while acceptance is pending. Never count sign-in as consent.
 - Enforce current versions on the server. Record account, business where relevant, role, version, locale, accepted time, surface and exact text reference. Make duplicate submissions harmless. Show agreement history. Never backdate acceptance or silently change the rules attached to earlier purchases.
 
 **Pass when** repeat login, another device, multiple businesses, a new published version, concurrent acceptance, decline, a stale page and a user returning after several releases behave correctly. An unrelated audience update must not cause a prompt.

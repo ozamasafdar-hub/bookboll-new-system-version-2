@@ -4,6 +4,24 @@
 
 **Published on Railway preview only.** All 45 English topics are live in the main preview workspace. Production was untouched. The earlier bilingual plan is superseded.
 
+## Mandatory acceptance on Railway preview · 20 December 2026
+
+[Customer terms v2](https://bookboll-marketplace-preview.up.railway.app/terms?policyVersion=2) took effect at 01:10:47 UTC. [Provider terms v2](https://bookboll-business-preview.up.railway.app/terms?policyVersion=2) followed at 01:10:49 UTC. Only the section on changes to terms was revised for each audience. Privacy remained at version 1. Older references to deferral below describe the previous behaviour.
+
+- A customer accepts once per account. An authorised owner accepts once per business. Until acceptance, users can read the terms, contact support or sign out. Staff can recheck after an owner accepts.
+- Code revisions `0f295efe`, `11287ab0` and `824d0f8d` enforced the check, fixed fresh customer sign-in and handled repeated Escape presses. The local suites passed 84 backend tests with 817 assertions and 795 frontend tests. The three frontend builds passed.
+- Isolated preview tests covered sign-out, failed status and save requests, owner approval, staff recheck, repeated Escape, outside clicks, a forced native dialog close, public policy pages and a branded customer site. Each rehearsal was removed. Pending account reads and writes returned HTTP 428. No booking, cancellation or refund was submitted with valid transaction data.
+- Checked the published prompts at 1474 and 390 CSS pixels in light and dark mode with English and Arabic controls. The text stayed in English. Both QA subjects accepted version 2 once. Verified the earlier signed content and acceptance history, access after acceptance and no renewed prompt at the next login. Company wallet totals were unchanged.
+
+## Earlier version 2 rehearsal · 20 December 2026
+
+The main Railway preview stayed on version 1. Each isolated test used the published English sections for version 1 and added a sentence to the changes section for version 2. The test never updated production.
+
+- Both a customer and an authorised business owner saw exactly one automatic version 2 prompt per pending sign-in. Only the new summary appeared. Choosing **Not now** left the decision pending and the next session prompted again. Acceptance cleared the prompt on later visits, including the branded customer site and the provider staff dashboard.
+- In **Agreements**, both signed copies opened in newest-first order. Every section title and paragraph matched its original version. The version 1 acceptance timestamp, role, language and surface were unchanged. Three simultaneous submissions followed by a delayed retry kept a single version 2 record and the first timestamp.
+- Drafts and an updated privacy notice triggered no agreement. The scheduled customer update stayed hidden until effective. The provider release did not change the customer decision. The server rejected stale acceptance and staff signing for the owner.
+- Chrome covered both roles at 1474 and 390 CSS pixels in light and dark mode. Light runs used English controls and sign-in forms. Dark runs used Arabic controls and fresh authenticated sessions. All eight paths passed. Removed all isolated versions and decisions, then compared the three main preview releases and both original QA histories with the pre-test values. No differences were found.
+
 ## Version 1 publication and acceptance · 20 December 2026
 
 | Document | Effective time (UTC) | Topics | Acceptance |
@@ -20,7 +38,7 @@
 ## Policy corrections and publication
 
 1. **Event payments.** Customer §8 and provider §9 now explain that Bookboll processes both full online payments and deposits. Any remainder after the fee becomes non-withdrawable booking credit in the event currency once the event ends and funds are verified. Card payments require confirmation of receipt in Wise. Players pay any balance on arrival directly to the host. The venue booking is separate.
-2. **Agreement.** Customers accept for themselves. An authorised owner accepts for the business. Signing in or continuing to use the site does not record agreement. Deferring keeps existing records and permitted cancellation and refund options accessible. Privacy updates are notices and leave marketing preferences unchanged.
+2. **Agreement.** Customers accept for themselves. An authorised owner accepts for the business. Signing in or continuing to use the site does not record agreement. Account access, including existing records, cancellations and refunds, requires acceptance of the current terms. Privacy updates are notices and leave marketing preferences unchanged.
 3. **Future releases.** Review the English terms, summary and resolved rules before publishing. Controls may use Arabic. Changes to the preview documents require a new version. Production deployment and publication require separate approval.
 
 ## Preview revisions
