@@ -1,4 +1,4 @@
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { apiFetch } from './api.js'
 
 // Share concurrent reads. A new checkout or terms visit fetches the current policy.
@@ -14,7 +14,7 @@ function fetchPolicies() {
   return pending
 }
 
-export function useBookingPolicies() {
+export function useBookingPolicies(context) {
   const policies = ref(null)
   const failed = ref(false)
   async function reload() {
@@ -22,6 +22,8 @@ export function useBookingPolicies() {
     try { policies.value = await fetchPolicies() }
     catch { failed.value = true }
   }
-  onMounted(reload)
-  return { policies, failed, reload }
+  // Detail endpoints supply the rules for the actual venue, operator or event.
+  // Never share these across checkouts through the global request above.
+  onMounted(() => { if (!context?.()) reload() })
+  return { policies: computed(() => context?.() ?? policies.value), failed, reload }
 }

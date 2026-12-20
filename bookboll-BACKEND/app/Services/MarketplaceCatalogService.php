@@ -438,11 +438,15 @@ class MarketplaceCatalogService
         $cands = array_values(array_filter([$base, ...$tierPrices], fn ($p) => $p > 0));
         $startPrice = $cands ? min($cands) : $base;
 
-        $holdMinutes = \App\Support\BookingPolicies::published()['booking_hold_minutes'];
+        $serviceRules = \App\Support\ServiceRuleOverrides::venue($venue);
+        $holdMinutes = $serviceRules['booking_hold_minutes'];
 
         return sendSuccess('Listing fetched successfully', [
             'detail' => [
                 'listing'           => $this->listingPayload($listing, $venue),
+                'serviceRules'      => array_intersect_key($serviceRules, array_flip([
+                    'booking_hold_minutes', 'deposit_payment_timeout_minutes', 'cancellation_hours', 'noshow_policy',
+                ])),
                 'location'          => $this->locationPayload($venue),
                 'photo'             => $gallery[0] ?? '',
                 'photos'            => $gallery,

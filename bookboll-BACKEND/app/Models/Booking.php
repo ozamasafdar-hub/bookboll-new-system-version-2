@@ -333,8 +333,10 @@ class Booking extends Model
             }
             if (auth()->check()) $booking->created_by ??= auth()->id();
             if (\Illuminate\Support\Facades\Schema::hasColumn('bookings', 'creation_context')) {
+                $rules = \App\Support\ServiceRuleOverrides::venue($booking->venue);
                 $booking->creation_context = \App\Support\BookingProvenance::forNew($booking) + [
-                    'refundable_window' => ['hours' => \App\Support\BookingPolicies::published()['cancellation_hours'],
+                    'payment_minutes' => $rules['deposit_payment_timeout_minutes'],
+                    'refundable_window' => ['hours' => $rules['cancellation_hours'],
                         'timezone' => $booking->venue?->timezone_override ?: config('app.timezone')],
                 ];
                 if ($booking->creation_context['channel'] === 'admin') {

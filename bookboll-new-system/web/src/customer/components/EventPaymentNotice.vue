@@ -4,8 +4,8 @@ import { CreditCard, HandCoins, ShieldCheck } from 'lucide-vue-next'
 import { useBookingPolicies } from '../../lib/bookingPolicies.js'
 import { eventNotices } from '../../../../shared/serviceRules.js'
 
-defineProps({ summary: Object, detailed: Boolean })
-const { policies, failed, reload } = useBookingPolicies()
+const props = defineProps({ summary: Object, detailed: Boolean })
+const { policies, failed, reload } = useBookingPolicies(() => props.summary?.serviceRules)
 const money = n => Number(n || 0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})
 </script>
 <template>

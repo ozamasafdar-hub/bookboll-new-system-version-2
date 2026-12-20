@@ -2,7 +2,6 @@
 namespace App\Http\Controllers;
 
 use App\Services\SettingService;
-use App\Support\BookingPolicies;
 use Exception;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -18,14 +17,6 @@ class SettingController extends Controller
         return $this->settingService->all();
     }
 
-    public function serviceRules(Request $request)
-    {
-        $edit = BookingPolicies::canManage($request);
-        return sendSuccess('Service rules', [
-            'can_edit' => $edit,
-            'rules' => $edit ? BookingPolicies::forStaff() : BookingPolicies::published(),
-        ])->header('Cache-Control', 'private, no-store');
-    }
 
     public function update(Request $request)
     {

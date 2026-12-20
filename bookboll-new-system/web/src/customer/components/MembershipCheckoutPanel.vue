@@ -12,9 +12,10 @@ import ProviderPoints from './ProviderPoints.vue'
 import { CreditCard, Wallet } from 'lucide-vue-next'
 import { loadMembershipBillingQuote, purchaseMembership, startMembershipTrial } from '../data.js'
 
-const { policies, failed: policyFailed, reload: reloadPolicies } = useBookingPolicies()
+const { policies, failed: policyFailed, reload: reloadPolicies } = useBookingPolicies(() => props.rules)
 
 const props = defineProps({
+  rules: Object,
   programId: { type: String, required: true },
   planId: { type: [String, Number], default: null },
   packageTerms: { type: Object, default: null }, standardMonthlyPrice: Number, currency: { type: String, default: '' },

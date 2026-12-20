@@ -2,8 +2,8 @@
 import { useBookingPolicies } from '../../lib/bookingPolicies.js'
 import { bookingNotices } from '../../../../shared/serviceRules.js'
 
-defineProps({ online: Boolean })
-const { policies, failed, reload } = useBookingPolicies()
+const props = defineProps({ online: Boolean, rules: Object })
+const { policies, failed, reload } = useBookingPolicies(() => props.rules)
 </script>
 
 <template>

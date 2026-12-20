@@ -618,7 +618,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
         // Reading settings stays open — the brand/theme loader needs it on every
         // page. WRITING them is the Brand page, gated as the dashboard gates it.
         Route::get('settings', [SettingController::class, 'index'])->name('settings.index');
-        Route::get('service-rules', [SettingController::class, 'serviceRules'])->name('settings.service-rules');
+        Route::get('service-rules', [\App\Http\Controllers\ServiceRuleController::class, 'show'])->name('settings.service-rules');
         Route::prefix('customer-wallets')->middleware(\App\Http\Middleware\WalletAccess::class.':customer')->group(function () {
             Route::match(['get','post'],'payments/{id}/reconciliation', [\App\Http\Controllers\Admin\CustomerWalletController::class,'reconciliation'])->whereNumber('id')->middleware('throttle:30,1');
             Route::get('',[\App\Http\Controllers\Admin\CustomerWalletController::class,'index']);
@@ -689,6 +689,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
         Route::post('payment-connections/{id}/refresh', [ProviderStripeController::class, 'refresh'])->middleware('capability:manage_payouts');
         Route::middleware('capability:platform_admin,manage_platform_website')->group(function () {
             Route::post('settings/{key}', [SettingController::class, 'updateSingle'])->name('settings.updateSingle');
+            Route::post('service-rules', [\App\Http\Controllers\ServiceRuleController::class, 'save'])->name('settings.override');
             Route::post('settings', [SettingController::class, 'update'])->name('settings.update');
         });
 

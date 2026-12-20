@@ -1207,7 +1207,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
             </div>
 
             <p v-else-if="!paymentSelected && !bookingUnavailable" class="ld-pay-prompt">Choose a payment method to see what you’ll pay now and at the venue.</p>
-            <BookingPolicyNotice v-if="!bookingUnavailable" :online="paymentSelected && payMethod !== 'cash'" />
+            <BookingPolicyNotice v-if="!bookingUnavailable" :rules="data?.serviceRules" :online="paymentSelected && payMethod !== 'cash'" />
             <div v-if="err" class="ld-err">{{ err }}</div>
             <button type="button" class="ld-book-btn" :disabled="saving || bookingUnavailable || taxBusy || !!taxError" @click="confirm">{{ confirmLabel }}</button>
             <div v-if="paymentSelected && payMethod !== 'cash'" class="ld-pay-note"><ShieldCheck :size="14" /> Secure payment by Stripe. Cards are never seen by Bookboll.</div>

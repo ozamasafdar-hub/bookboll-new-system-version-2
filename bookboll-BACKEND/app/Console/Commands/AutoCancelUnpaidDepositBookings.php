@@ -36,10 +36,8 @@ class AutoCancelUnpaidDepositBookings extends Command
         // seconds away is not thrown out. The message still quotes the timeout
         // the customer was actually shown.
         $graceMinutes = $rules[BookingPolicies::GRACE];
-        $effectiveMinutes = $timeoutMinutes + $graceMinutes;
-
-        $reason = "The required payment was not completed within {$timeoutMinutes} minutes, so the booking has been cancelled.";
-        $cutoff = now()->subMinutes($effectiveMinutes);
+        // Scan from the shortest supported deadline. Old rows keep the global fallback.
+        $cutoff = now()->subMinutes(1 + $graceMinutes);
         $cancelledCount = 0;
         $stripeSecret = $this->resolveStripeSecret();
         $stripeClient = $stripeSecret ? new StripeClient($stripeSecret) : null;
@@ -53,8 +51,11 @@ class AutoCancelUnpaidDepositBookings extends Command
             ->where('created_at', '<=', $cutoff)
             ->with(['user', 'venue:id,name,maps_url', 'listing:id,name'])
             ->orderBy('id')
-            ->chunkById(100, function ($bookings) use ($reason, &$cancelledCount, $stripeClient) {
+            ->chunkById(100, function ($bookings) use ($timeoutMinutes, $graceMinutes, &$cancelledCount, $stripeClient) {
                 foreach ($bookings as $booking) {
+                    $minutes = (int) ($booking->creation_context['payment_minutes'] ?? $timeoutMinutes);
+                    if ($booking->created_at->gt(now()->subMinutes($minutes + $graceMinutes))) continue;
+                    $reason = "The required payment was not completed within {$minutes} minutes, so the booking has been cancelled.";
                     try {
                         // Ask Stripe before we touch anything. Our own payment_status
                         // only moves when the checkout.session.completed webhook is

@@ -167,6 +167,7 @@ class CustomerProgramService
         }
 
         $mapped = $this->mapProgramRow($program);
+        $mapped['serviceRules'] = \App\Support\ServiceRuleOverrides::membership($program);
         $memberCount = 0; $isMember = false; $mySubscriptionId = null;
         return sendSuccess('Program fetched', [
             'program'          => $mapped,

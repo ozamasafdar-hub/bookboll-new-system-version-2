@@ -1760,6 +1760,7 @@ class CustomerGameService
             ? GameJoinRequest::where('game_id', $game->id)->where('joiner_customer_id', $viewer->uuid)->orderByDesc('id')->first()
             : null;
 
+        $decorated['serviceRules'] = \App\Support\ServiceRuleOverrides::event($game);
         return sendSuccess('Event', [
             'game'      => $decorated,
             'myRequest' => $mine ? $this->mapRequest($mine) : null,

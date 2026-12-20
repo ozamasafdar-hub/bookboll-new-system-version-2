@@ -1,16 +1,24 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { Eye, Info, Save, ShieldCheck, Undo2 } from 'lucide-vue-next'
+import { timeLabel, scopes } from '../lib/ruleScopes.js'
 import { serviceRules, validateRule, customerPreview } from '../lib/serviceRules.js'
 
 const policy = defineModel({ type: Object, required: true })
 const props = defineProps({
+  current:Object, scoped:Boolean, chosen:Object,
   service: String, fields: Array, editable: Boolean, saving: Boolean,
   dirty: Boolean, invalid: Boolean, error: String,
 })
-defineEmits(['save', 'reset'])
-const current = computed(() => serviceRules[props.service])
-const scenario = ref(current.value.options[0][0])
+defineEmits(['save', 'reset', 'toggle'])
+const writable = key => props.editable && (!props.scoped || !!props.chosen[key])
+const approval = key => props.current.approvals?.find(a => a.id === props.current.own?.[key])
+function source(key) {
+  const area = props.scoped ? props.current.parentSources[key] : props.current.sources?.[key]
+  return props.current.labels?.[area] || scopes[area]
+}
+const definition = computed(() => serviceRules[props.service])
+const scenario = ref(definition.value.options[0][0])
 const lines = computed(() => customerPreview(props.service, policy.value, scenario.value))
 const errors = computed(() => Object.fromEntries(props.fields.map(f => [f.key,validateRule(f,policy.value[f.key])])))
 const visible = computed(() => props.fields.filter(f => props.editable || !f.limit || policy.value[f.key]))
@@ -26,15 +34,15 @@ function focusNotice(key) {
 <template>
   <form class="rule-workspace" novalidate @submit.prevent="$emit('save')">
     <section class="rule-body">
-      <h2>{{ current.heading }}</h2>
-      <p class="explain">{{ current.note }}</p>
+      <h2>{{ definition.heading }}</h2>
+      <p class="explain">{{ definition.note }}</p>
 
       <div v-for="f in visible" :key="f.key" class="rule-line" :class="{wide:f.limit}">
         <div>
-          <component :is="editable ? 'label' : 'strong'" :for="editable ? f.key : undefined">{{ f.label }}</component>
+          <component :is="writable(f.key) ? 'label' : 'strong'" :for="writable(f.key) ? f.key : undefined">{{ f.label }}</component>
           <small v-if="!f.limit || editable" :id="f.key+'-hint'">{{ f.hint }}</small>
         </div>
-        <template v-if="editable">
+        <template v-if="writable(f.key)">
           <div v-if="!f.limit" class="number">
             <input :id="f.key" type="number" v-model.number="policy[f.key]" step="1" required inputmode="numeric"
               :min="f.min" :max="f.max" :disabled="saving" @focus="focusNotice(f.key)"
@@ -46,21 +54,32 @@ function focusNotice(key) {
             :aria-invalid="!!errors[f.key]" :aria-errormessage="f.key+'-error'" />
           <small v-if="errors[f.key]" :id="f.key+'-error'" class="rule-error" role="alert">{{ errors[f.key] }}</small>
         </template>
-        <p v-else-if="f.limit" class="read-note" dir="ltr" lang="en" translate="no" data-no-translate>{{ policy[f.key] }}</p>
+        <p v-else-if="f.limit" class="read-note" dir="ltr" lang="en" translate="no" data-no-translate>{{ policy[f.key] || 'No additional notice' }}</p>
         <strong v-else class="read-value">{{ policy[f.key] }} {{ f.unit }}</strong>
+        <div v-if="scoped" class="rule-origin">
+          <div>
+            <small v-if="chosen[f.key] && approval(f.key)">From {{ timeLabel(approval(f.key).start) }}{{ approval(f.key).end ? ' until '+timeLabel(approval(f.key).end) : '' }} · Approved by {{ approval(f.key).by }}</small>
+            <small v-else>{{ chosen[f.key] ? 'Overrides' : 'Inherited from' }} {{ source(f.key) }}</small>
+          </div>
+          <button type="button" :data-rule="f.key" :aria-pressed="!!chosen[f.key]" :disabled="saving" @click="$emit('toggle',f.key)">
+            {{ chosen[f.key] ? 'Use inherited' : 'Override' }}
+          </button>
+        </div>
+        <small v-else-if="!editable && current.sources?.[f.key]" class="provider-source">Set by Bookboll · {{ source(f.key) }}</small>
       </div>
+      <slot />
 
       <div class="fixed-rule">
         <ShieldCheck :size="18" />
         <p v-if="service==='events'">Players who paid in full can leave at least <b>{{ policy.event_credit_hours }} hours</b> before the start for a refund. Deposits are retained if a player leaves. The host’s venue booking follows the booking rules.</p>
-        <p v-else>{{ current.fixed }}</p>
+        <p v-else>{{ definition.fixed }}</p>
       </div>
     </section>
 
     <aside class="customer-view" aria-label="Customer preview">
       <header><Eye :size="18" /><h2>Customer preview</h2></header>
       <select v-model="scenario" aria-label="Preview scenario">
-        <option v-for="[id,label] in current.options" :key="id" :value="id">{{ label }}</option>
+        <option v-for="[id,label] in definition.options" :key="id" :value="id">{{ label }}</option>
       </select>
       <small v-if="service==='memberships'" class="example"><Info :size="15" />Example only. Actual dates and terms depend on the plan.</small>
       <p v-if="invalid" role="status">Fix the highlighted fields to see the preview.</p>
@@ -133,4 +152,9 @@ function focusNotice(key) {
   .rule-actions span {width:100%}
   .rule-actions button {flex:1;padding:8px;white-space:nowrap}
 }
+.rule-origin,.provider-source {grid-column:1/-1}
+.rule-origin {display:flex;gap:8px;align-items:center;justify-content:space-between;overflow-wrap:anywhere}
+.rule-origin button {color:var(--primary-ink);background:var(--primary-soft);border:0;border-radius:9px;font-size:13px;font-weight:650;min-height:44px;cursor:pointer;flex-shrink:0;padding:8px 12px}
+.rule-origin button[aria-pressed=true] {background:var(--surface);border:1px solid var(--border)}
+.rule-line .read-note {font-size:14px}
 </style>
