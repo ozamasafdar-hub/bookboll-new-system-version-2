@@ -67,8 +67,12 @@ export function searchFeatures(query, { role, overrides = null, providerScoped =
     (!item.providerOnly || (providerScoped && !PLATFORM_ROLES.includes(role) && role !== 'admin'))
     && canAccessPage(item.to.split('?')[0], role, overrides)
     && (!item.capability || can(item.capability, role, overrides)))
-  const terms = words(query).filter(term => !stopWords.has(term))
   if (!normalize(query)) return available.filter(item => ['booking-payout', 'branding', 'calendar', 'listings', 'banners', 'team'].includes(item.id)).slice(0, 6)
+  return matchFeatures(query, available).slice(0, 8)
+}
+
+export function matchFeatures(query, available) {
+  const terms = words(query).filter(term => !stopWords.has(term))
   if (!terms.length) return []
   const vocabulary = new Set(available.flatMap(item => words(`${item.title} ${item.description} ${item.group} ${item.keywords}`)))
   return available.map(item => {
@@ -83,5 +87,5 @@ export function searchFeatures(query, { role, overrides = null, providerScoped =
       else return { ...item, score: 0 }
     }
     return { ...item, score }
-  }).filter(item => item.score > 0).sort((a, b) => b.score - a.score).slice(0, 8)
+  }).filter(item => item.score > 0).sort((a, b) => b.score - a.score)
 }

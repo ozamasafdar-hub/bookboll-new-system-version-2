@@ -1,7 +1,8 @@
 <script setup>
 import { ReceiptText } from 'lucide-vue-next'
 import ProviderTaxSettings from '../components/ProviderTaxSettings.vue'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { Shield, Globe as Globe2, Building2, User, AlertTriangle, Info, Check, Crown, Gift } from 'lucide-vue-next'
 import { pushToast } from '../lib/toast.js'
 import { useCurrentUser } from '../lib/currentUser.js'
@@ -53,6 +54,11 @@ async function doKeepPlan() {
 
 const providerTab = ref('profile')
 const canManageTaxes = ref(false)
+const route = useRoute()
+watch([() => route.query.tab, canManageTaxes], ([tab, taxes]) => {
+  if (isAdminView.value) return
+  providerTab.value = ['account', 'plan', 'security'].includes(tab) || (tab === 'taxes' && taxes) ? tab : 'profile'
+}, { immediate: true })
 const providerForm = ref({ business_name: '', description: '', phone: '', full_name: '', account_phone: '', email: '' })
 const saving = ref(false)
 const saved = ref(false)
@@ -228,7 +234,7 @@ async function changePassword() {
             <h3>Business Profile</h3>
             <p class="muted">Your business information on Bookboll.</p>
             <p class="info-banner"><Info :size="16" />This is your business name. Your public website name and content are edited in My Website.</p>
-            <p v-if="!canEditBusiness" class="info-banner"><Shield :size="16" /><div>Only the business owner can change these details.</div></p>
+            <p v-if="!canEditBusiness" class="info-banner"><Shield :size="16" /><span>Only the business owner can change these details.</span></p>
             <div class="form-group">
               <label class="form-label" for="pv-biz-name">Business Name</label>
               <input id="pv-biz-name" :readonly="!canEditBusiness" aria-label="Business name" v-model="providerForm.business_name" placeholder="e.g. Desert Sports Club" :aria-invalid="!!providerFieldErrors.name" :aria-describedby="providerFieldErrors.name ? 'pv-biz-name-error' : undefined" />

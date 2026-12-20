@@ -48,7 +48,10 @@ class AnalyticsController extends Controller
             $data = app(PaymentReportService::class)->dashboard($report, analyticsOnly: true)->getData(true)['data'];
             $counts[$section] = $section === 'fees'
                 ? array_sum(array_column($data['summary'], 'fee_records'))
-                : $data['payments']['total'];
+                : array_sum(array_map(
+                    static fn ($currency) => $currency['outcomes']['paid']['count'] ?? 0,
+                    $data['customer_payment_outcomes']
+                ));
         } else {
             if ($actor->hasCapability(C::VIEW_BOOKINGS)) {
                 // Preserve the same historical seller and fulfilment scope as the Bookings tab.

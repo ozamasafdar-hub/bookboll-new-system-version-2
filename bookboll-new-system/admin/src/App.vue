@@ -160,7 +160,6 @@ provide('adminAppDownload', {
 // isn't accessible; grouped ones keep only accessible pages and drop if empty.
 const groups = computed(() =>
   NAV_GROUPS
-    .filter(g=>g.to!=='/admin' || !['admin','country_admin'].includes(role.value) || !!currentUser.value?.platform_scope_all)
     .map(g=>g.items ? {...g,items:g.items.filter(i=>!['/bookboll-balance','/payout-requests'].includes(i.path) || isSuperAdmin.value || !!currentUser.value?.platform_scope_all)} : g)
     .filter(g => g.key !== 'team' || !canAccessPage('/team/businesses', role.value, currentOverrides.value))
     .map(g => g.to ? g : { ...g, items: g.items.filter(i => canShowNavItem(i.path, role.value, currentOverrides.value)) })
@@ -169,6 +168,7 @@ const groups = computed(() =>
       : g)
     .filter(g => g.to ? canAccessPage(g.to, role.value, currentOverrides.value) : (g.items && g.items.length))
 )
+provide('dashboardGroups', groups)
 // Flat list (for the breadcrumb title) + the group the current route belongs to.
 const allItems = computed(() => groups.value.flatMap(g => g.items || (g.to ? [{ path: g.to, label: g.label }] : [])))
 const navItemActive = item => item.path === route.path && (!item.query || Object.entries(item.query).every(([key,value]) => (route.query[key] || (key==='type'?'venue':'')) === value))
@@ -209,7 +209,6 @@ watch([role, () => route.path, currentUser], () => {
   // them a revoked page stays reachable by direct URL and a granted page
   // redirects away the moment it's opened.
   if (area.value !== 'admin' || !currentUser.value) return
-  if (route.path==='/admin' && ['admin','country_admin'].includes(role.value) && !currentUser.value?.platform_scope_all) {router.replace('/dashboard');return}
   if (['/bookboll-balance','/payout-requests'].includes(route.path) && !isSuperAdmin.value && !currentUser.value?.platform_scope_all) {router.replace('/bookings');return}
   if (route.path === '/team' && canAccessPage('/team/businesses', role.value, currentOverrides.value)) {
     router.replace({path:'/team/businesses', query:route.query, hash:route.hash})
@@ -377,7 +376,7 @@ const initials = computed(() => {
         </div>
       </header>
       <main class="content">
-        <PublishNag v-if="!isSiteEditor" />
+        <PublishNag v-if="!isSiteEditor && route.path !== '/admin'" />
         <router-view :key="route.path.startsWith('/team') ? route.path : undefined" />
         <AppDownloadCard v-if="showFloatingHelp" ref="appDownloadCard" :visit-key="route.path" :account-id="currentUser?.id" audience="admin" :context="appContext" :blocked="sidebarOpen || accountOpen" @visibility-change="appCardVisible = $event" />
       </main>
