@@ -87,7 +87,8 @@ final class ProductionPaymentReconciliation
         $this->check(app()->isDownForMaintenance() || (app()->runningUnitTests() && DB::connection()->getDatabaseName() === 'bookboll_test'),
             'Isolate writers and enable maintenance before historical changes');
         $this->check(app()->runningInConsole() && DB::connection()->getDriverName() === 'mysql'
-            && $plan['operations'] && !$plan['exceptions'], 'A clean, non-empty MySQL plan is required');
+            && $plan['operations'] && !$plan['exceptions'] && ($plan['inventory']['unclassified'] ?? null) === 0,
+            'A classified, clean, non-empty MySQL plan is required');
         $hash = self::digest($plan);
         $source = $plan['source'];
         $this->target($source);
@@ -98,6 +99,11 @@ final class ProductionPaymentReconciliation
                 $reverse = $action === 'reverse';
                 $existing = DB::table(self::LOG)->where('plan_sha256', $hash)->lockForUpdate()->get();
                 $this->check($reverse || !$existing->contains('action', 'reverse'), 'Reversed plan cannot be applied again');
+                foreach ($existing as $entry) {
+                    $receipt = json_decode($entry->receipt, true, 512, JSON_THROW_ON_ERROR);
+                    $this->check(($receipt['authorization']['restore_evidence_sha256'] ?? null) === $auth['restore_evidence_sha256'],
+                        'Restore evidence changed since the first checkpoint');
+                }
                 if ($existing->contains('action', $action)) return $this->verify($plan, $reverse);
                 $this->check($auth['expires_at'] > time(), 'Authorization expired');
                 foreach ($plan['operations'] as $op) $this->read($op['scope'], true);
@@ -107,7 +113,8 @@ final class ProductionPaymentReconciliation
                     $this->check(hash_equals($hash, self::digest($this->plan($source))), 'Plan drift or altered projection');
                 }
                 foreach ($plan['operations'] as $op) {
-                    $from = $op[$reverse ? 'after' : 'before'];
+                    // Reversal must record the persisted allocations, including generated IDs.
+                    $from = $reverse ? $this->read($op['scope']) : $op['before'];
                     $to = $op[$reverse ? 'before' : 'after'];
                     $this->persist($from, $to);
                     $actual = $this->read($op['scope']);
@@ -134,8 +141,10 @@ final class ProductionPaymentReconciliation
                 'Incomplete or empty plan');
             $log = DB::table(self::LOG)->where('plan_sha256', $hash)->get();
             $this->check($log->contains('action', 'reverse') === $reversed, 'Unexpected reversal state');
-            $rows = $log->where('action', $reversed ? 'reverse' : 'apply')->keyBy('booking_id');
-            $this->check($rows->count() === count($plan['operations']), 'Incomplete audit');
+            $applied = $log->where('action', 'apply')->keyBy('booking_id');
+            $rows = $reversed ? $log->where('action', 'reverse')->keyBy('booking_id') : $applied;
+            $this->check($applied->count() === count($plan['operations']) && $rows->count() === $applied->count()
+                && $log->count() === ($reversed ? 2 : 1) * $applied->count(), 'Incomplete audit');
             $inventory = $this->inventory(array_column($source['cohort'], 'booking_id'));
             $this->check($inventory === $plan['inventory'], 'Original receipts or unrelated rows changed');
             $side = $reversed ? 'before' : 'after';
@@ -143,7 +152,26 @@ final class ProductionPaymentReconciliation
             foreach ($plan['operations'] as $op) {
                 $id = $op['scope']['booking_id'];
                 $actual = $this->read($op['scope']);
-                $audit = json_decode($rows->get($id)->receipt, true, 512, JSON_THROW_ON_ERROR);
+                $this->check($applied->has($id) && $rows->has($id), 'Missing audit entry');
+                $first = json_decode($applied->get($id)->receipt, true, 512, JSON_THROW_ON_ERROR);
+                $audit = $first;
+                $this->check(($first['from'] ?? null) === $op['before']
+                    && $this->semantic($first['to']) === $this->semantic($op['after']), 'Changed apply evidence');
+                if ($reversed) {
+                    $audit = json_decode($rows->get($id)->receipt, true, 512, JSON_THROW_ON_ERROR);
+                    $this->check(($audit['from'] ?? null) === $first['to']
+                        && ($audit['authorization']['restore_evidence_sha256'] ?? null) === $first['authorization']['restore_evidence_sha256'],
+                        'Changed reversal evidence');
+                }
+                foreach (['apply'=>$first] + ($reversed ? ['reverse'=>$audit] : []) as $action => $record) {
+                    $auth = $record['authorization'] ?? [];
+                    $entry = ($action === 'apply' ? $applied : $rows)->get($id);
+                    $this->check(($record['scope'] ?? null) === $op['scope']
+                        && ($record['source'] ?? null) === array_diff_key($source, ['cohort'=>true])
+                        && ($auth['plan_sha256'] ?? null) === $hash && ($auth['action'] ?? null) === $action
+                        && ($auth['actor'] ?? null) === $entry->actor && ($auth['identity'] ?? null) === $source['identity'],
+                        'Audit does not match the approved plan');
+                }
                 $totals[$id] = $this->totals($actual);
                 $this->check($audit['to'] === $actual && $audit['scope'] === $op['scope']
                     && $this->semantic($actual) === $this->semantic($op[$side])

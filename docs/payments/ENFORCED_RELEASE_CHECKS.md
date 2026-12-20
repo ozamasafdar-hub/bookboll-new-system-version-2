@@ -1,6 +1,6 @@
 # Enforced payment release checks
 
-Updated 4 December 2026. The release owner supplies evidence for the target build and database. The production reconciliation runner, fresh-copy rehearsal and live Wise adapter still require implementation or verification before launch.
+Updated 20 December 2026. The release owner supplies evidence for the target build and database. The signed batch runner is available. Full historical scope, external approval, live processor setup and recovery checks remain separate requirements.
 
 ## What the developer must verify
 
@@ -8,11 +8,11 @@ The gate requires all 30 rule IDs from the [payment policy](rules-v1.json). P29 
 
 | Evidence | What to reconcile |
 | --- | --- |
-| Customer receipts | In both dashboards, open a booking and a membership payment. Trace each checkout to one payment, its saved split and its fee entry. Include an offline collection and replay it. Its system fee is assessed once at the saved rate. Check unpaid dues, voids and refunds against collected sales. |
+| Customer receipts | In both dashboards, open a booking and a membership payment. Trace each checkout to one payment, its saved split and its fee entry. Include an offline collection and replay it. Verify that a new offline sale incurs zero system fees even on replay. Preserve existing historical charges exactly once. Check unpaid dues, voids and refunds against collected sales. |
 | Payment analytics | For each checkout currency and role, compare the filtered receipts with Total Sales, Bookboll Fees, Bank Charges and Your Revenue. Use actual Stripe cost evidence and its recorded checkout equivalent. Check a confirmed zero, an unknown fee, and a refund with a retained gateway cost. Net sales equal collected sales less the two charges. |
-| Wallet and pooled cash | Trace the charge and Stripe balance transaction to the provider’s net AUD wallet entry. Verify the fee payer on deposits, offline fee conversion and refund debits. Reconcile provider liabilities and Bookboll’s own cash separately to the AUD pool. See [treasury reconciliation](BOOKBOLL_BALANCE.md). |
+| Wallet and pooled cash | Trace the charge and Stripe balance transaction to the provider’s net AUD wallet entry. Verify the fee payer on deposits, historical charge conversion and refund debits. Reconcile provider liabilities and Bookboll’s own cash separately to the AUD pool. See [treasury reconciliation](BOOKBOLL_BALANCE.md). |
 | Configurable online deposits | Test a QAR 100 listing with a 7% platform fee and QAR 20 deposit in both fixed and percentage modes. Verify QAR 7 in platform fees, QAR 13 in the provider wallet, and QAR 80 pending. Check the inherited minimum, the 70% limit and a discounted slot. Collect the balance offline and online in separate bookings. Replay settlement and refund events and reconcile both wallets to Stripe. |
-| Month-end and Wise | Use Stripe test payments that remain pending, become available, and belong to a reconciled successful automatic payout across December/January. Capture status and provider-share eligibility on both dashboards. Verify a failed payout removes eligibility and a late successful transfer stays outside the closed month. Capture the monthly reservation and Wise sandbox reference. Repeat month-end generation, funding retries and status sync. Verify one transfer and one wallet debit. Reconcile a return against actual returned funds. |
+| Month-end and Wise | Use Stripe test payments that remain pending, become available, and belong to a reconciled successful automatic payout across December/January. Capture status and provider-share eligibility on both dashboards. Verify a failed payout removes eligibility and a late successful transfer stays outside the closed month. Capture monthly and twice-monthly reservations and Wise sandbox reference. Repeat month-end generation, funding retries and status sync. Verify one transfer and one wallet debit. Reconcile a return against actual returned funds. |
 | Live payout readiness | Review incoming Stripe-to-Wise statement reconciliation, opening cash and provider liabilities. Verify the live adapter and operational sign-off described in the treasury handoff. Retain external sandbox transfer evidence alongside automated test results. |
 
 ## Runtime checks
@@ -81,7 +81,7 @@ Three signed artifacts also require the following entries in their JSON `passed_
 | Artifact | Required case IDs | Processor mode |
 | --- | --- | --- |
 | `financial_regression` | `collected_receipts_once`, `all_bookboll_fees`, `checkout_currency_gateway_costs`, `net_sales_by_role` | Include all policy IDs under `passed_rule_ids` |
-| `provider_wallet_settlement` | `aud_settlement_reconciled`, `offline_fee_debit_once`, `provider_and_company_funds_separated` | `stripe_mode` = `test` |
+| `provider_wallet_settlement` | `aud_settlement_reconciled`, `no_new_offline_fee`, `historical_fee_preserved_once`, `provider_and_company_funds_separated` | `stripe_mode` = `test` |
 | `wallet_payout_reconciliation` | `stripe_status_and_payout_membership`, `failed_stripe_payout_reheld`, `late_transfer_excluded_from_closed_month`, `approved_transfer_once_on_replay`, `returned_funds_reconciled` | `stripe_mode` = `test` and `wise_mode` = `sandbox` |
 
 The `membership_management` artifact also requires Stripe test mode. Exercise online and offline enrolment, finite instalments, failed-payment recovery and single-credit replay on both checkout surfaces.
@@ -100,6 +100,8 @@ The release owner reviews those outputs and signs these exact UTF-8 payload byte
 ```
 
 `approval.json` contains only `{"payload":"BASE64 of signed bytes","signature":"BASE64 RSA signature"}`. Preserve those bytes exactly. Missing refund artifacts can keep refunds locked while the rest is approved. Identity comparison expects the key order exported by the command; copying its JSON object avoids reordering errors. Restart workers and rerun both strict commands after installing or revoking evidence. Remove the approval file to revoke the release; do not alter historical records to make a failed check disappear.
+
+Use `node scripts/prepare-payment-release.mjs <protected-evidence-directory> <release-owner>` on the operations workstation to validate the 17 pairs and create the unsigned payload. Use the same restore evidence for the original batch, retries and reversal. Keep signed rehearsal bundles as historical evidence only.
 
 ## Automated regression and deployment checks
 

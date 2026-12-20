@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "policy_version": "bookboll-payments-pooled-aud-v2",
-  "updated_on": "2026-12-05",
+  "updated_on": "2026-12-20",
   "purpose": "Versioned inventory of approved policy, implementation references and production acceptance obligations. Consumed by the release gate for identity and required rule coverage; does not mutate historical data.",
   "status": {
     "application_reads_this_file": true,
@@ -11,20 +11,20 @@
     "production_data_changed_by_this_handoff": false
   },
   "path_base": "repository_root",
-  "implementation_note": "Linked code and tests provide traceability, not proof that every production writer or scenario is verified. Existing apply commands are guarded to the Railway workspace. Production must validate a fresh source and exact cohorts.",
+  "implementation_note": "The CLI runner handles signed batches of up to 100 bookings. Full migration certification requires verified source coverage and operations review. The release flag stays off until then.",
   "related_workflows": {
     "full_refunds_and_connected_details": "docs/payments/REFUNDS_AND_PAYMENT_DETAILS.md",
     "refund_tests": [
       "bookboll-BACKEND/tests/Feature/PaymentDetailsAndRefundTest.php",
       "bookboll-BACKEND/tests/Feature/StripeRefundGatewayTest.php"
     ],
-    "refund_limits": "Full original charge only; platform admin/super_admin only; no provider refund access. Real Stripe disabled in Railway. Legacy wallet credits without exact receipt/reversal evidence, partial/external refunds and refund-date cashflow remain gated or unsupported."
+    "refund_limits": "Only authorized platform staff can issue discretionary refunds. Eligible bookings and memberships support full and partial refunds with tax and credit tracking. Customer cancellations retain online deposits. Preserve completed decisions and verify the original payment, remaining amount and refund destination. Preview uses sandbox processors only."
   },
   "rule_precedence": [
     "Preserve original facts and resolve creator evidence before historical provider collection assertions.",
     "Resolve operator and frozen historical ownership independently of the creator's employer or current venue assignment.",
     "Exclude skipped/cancelled/refunded/failed/disputed records from historical cash assertions; keep unpaid staff bookings pending.",
-    "Historical manual court receipts keep their original operator allocation. Current offline system fees are assessed separately at the saved rate.",
+    "Historical manual court receipts keep their original operator allocation. New offline sales have no system fee. Preserve actual historical charges once.",
     "Preserve saved quotes, explicit receipt links and actual deposit arrangements before considering a fallback.",
     "Apply approved missing-fee fallback only to its mapped historical cohort; exact payment exceptions cannot become blanket rules.",
     "Verify each receipt's disjoint allocations and classify unresolved evidence honestly."
@@ -45,7 +45,7 @@
     },
     {
       "id": "P02_EXTERNAL_CUSTOMER_DEPOSIT",
-      "rule": "Providers and admins can set a percentage or fixed deposit per channel. Validate fixed amounts against the listing base price and cap the actual slot deposit at 70%, while covering the effective platform fee. The initial online deposit covers the recorded platform fee on the booking total. Credit its surplus to the provider and charge the actual deposit gateway cost to Bookboll. Collect the arrival balance separately, with no additional platform or system fee. Online arrival collection charges the actual gateway cost to the provider. Preserve historical fee-only deposits.",
+      "rule": "Providers and admins can set a percentage or fixed deposit per channel. Validate fixed amounts against the listing base price and cap the actual slot deposit at 70%, while covering the effective platform fee. The initial online deposit covers the recorded platform fee on the discounted booking amount excluding provider tax. Credit its surplus to the provider and charge the actual deposit gateway cost to Bookboll. Collect the arrival balance separately, with no additional platform or system fee. Online arrival collection charges the actual gateway cost to the provider. Preserve historical fee-only deposits.",
       "implementation": [
         "bookboll-BACKEND/app/Support/PaymentReportRules.php",
         "bookboll-BACKEND/app/Support/PaymentFinancialContext.php",
@@ -88,7 +88,7 @@
     },
     {
       "id": "P05_MANUAL_ZERO_FEE",
-      "rule": "Historical staff-entered court receipts allocate the full collected amount to the operator. Preserve the receipt split. Current provider offline system fees are separately assessed under P28 and P29. Unpaid receipts remain pending.",
+      "rule": "Historical staff-entered court receipts allocate the full collected amount to the operator. Preserve the receipt split. Staff recording a new offline collection incurs no system fee. Unpaid receipts remain pending.",
       "owner_confirmation": "Keep manual bookings entirely as venue revenue",
       "implementation": [
         "bookboll-BACKEND/app/Services/BookingCreatorReconciliation.php",
@@ -253,7 +253,7 @@
     },
     {
       "id": "P17_SHARED_ONLINE_PAYMENTS",
-      "rule": "One Stripe charge can cover several bookings. Group only authorized online allocations with the same recorded processor identity and currency, before pagination. Charge identity takes precedence over payment intent; do not merge distinct charge attempts or guess from customer/date/amount. Preserve the individual deposit, fee, venue-share and arrival records. A display parent is never a new receipt or an extra contribution to earnings. Filters and exports remain allocation-based; label partial/provider views without claiming the full Stripe amount. Arrival balances are separate and never included in the online amount. Refunds operate on the full original processor charge only after server preflight.",
+      "rule": "One Stripe charge can cover several bookings. Group only authorized online allocations with the same recorded processor identity and currency, before pagination. Charge identity takes precedence over payment intent; do not merge distinct charge attempts or guess from customer/date/amount. Preserve the individual deposit, fee, venue-share and arrival records. A display parent is never a new receipt or an extra contribution to earnings. Filters and exports remain allocation-based; label partial/provider views without claiming the full Stripe amount. Arrival balances are separate and never included in the online amount. Check the exact charge, related receipts, prior returns and eligible amount on the server before refunding.",
       "implementation": [
         "bookboll-BACKEND/app/Support/PaymentReportGroups.php",
         "bookboll-BACKEND/app/Services/PaymentReportService.php",
@@ -317,7 +317,7 @@
     },
     {
       "id": "P21_PAYMENT_ANALYTICS_PARITY",
-      "rule": "Payment analytics and Payments must share the full authorized classified allocation dataset, filter predicate and minor-unit totals. Every currency/channel/method/venue/time breakdown must reconcile without receipt duplication or sampling. External businesses received includes paid staff-added bookings; external total sales includes paid and pending staff sales; sales sent through marketplace/site remains a separately labelled subset. Show separately assessed offline system fees once. P29 defines the collected sales cards on Payments. No cross-currency summing, current-rate recalculation or bank-payout/profit claims.",
+      "rule": "Payment analytics and Payments must share the full authorized classified allocation dataset, filter predicate and minor-unit totals. Every currency/channel/method/venue/time breakdown must reconcile without receipt duplication or sampling. External businesses received includes paid staff-added bookings; external total sales includes paid and pending staff sales; sales sent through marketplace/site remains a separately labelled subset. Count historical offline charges once and verify new offline collections have zero system fees. P29 defines the collected sales cards on Payments. No cross-currency summing, current-rate recalculation or bank-payout/profit claims.",
       "implementation": [
         "bookboll-BACKEND/app/Support/PaymentReportAnalytics.php",
         "bookboll-BACKEND/app/Services/PaymentReportService.php",
@@ -363,7 +363,7 @@
     },
     {
       "id": "P24_MANUAL_PROVIDER_MEMBERS",
-      "rule": "Authorised staff can enrol members and record collections. Use the saved channel rate for the booking or membership. Defaults are 4% for offline collections and 10% plus confirmed Stripe costs for online QR and payment links. Preserve explicit overrides, including zero.",
+      "rule": "Authorised staff can enrol members and record collections. Use the saved channel rate for the booking or membership. New offline collections incur no system fee, including when a retired override exists. Preserve the saved online rate and confirmed processing costs on QR and payment links.",
       "production_acceptance": "Test role and business scope, recurring dues, partial collections, duplicate receipts, voids, currency conversion and each wallet effect.",
       "implementation": [
         "bookboll-BACKEND/app/Http/Controllers/ProviderMemberController.php",
@@ -376,7 +376,7 @@
     },
     {
       "id": "P25_PROMOTION_FUNDING",
-      "rule": "Provider promotions reduce the booking price before percentage commission. Configured marketplace fixed deposits stay fixed; provider discounts cannot consume them. Bookboll promotions and rewards are capped at the remaining platform share and preserve venue revenue. Per-slot rounding, saved funding snapshots and charge/ledger conservation apply to both surfaces and both payment methods. Manual court receipts preserve their operator allocation. Record any agreed offline fee separately.",
+      "rule": "Apply provider discounts and provider loyalty redemptions before percentage commission. Exclude provider tax from the commission base. Configured marketplace fixed deposits stay fixed; provider discounts cannot consume them. Bookboll promotions and rewards are capped at the remaining platform share and preserve venue revenue. Per-slot rounding, saved funding snapshots and charge/ledger conservation apply to both surfaces and both payment methods. Manual court receipts preserve their operator allocation. New offline collections incur no system fee.",
       "implementation": [
         "bookboll-BACKEND/app/Support/BookingPromotion.php",
         "bookboll-BACKEND/app/Services/BookingService.php",
@@ -410,7 +410,7 @@
         "bookboll-BACKEND/app/Services/SettlementWalletLedger.php",
         "bookboll-BACKEND/app/Services/StripeService.php"
       ],
-      "production_acceptance": "Verify linked Stripe test charges, split payments, actual balance transactions, refunds and retry handling. Reconcile month-end payout reservation, approval, Wise transfer, return and receipt in sandbox.",
+      "production_acceptance": "Verify linked Stripe test charges, split payments, actual balance transactions, refunds and retry handling. Reconcile monthly and twice-monthly payout reservation, approval, Wise transfer, return and receipt in sandbox.",
       "tests": [
         "bookboll-BACKEND/tests/Feature/MembershipCollectionTest.php",
         "bookboll-BACKEND/tests/Feature/StripeMultiBookingSettlementTest.php",
@@ -419,7 +419,7 @@
     },
     {
       "id": "P28_INDEPENDENT_MARKET_FEES",
-      "rule": "Marketplace and provider-website booking commissions default to 10% on both plans. Apply explicit listing, venue, business, city and country rates before the global rate. Preserve saved fixed deposits and historical fee snapshots. Staff-created external venue bookings use their agreed offline fee, current default 4%. Dashboard online arrival collections from deposit or manual bookings default to a separate 5% commission plus actual gateway costs, with the same listing-to-country override precedence. Snapshots are fixed at link creation; only successful payment reduces the arrival receipt or increases a booking total for an above-balance collection. Offline mark-as-paid adds no collection fee.",
+      "rule": "Marketplace and provider-website booking commissions default to 10% on both plans. Apply explicit listing, venue, business, city and country rates before the global rate. Preserve saved fixed deposits and historical fee snapshots. Staff-created offline bookings have no system fee. Dashboard online arrival collections from deposit or manual bookings default to a separate 5% commission plus actual gateway costs, with the same listing-to-country override precedence. Snapshots are fixed at link creation; only successful payment reduces the arrival receipt or increases a booking total for an above-balance collection. Offline mark-as-paid adds no collection fee.",
       "production_acceptance": "Run the MySQL unified website fee migration after previous migrations. Conflicting legacy local rates must be reviewed into an explicit site value before migration; never guess. Run migration, geography, checkout, promotion and snapshot suites. Verify plan independence, country/city inheritance, provider isolation, deposit/full-online parity and idempotent rollout. Verify the published marketplace booking, marketplace membership, website and offline rates with their geographic sources. Retired plan-specific fields stay hidden. Replaying the current defaults migration must preserve subsequent edits. Verify QAR 100 due collected as QAR 40 (60 remains) and QAR 200 (total becomes 200), duplicate callbacks, active-link cancellation guards, actual gateway evidence and wallet conservation.",
       "implementation": [
         "bookboll-BACKEND/app/Support/MarketSettings.php",
@@ -456,7 +456,7 @@
     },
     {
       "id": "P29_COLLECTED_PAYMENT_TOTALS",
-      "rule": "For each checkout currency, report collected customer sales once across bookings and memberships. Exclude unpaid, cancelled, refunded and unresolved amounts. Include assessed online commissions and offline system fees once. Deduct confirmed gateway costs in checkout currency using recorded settlement evidence. Scope gateway costs to the fee payer for providers. Net sales equal collected sales less Bookboll fees and gateway charges. Identify incomplete costs and provisional totals.",
+      "rule": "For each checkout currency, report collected customer sales once across bookings and memberships. Exclude unpaid, cancelled, refunded and unresolved amounts. Count recorded online commissions and any historical offline charges once. A new offline sale generates no system fee. Deduct confirmed gateway costs in checkout currency using recorded settlement evidence. Scope gateway costs to the fee payer for providers. Net sales equal collected sales less Bookboll fees and gateway charges. Identify incomplete costs and provisional totals.",
       "implementation": [
         "bookboll-BACKEND/app/Services/PaymentReportService.php",
         "bookboll-BACKEND/app/Support/ProcessingCostReport.php",
@@ -469,11 +469,11 @@
         "bookboll-BACKEND/tests/Feature/MembershipCollectionTest.php",
         "bookboll-new-system/admin/tests/paymentTotalsOverview.test.mjs"
       ],
-      "production_acceptance": "Reconcile both roles and the fee register to customer receipts. Cover refunds, zero or missing costs, partial collections, offline fee debt and original checkout currencies. Record the financial_regression cases in the signed release evidence."
+      "production_acceptance": "Reconcile both roles and the fee register to customer receipts. Cover refunds, zero or missing costs, partial collections, zero fees on replayed offline sales, historical fee conservation and original checkout currencies. Record the financial_regression cases in the signed release evidence."
     },
     {
       "id": "P30_AUD_POOLED_PAYOUTS",
-      "rule": "Reconcile pooled AUD settlement to separate provider wallet liabilities and Bookboll treasury. Only net provider funds with verified Stripe clearing and successful automatic payout membership enter month-end eligibility. Reconcile failed or reversed payouts and preserve transaction amounts; never use the pooled Stripe payout amount as provider entitlement. Reserve eligible funds once, approve and fund a Wise transfer, then reconcile its final outcome and any evidenced return.",
+      "rule": "Reconcile pooled AUD settlement to separate provider wallet liabilities and Bookboll treasury. Only net provider funds with verified Stripe clearing and successful automatic payout membership enter payout eligibility for the configured period. Reconcile failed or reversed payouts and preserve transaction amounts; never use the pooled Stripe payout amount as provider entitlement. Reserve eligible funds once, approve and fund a Wise transfer, then reconcile its final outcome and any evidenced return.",
       "implementation": [
         "bookboll-BACKEND/app/Services/SettlementWalletLedger.php",
         "bookboll-BACKEND/app/Services/ProviderWisePayouts.php",

@@ -4,6 +4,12 @@ import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const policy = JSON.parse(readFileSync(resolve(root, 'docs/payments/rules-v1.json'), 'utf8'))
+for (const suite of ['ProductionPaymentReconciliationTest', 'PaymentReleaseGateTest', 'HistoricalReceiptEvidenceTest', 'ServiceRulesRehearsalTest']) {
+  const path = 'tests/Feature/' + suite + '.php'
+  if (!existsSync(resolve(root, 'bookboll-BACKEND', path)) || !readFileSync(resolve(root, '.github/workflows/payment-release-checks.yml'), 'utf8').includes(path)) {
+    throw new Error('Missing mandatory payment regression suite ' + suite)
+  }
+}
 const ids = policy.rules.map(rule => rule.id)
 const feePolicy = policy.rules.find(rule => rule.id === 'P28_INDEPENDENT_MARKET_FEES')
 const unifiedMigration = 'bookboll-BACKEND/database/migrations/2026_11_25_000001_unify_website_booking_fees.php'

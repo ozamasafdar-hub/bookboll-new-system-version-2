@@ -149,3 +149,47 @@ it('detects changed receipt totals and additional siblings after signing', funct
     expect(fn () => $this->runner->apply($this->plan,$auth))->toThrow(RuntimeException::class,'Plan drift');
     expect($this->p->ownedAllocations()->count())->toBe(0);
 });
+
+it('refuses different restoration evidence on retry or reversal', function () {
+    $this->runner->apply($this->plan, authorizeReceiptFixture());
+    foreach (['apply','reverse'] as $action) {
+        $other = authorizeReceiptFixture($action, ['restore_evidence_sha256'=>hash('sha256','different backup')]);
+        expect(fn () => $this->runner->$action($this->plan, $other))->toThrow(RuntimeException::class, 'Restore evidence changed');
+    }
+    expect(DB::table('payment_reconciliation_log')->count())->toBe(1);
+});
+
+it('checks the original audit trail even after a completed reversal', function () {
+    $this->runner->apply($this->plan, authorizeReceiptFixture());
+    $this->runner->reverse($this->plan, authorizeReceiptFixture('reverse'));
+    $entry = DB::table('payment_reconciliation_log')->where('action','apply');
+    $receipt = json_decode($entry->value('receipt'), true);
+    $receipt['from']['payments'][0]['amount'] = '200.00';
+    $entry->update(['receipt'=>json_encode($receipt)]);
+    expect(fn () => $this->runner->verify($this->plan, true))->toThrow(RuntimeException::class, 'Changed apply evidence');
+});
+
+it('keeps partial batches from committing when a later checkpoint fails', function () {
+    $other = financialReceiptFixture();
+    DB::table('payments')->where('id',$other->id)->update(['created_at'=>'2026-01-01 10:00:00']);
+    DB::table('bookings')->where('id',$other->booking_id)->update(['created_at'=>'2026-01-01 10:00:00']);
+    $this->source['cohort'][] = array_replace($this->source['cohort'][0], [
+        'booking_id'=>$other->booking_id,'venue_id'=>$other->booking->venue_id,'references'=>[$other->payment_id],
+    ]);
+    $this->plan = $this->runner->plan($this->source);
+    expect($this->plan['operations'])->toHaveCount(2);
+    $fail = true;
+    DB::connection()->beforeExecuting(function ($sql, $bindings) use (&$fail, $other) {
+        if ($fail && str_starts_with($sql, 'insert into `payment_reconciliation_log`') && $bindings[1] === $other->booking_id) {
+            $fail = false;
+            throw new RuntimeException('Interrupted second checkpoint');
+        }
+    });
+    $signed = authorizeReceiptFixture();
+    expect(fn () => $this->runner->apply($this->plan,$signed))->toThrow(RuntimeException::class, 'Interrupted second checkpoint');
+    expect(DB::table('payment_reconciliation_log')->count())->toBe(0)
+        ->and($this->p->ownedAllocations()->count())->toBe(0)
+        ->and($other->ownedAllocations()->count())->toBe(0);
+    expect($this->runner->apply($this->plan,$signed)['bookings'])->toBe(2);
+    expect($this->runner->reverse($this->plan,authorizeReceiptFixture('reverse'))['bookings'])->toBe(2);
+});

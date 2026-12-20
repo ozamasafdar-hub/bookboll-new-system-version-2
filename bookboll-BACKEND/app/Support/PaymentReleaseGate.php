@@ -37,13 +37,13 @@ class PaymentReleaseGate
         'membership_management'=>'Membership pricing, online enrolment, trials, attendance and offline collections verified',
         'legacy_membership_retirement'=>'Legacy customer membership renewals ended and verified',
         'promotion_funding'=>'Provider, platform and fixed-deposit promo allocations verified',
-        'provider_wallet_settlement'=>'Pooled AUD, provider wallets and offline fees reconciled',
+        'provider_wallet_settlement'=>'Provider wallets, AUD reserves and historical charges reconciled',
         'wallet_payout_reconciliation'=>'Stripe availability and automatic payouts, single Wise transfer and returned funds verified',
         'comeback_delivery'=>'Comeback timing, consent and duplicate prevention verified',
     ];
     public const REQUIRED_CASES = [
         'financial_regression' => ['collected_receipts_once', 'all_bookboll_fees', 'checkout_currency_gateway_costs', 'net_sales_by_role'],
-        'provider_wallet_settlement' => ['aud_settlement_reconciled', 'offline_fee_debit_once', 'provider_and_company_funds_separated'],
+        'provider_wallet_settlement' => ['aud_settlement_reconciled', 'no_new_offline_fee', 'historical_fee_preserved_once', 'provider_and_company_funds_separated'],
         'wallet_payout_reconciliation' => ['stripe_status_and_payout_membership', 'failed_stripe_payout_reheld', 'late_transfer_excluded_from_closed_month', 'approved_transfer_once_on_replay', 'returned_funds_reconciled'],
     ];
     public const REFUNDS = [
@@ -125,9 +125,17 @@ class PaymentReleaseGate
             $add('environment', 'Production database selected', !config('preview.enabled') && DB::connection()->getDatabaseName() !== 'bookboll_preview',
                 $workspace ? 'This is the isolated Railway workspace. Real Stripe payments remain disabled.' : 'A workspace database or preview flag cannot be used as a production release.');
             $runnerReady = $this->productionRunnerReady($policy);
-            $add('production_runner', 'Production migration runner implemented', $runnerReady,
-                'The production plan/apply/verify/reverse runner must be implemented and tested. Workspace correction commands cannot substitute for it.');
-            $sharedCache = in_array(config('cache.stores.'.config('cache.default').'.driver'), ['database','redis'], true);
+            $add('production_runner', 'Historical migration runner certified for release', $runnerReady,
+                'The batch runner requires full historical coverage and release review. Preview rehearsals alone cannot certify a migration.');
+            $store = config('cache.stores.'.config('cache.default'), []);
+            $sharedCache = match ($store['driver'] ?? '') {
+                'redis' => true,
+                'database' => Schema::connection($store['connection'] ?? DB::getDefaultConnection())
+                    ->hasColumns($store['table'] ?? 'cache', ['key','value','expiration'])
+                    && Schema::connection($store['lock_connection'] ?? $store['connection'] ?? DB::getDefaultConnection())
+                        ->hasColumns($store['lock_table'] ?? 'cache_locks', ['key','owner','expiration']),
+                default => false,
+            };
             $add('shared_locks', 'Shared payment locks configured', $sharedCache, 'Use a shared database or Redis cache for payment and refund locks.');
 
             $approval = $this->approval();
@@ -145,7 +153,7 @@ class PaymentReleaseGate
                     && ($artifact['identity'] ?? null) === $identity && ($artifact['plan_sha256'] ?? null) === $plan;
                 if ($passed && $id === 'financial_regression') {
                     $tested = $artifact['passed_rule_ids'] ?? [];
-                    $passed = !array_diff($rules, $tested) && !array_diff($tested, $rules);
+                    $passed = is_array($tested) && count($tested) === count($rules) && !array_diff($rules, $tested) && !array_diff($tested, $rules);
                 }
                 if ($passed && isset(self::REQUIRED_CASES[$id])) {
                     $cases = $artifact['passed_cases'] ?? null;

@@ -2,6 +2,9 @@
 set -eu
 cd /app
 [ "${PAYMENTS_PREVIEW:-}" = "true" ] && [ "${DB_DATABASE:-}" = "bookboll_preview" ] || { echo 'Preview database guard refused startup'; exit 1; }
+# Workers, HTTP and replacement containers must contend for the same locks.
+export CACHE_STORE=database DB_CACHE_CONNECTION=mysql DB_CACHE_LOCK_CONNECTION=mysql
+export DB_CACHE_TABLE=cache DB_CACHE_LOCK_TABLE=cache_locks CACHE_PREFIX=bbpv_
 export MYSQL_PWD="$DB_PASSWORD"
 db() { mariadb --protocol=TCP --host="$DB_HOST" --port="${DB_PORT:-3306}" --user="$DB_USERNAME" --database="$DB_DATABASE" --batch --skip-column-names "$@"; }
 attempt=0
@@ -24,6 +27,7 @@ php artisan payments:prepare-preview
 mkdir -p storage/app/public storage/app/private
 php artisan storage:link --force
 php artisan config:cache
+php /opt/lock-probe.php
 php artisan bookings:reconcile-creators --apply
 php artisan payments:reconcile-owned-history --apply
 php artisan payments:reconcile-retained-deposits --apply
@@ -42,6 +46,7 @@ php artisan preview:verify-financial-handovers
 php artisan preview:verify-customer-wallets
 php artisan preview:rehearse-service-rules
 php artisan accounting:shadow-readiness
+bash /opt/rehearse.sh || echo "BB26 failed. Review rehearsal results."
 php artisan preview:benchmark-transactions --runs=3
 chown -R www-data:www-data storage bootstrap/cache
 # Keep notification processing independent of checkout deadlines.

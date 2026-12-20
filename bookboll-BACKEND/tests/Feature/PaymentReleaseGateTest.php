@@ -260,3 +260,21 @@ it('requires the current free membership management check rather than retired li
     $checks = collect((new CompletedRunnerFixtureGate)->status()['checks'])->keyBy('id');
     expect($checks->has('membership_management'))->toBeTrue()->and($checks->has('membership_listing_billing'))->toBeFalse()->and($checks['membership_management']['passed'])->toBeFalse();
 });
+
+it('requires usable database cache and lock tables and refuses local stores', function () {
+    $shared = fn () => collect((new EnforcedPaymentReleaseGate)->status()['checks'])->keyBy('id')['shared_locks']['passed'];
+    expect($shared())->toBeTrue();
+    config(['cache.stores.database.lock_table'=>'missing_locks']);
+    expect($shared())->toBeFalse();
+    config(['cache.default'=>'file']);
+    expect($shared())->toBeFalse();
+});
+
+it('rejects the obsolete offline debit checklist even when signed', function () {
+    signReleaseFixture(['provider_wallet_settlement'=>['passed_cases'=>[
+        'aud_settlement_reconciled','offline_fee_debit_once','provider_and_company_funds_separated',
+    ]]]);
+    $status = (new CompletedRunnerFixtureGate)->status();
+    expect(collect($status['checks'])->keyBy('id')['provider_wallet_settlement']['passed'])->toBeFalse()
+        ->and($status['production_ready'])->toBeFalse();
+});
