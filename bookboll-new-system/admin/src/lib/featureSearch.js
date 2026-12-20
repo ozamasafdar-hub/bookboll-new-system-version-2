@@ -33,6 +33,7 @@ export const FEATURE_DESTINATIONS = [
   entry('team', 'Team & users', 'Manage staff roles and access to your business.', 'Administration', '/team', 'invite employee staff permissions access owner add user business'),
   entry('platform-team', 'Platform team', 'Manage Bookboll staff accounts and roles.', 'Administration', '/team/platform', 'platform admin employee account refund access'),
   entry('business-directory', 'Provider businesses', 'Manage business owners and teams.', 'Administration', '/team/businesses', 'provider directory business owner staff venue access'),
+  entry('service-rules', 'Service rules', 'View checkout, cancellation and refund rules.', 'Settings', '/service-rules', 'policies bookings memberships events trial deadline notice hold deposit refund cancellation payment'),
   entry('settings', 'Settings', 'Manage account and business preferences.', 'Settings', '/settings', 'account business profile policies preferences'),
   entry('analytics', 'Business analytics', 'Explore bookings, revenue and customer activity.', 'Reports', '/dashboard', 'reports statistics revenue sales commission performance'),
   entry('countries', 'Countries & cities', 'Manage supported locations, commission and rewards.', 'Platform admin', '/countries', 'country city currency loyalty rewards points earn redeem rates commission'),

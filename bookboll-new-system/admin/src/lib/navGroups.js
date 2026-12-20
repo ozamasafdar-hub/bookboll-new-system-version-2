@@ -18,7 +18,7 @@
  *
  * `desc` is the one-liner on the group landing page cards.
  */
-import { LayoutDashboard, Calendar, BookOpen, Users, Wallet, ArrowLeftRight, Building2, CalendarDays, Globe as Globe2, SquareCheck as CheckSquare, ScrollText, Settings, Bell, UsersRound, Store, Flag, Home, Megaphone, ShieldCheck, Repeat, Newspaper, LineChart, Images, Code2, Banknote, Link2, MailCheck, QrCode, Ticket, GraduationCap } from 'lucide-vue-next'
+import { LayoutDashboard, Calendar, BookOpen, Users, Wallet, ArrowLeftRight, Building2, CalendarDays, Globe as Globe2, SquareCheck as CheckSquare, ScrollText, Settings, SlidersHorizontal, Bell, UsersRound, Store, Flag, Home, Megaphone, ShieldCheck, Repeat, Newspaper, LineChart, Images, Code2, Banknote, Link2, MailCheck, QrCode, Ticket, GraduationCap } from 'lucide-vue-next'
 import { canAccessPage, PLATFORM_ROLES } from './permissions.js'
 import { Gift } from 'lucide-vue-next'
 import WhatsappIcon from '../components/WhatsappIcon.vue'
@@ -107,12 +107,13 @@ export const NAV_GROUPS = [
     { path: '/audit-logs', label: 'Audit Logs', icon: ScrollText, desc: 'Who changed what, and when' },
   ]},
   { key: 'settings', label: 'Settings', icon: Settings,
-    blurb: 'Your account preferences, and the automatic messages customers receive.',
+    blurb: 'Account preferences, service rules and notifications.',
     tips: [
       'Notifications includes your inbox, personal alerts and any business messages you manage.',
     ],
     items: [
     { path: '/settings', label: 'General', icon: Settings, desc: 'Account & preferences' },
+    { path: '/service-rules', label: 'Service rules', icon: SlidersHorizontal, desc: 'Bookings, memberships and events' },
     { path: '/platform-policies', label: 'Platform policies', icon: ScrollText, desc: 'Review and publish Bookboll terms and privacy' },
     { path: '/notifications', label: 'Notifications', icon: Bell, desc: 'Inbox and alert preferences' },
   ]},

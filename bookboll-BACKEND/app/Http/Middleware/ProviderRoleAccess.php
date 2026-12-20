@@ -45,7 +45,7 @@ class ProviderRoleAccess
         if (in_array($group,['business-wallets','business-wallet-banks','business-payouts','wallet'],true)) {
             abort_if(AccessScope::pinnedVenueIds($u) || AccessScope::pinnedListingIds($u) || AccessScope::pinnedProgramIds($u),403,'Business wallets include every location. Ask an owner with whole-business access to review the wallet.');
         }
-        if ($read && in_array($path,['reference-data','settings','mobile-app-status','plan','plan/booking-fees','custom-types'],true)) return $next($r);
+        if ($read && in_array($path,['reference-data','settings','service-rules','mobile-app-status','plan','plan/booking-fees','custom-types'],true)) return $next($r);
         $caps=match($group){
             'dashboard','dashboard-data','overview'=>[C::VIEW_ANALYTICS,C::VIEW_ANALYTICS],
             'bookings','calendar','booking-activity'=>[C::VIEW_BOOKINGS,C::MANAGE_BOOKINGS],

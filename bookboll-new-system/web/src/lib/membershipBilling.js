@@ -1,3 +1,6 @@
+import { membershipMessages } from '../../../shared/serviceRules.js'
+export { membershipMessages }
+
 const intervalNouns = {
   monthly: 'month', weekly: 'week', yearly: 'year', session: 'session',
   day: 'day', package: 'package', term: 'term', once: 'membership',
@@ -111,8 +114,7 @@ export function trialDisclosure(quote) {
     estimated: relative ? billingDate(quote.trial_end) : '',
     outcome: automatic ? 'Your saved card will be charged ' + rate + ' when the trial ends, and billing continues until you cancel.'
       : 'Your access ends automatically. Choose a paid membership in My memberships to continue at ' + rate + '.',
-    cancellation: automatic ? 'Cancel in My memberships before your trial ends and you will pay nothing.'
-      : 'No card is required. You can cancel in My memberships before the trial ends. Ending or cancelling this trial is free.',
+    cancellation: automatic ? membershipMessages.autoTrial : membershipMessages.freeTrial,
     consent: automatic ? 'I agree to the trial terms and authorise ' + rate + ' from my saved card when the trial ends, unless I cancel before then.'
       : 'I agree to the free trial ending automatically. I will only pay if I choose a paid membership.',
   }

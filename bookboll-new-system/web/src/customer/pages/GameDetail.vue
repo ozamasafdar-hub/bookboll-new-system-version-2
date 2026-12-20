@@ -303,9 +303,9 @@ async function cancelMyRequest() {
   const paid = myReq.value.payment_status === 'paid'
   const eligible = paid && Date.parse(myReq.value.credit_deadline) >= Date.now()
   const message = !paid ? 'Your spot will open for another player.'
-    : eligible ? 'Leave at least 48 hours before the start for a full refund. Check My wallet after cancellation.'
     : paymentSummary.value?.mode === 'deposit' ? 'You will lose your deposit if you leave.'
-    : 'Less than 48 hours remain. You won’t receive a refund.'
+    : eligible ? 'You qualify for a full refund. Check My Wallet after cancellation.'
+    : 'The refund deadline has passed. You won’t receive a refund.'
   if (!(await confirm({title:'Leave this event?',message,confirmText:'Leave event',cancelText:'Keep my spot'}))) return
   cancelling.value = true
   const { error } = await cancelJoinRequest(myReq.value.id)

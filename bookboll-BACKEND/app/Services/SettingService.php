@@ -34,6 +34,8 @@ class SettingService
             ->pluck('value', 'key')
             ->toArray();
 
+        if (!BookingPolicies::canManage(request())) unset($settings[BookingPolicies::GRACE]);
+
         return sendSuccess('Settings retrieved successfully', ['settings' => $settings, 'booking_policies' => BookingPolicies::fromValues($settings)]);
     }
 
@@ -43,6 +45,10 @@ class SettingService
             '*.key' => 'required|string|max:255',
             '*.value' => 'nullable',
         ]);
+
+        foreach ($formData as $item) {
+            $this->authorizeRule($request, $item['key']);
+        }
 
         try {
             $updated = DB::transaction(function () use ($formData) {
@@ -66,9 +72,19 @@ class SettingService
     {
         $request->validate(['value' => 'nullable']);
 
+        $this->authorizeRule($request, $key);
         $written = DB::transaction(fn () => $this->put($key, $request->value));
 
         return sendSuccess('Setting updated successfully', ['key' => $key, 'value' => $written[$key]]);
+    }
+
+    // Bulk settings and the single-key endpoint must enforce the same scope as the editor.
+    private function authorizeRule(Request $request, string $key): void
+    {
+        abort_if(strtolower(trim($key)) === 'event_credit_hours', 403, 'The event refund deadline is fixed.');
+        if (BookingPolicies::isRule($key)) {
+            abort_unless(BookingPolicies::canManage($request), 403, 'Only a global platform administrator can change service rules.');
+        }
     }
 
     /**
@@ -84,10 +100,11 @@ class SettingService
     {
         abort_if(strtolower(trim($key)) === NotificationTemplateService::SETTING_KEY, 403, 'Use notification settings.');
         abort_if($key === ChatService::SETTINGS_KEY, 403, 'Use the superadmin chat alert controls.');
-        if ($key === 'default_bookings_slot_lock_time') {
+        if (BookingPolicies::isRule($key)) $key = strtolower(trim($key));
+        if ($key === BookingPolicies::LEGACY_HOLD) {
             return $this->put('booking_hold_minutes', $value);
         }
-        if (in_array($key, [...BookingPolicies::PUBLIC_KEYS, 'payment_timeout_grace_minutes'], true)) {
+        if (BookingPolicies::isRule($key)) {
             Validator::make(['value' => $value], ['value' => SettingsRegistry::rulesFor($key)], [], [
                 'value' => SettingsRegistry::describe($key)['label'],
             ])->validate();

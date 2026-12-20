@@ -1,7 +1,11 @@
 <script setup>
 import { CreditCard, HandCoins, ShieldCheck } from 'lucide-vue-next'
 
+import { useBookingPolicies } from '../../lib/bookingPolicies.js'
+import { eventNotices } from '../../../../shared/serviceRules.js'
+
 defineProps({ summary: Object, detailed: Boolean })
+const { policies, failed, reload } = useBookingPolicies()
 const money = n => Number(n || 0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})
 </script>
 <template>
@@ -17,16 +21,25 @@ const money = n => Number(n || 0).toLocaleString(undefined,{minimumFractionDigit
         <dd>{{ summary.currency }} {{ money(summary.arrivalDue) }}</dd>
       </div>
     </dl>
-    <p v-if="summary.nonRefundable"><ShieldCheck :size="17" />{{ summary.mode === 'deposit' ? 'If you leave, your deposit is non-refundable.' : 'Leave at least 48 hours before the start for a full refund in Bookboll credit. No refund after that.' }} If the event is cancelled, your online payment returns as credit.</p>
+    <template v-if="summary.nonRefundable">
+      <p class="event-terms" lang="en" dir="ltr" translate="no" data-no-translate><ShieldCheck :size="17" />{{ eventNotices(policies, summary.mode).join(' ') }}</p>
+      <p v-if="failed" role="status">Additional notices unavailable. <button type="button" @click="reload">Retry</button></p>
+    </template>
   </section>
   <section v-else-if="summary" class="event-payment-notice" :class="{deposit:summary.mode==='deposit'}" aria-label="Event payment">
     <div class="epn-heading">{{ summary.mode === 'deposit' ? 'Deposit + pay on arrival' : 'Full online payment' }}</div>
     <dl><div><dt>Pay online</dt><dd>{{ summary.currency }} {{ money(summary.onlineDue) }}</dd></div><div v-if="summary.arrivalDue > 0"><dt>Pay the host on arrival</dt><dd>{{ summary.currency }} {{ money(summary.arrivalDue) }}</dd></div></dl>
-    <p v-if="summary.nonRefundable"><ShieldCheck :size="17" />{{ summary.mode === 'deposit' ? 'If you leave, your deposit is non-refundable.' : 'Leave at least 48 hours before the start for a full refund in Bookboll credit. No refund after that.' }} If the event is cancelled, your online payment returns as credit.</p>
+    <template v-if="summary.nonRefundable">
+      <p class="event-terms" lang="en" dir="ltr" translate="no" data-no-translate><ShieldCheck :size="17" />{{ eventNotices(policies, summary.mode).join(' ') }}</p>
+      <p v-if="failed" role="status">Additional notices unavailable. <button type="button" @click="reload">Retry</button></p>
+    </template>
     <p v-if="summary.arrivalDue > 0" class="epn-risk">The remaining payment is arranged directly with the host.</p>
   </section>
 </template>
 <style scoped>
+.event-terms { white-space:pre-line;overflow-wrap:anywhere; }
+.event-terms svg { flex-shrink:0; }
+[role=status] button { text-decoration:underline; }
 .event-cost { container-type: inline-size; padding: 20px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
 .event-cost h2 { font-size: 17px; font-weight: 700; letter-spacing: -.02em; }
 .event-cost dl { display: flex; margin: 16px 0 0; gap: 18px; }

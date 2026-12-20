@@ -1205,7 +1205,7 @@ class ListingService
 
         $isHoliday = $specialDay?->type === 'holiday';
 
-        $depositPaymentTimeoutMinutes = (int) (Setting::where('key', 'deposit_payment_timeout_minutes')->value('value') ?: 10);
+        $depositPaymentTimeoutMinutes = \App\Support\BookingPolicies::published()['deposit_payment_timeout_minutes'];
 
         $listing = [
             'is_holiday'                      => $isHoliday,
@@ -2478,7 +2478,8 @@ class ListingService
             return sendError('This slot is no longer available. All courts are taken for this time.');
         }
 
-        $lockDuration = $request->input('hold_purpose') === 'event' ? 20 : \App\Support\BookingPolicies::published()['booking_hold_minutes'];
+        $rules = \App\Support\BookingPolicies::published();
+        $lockDuration = $rules[$request->input('hold_purpose') === 'event' ? 'event_hold_minutes' : 'booking_hold_minutes'];
 
         $lock = SlotLock::updateOrCreate(
             [

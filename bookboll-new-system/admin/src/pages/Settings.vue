@@ -2,13 +2,12 @@
 import { ReceiptText } from 'lucide-vue-next'
 import ProviderTaxSettings from '../components/ProviderTaxSettings.vue'
 import { ref, computed, onMounted } from 'vue'
-import { Settings as SettingsIcon, Bell, Shield, DollarSign, Globe as Globe2, Mail, Building2, User, FileText, AlertTriangle, Info, Check, Crown, Gift } from 'lucide-vue-next'
+import { Settings as SettingsIcon, Shield, DollarSign, Globe as Globe2, Mail, Building2, User, AlertTriangle, Info, Check, Crown, Gift } from 'lucide-vue-next'
 import { pushToast } from '../lib/toast.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { changeOwnPassword, authError } from '../lib/auth.js'
-import { fetchSettings, updateSettings, asNumber } from '../lib/settings.js'
+import { fetchSettings, updateSettings } from '../lib/settings.js'
 import { useRouter } from 'vue-router'
-import BookingPolicyEditor from '../components/BookingPolicyEditor.vue'
 import FeatureSearch from '../components/FeatureSearch.vue'
 import BusinessPhoneInput from '../components/BusinessPhoneInput.vue'
 import { askConfirm } from '../lib/confirm.js'
@@ -25,42 +24,19 @@ const isAdminView = computed(() => isSuperAdmin.value || isCountryAdmin.value)
 
 const tab = ref('platform')
 const loading = ref(false)
-const savingAll = ref(false)
-const savedAll = ref(false)
 
 const platform = ref({ name: 'Bookboll', tagline: 'Book your game', currency: '' })
 
-const policies = ref(null)
-const publishedPolicies = ref(null)
 const settingsReady = ref(false)
-const policyError = computed(() => {
-  if (!policies.value) return ''
-  for (const [key, min, max, label] of [
-    ['booking_hold_minutes', 1, 120, 'Checkout hold'],
-    ['deposit_payment_timeout_minutes', 1, 1440, 'Online payment deadline'],
-    ['payment_timeout_grace_minutes', 0, 120, 'Processing grace period'],
-    ['cancellation_hours', 0, 720, 'Refundable window'],
-  ]) {
-    const n = policies.value[key]
-    if (!Number.isInteger(n) || n < min || n > max) return label + ' must be a whole number from ' + min + ' to ' + max + '.'
-  }
-  return ''
-})
-const policiesSaving = ref(false)
-const policiesSaved = ref(false)
 const platformSaving = ref(false)
 const platformSaved = ref(false)
 
-function applySettingsMap(map, bookingPolicies) {
+function applySettingsMap(map) {
   const s = map || {}
   platform.value = {
     name: s.platform_name || platform.value.name,
     tagline: s.platform_tagline || platform.value.tagline,
     currency: s.platform_default_currency || platform.value.currency,
-  }
-  if (bookingPolicies) {
-    publishedPolicies.value = { ...bookingPolicies, payment_timeout_grace_minutes: asNumber(s.payment_timeout_grace_minutes, 0) }
-    policies.value = { ...publishedPolicies.value }
   }
 }
 
@@ -72,7 +48,7 @@ async function loadAdminSettings() {
     pushToast(res.message || 'Could not load settings.', 'error')
     return
   }
-  applySettingsMap(res.data?.settings || {}, res.data?.booking_policies)
+  applySettingsMap(res.data?.settings || {})
   settingsReady.value = true
 }
 
@@ -83,13 +59,6 @@ function platformRows() {
     { key: 'platform_default_currency', value: String(platform.value.currency || '').trim().toUpperCase() },
   ]
 }
-
-function policyRows() {
-  return Object.entries(policies.value || {})
-    .filter(([key, value]) => value !== publishedPolicies.value?.[key])
-    .map(([key, value]) => ({ key, value: String(value) }))
-}
-
 
 async function saveRows(rows) {
   const res = await updateSettings(rows)
@@ -108,41 +77,6 @@ async function savePlatform() {
   platformSaved.value = true
   pushToast('Platform settings saved', 'success')
   setTimeout(() => { platformSaved.value = false }, 2500)
-}
-
-async function savePolicies() {
-  if (!settingsReady.value || !policies.value || policyError.value || policiesSaving.value || savingAll.value) return
-  const saved = { ...policies.value }
-  policiesSaving.value = true
-  const ok = await saveRows(policyRows())
-  policiesSaving.value = false
-  if (!ok) return
-  publishedPolicies.value = saved
-  policiesSaved.value = true
-  pushToast('Policies saved', 'success')
-  setTimeout(() => { policiesSaved.value = false }, 2500)
-}
-
-
-async function saveAllChanges() {
-  if (!settingsReady.value || savingAll.value || policiesSaving.value) return
-  if (policyError.value) {
-    tab.value = 'policies'
-    pushToast(policyError.value, 'error')
-    return
-  }
-  const saved = policies.value && { ...policies.value }
-  savingAll.value = true
-  const ok = await saveRows([
-    ...platformRows(),
-    ...policyRows(),
-  ])
-  savingAll.value = false
-  if (!ok) return
-  publishedPolicies.value = saved
-  savedAll.value = true
-  pushToast('All settings saved', 'success')
-  setTimeout(() => { savedAll.value = false }, 2500)
 }
 
 // ── Provider admin state ──────────────────────────────────────
@@ -284,9 +218,6 @@ async function changePassword() {
           <h1 class="page-title">Settings</h1>
           <div class="page-subtitle">Platform-wide configuration and preferences</div>
         </div>
-        <button class="btn btn-primary" :disabled="!settingsReady || savingAll || policiesSaving || loading" @click="saveAllChanges">
-          {{ savingAll ? 'Saving…' : savedAll ? 'Saved!' : 'Save All Changes' }}
-        </button>
       </div>
 
       <FeatureSearch />
@@ -296,7 +227,6 @@ async function changePassword() {
           <div class="set-nav">
             <button type="button" class="set-item" :class="{active: tab==='platform'}" @click="tab='platform'"><SettingsIcon :size="16" />Platform</button>
             <button type="button" class="set-item" :class="{active: tab==='commission'}" @click="tab='commission'"><DollarSign :size="16" />Commission</button>
-            <button type="button" class="set-item" :class="{active: tab==='policies'}" @click="tab='policies'"><FileText :size="16" />Policies</button>
             <button type="button" class="set-item" :class="{active: tab==='security'}" @click="tab='security'"><Shield :size="16" />Security</button>
             <button type="button" class="set-item" :class="{active: tab==='email'}" @click="tab='email'"><Mail :size="16" />Email Templates</button>
             <button type="button" class="set-item" :class="{active: tab==='regional'}" @click="tab='regional'"><Globe2 :size="16" />Regional</button>
@@ -312,7 +242,7 @@ async function changePassword() {
               <div class="form-group"><label class="form-label">Tagline</label><input v-model="platform.tagline" /></div>
               <div class="form-group"><label class="form-label">Default Currency</label><input v-model="platform.currency" /></div>
               <div style="display:flex; align-items:center; gap:12px; margin-top:8px;">
-                <button class="btn btn-primary" :disabled="platformSaving" @click="savePlatform">
+                <button class="btn btn-primary" :disabled="!settingsReady || platformSaving" @click="savePlatform">
                   {{ platformSaving ? 'Saving…' : 'Save Platform' }}
                 </button>
                 <span v-if="platformSaved" style="display:flex;align-items:center;gap:5px;color:var(--primary);font-size:13px;font-weight:600;">
@@ -344,13 +274,6 @@ async function changePassword() {
             </div>
           </div>
 
-          <!-- POLICIES TAB -->
-          <template v-if="tab==='policies'">
-            <BookingPolicyEditor v-if="policies" v-model="policies" :dirty="policyRows().length > 0"
-              :busy="policiesSaving || savingAll" :saved="policiesSaved" :error="policyError" @save="savePolicies" />
-            <p v-else-if="loading" role="status">Loading booking policies…</p>
-            <p v-else role="alert">Booking policies could not be loaded. <button class="btn" @click="loadAdminSettings">Retry</button></p>
-          </template>
           <div v-if="tab==='security'">
             <h3>Security</h3>
             <p class="muted">Change the password for the account you're signed in with ({{ currentUser?.email }}).</p>

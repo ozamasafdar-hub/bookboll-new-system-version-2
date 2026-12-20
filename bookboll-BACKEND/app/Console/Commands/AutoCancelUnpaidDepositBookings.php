@@ -2,7 +2,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Booking;
-use App\Models\Setting;
+use App\Support\BookingPolicies;
 use App\Models\StripeSession;
 use App\Services\BookingService;
 use App\Services\StripeService;
@@ -22,7 +22,8 @@ class AutoCancelUnpaidDepositBookings extends Command
     public function handle(): int
     {
         app(\App\Support\PaymentReleaseGate::class)->assertReady();
-        $timeoutMinutes = (int) (Setting::where('key', 'deposit_payment_timeout_minutes')->value('value') ?: 10);
+        $rules = BookingPolicies::forStaff();
+        $timeoutMinutes = $rules['deposit_payment_timeout_minutes'];
 
         if ($timeoutMinutes <= 0) {
             Log::info('Auto-cancel unpaid deposit bookings skipped because timeout is <= 0.');
@@ -34,7 +35,7 @@ class AutoCancelUnpaidDepositBookings extends Command
         // enforce a few minutes later than we advertise so a payment that is
         // seconds away is not thrown out. The message still quotes the timeout
         // the customer was actually shown.
-        $graceMinutes    = max(0, (int) Setting::where('key', 'payment_timeout_grace_minutes')->value('value'));
+        $graceMinutes = $rules[BookingPolicies::GRACE];
         $effectiveMinutes = $timeoutMinutes + $graceMinutes;
 
         $reason = "The required payment was not completed within {$timeoutMinutes} minutes, so the booking has been cancelled.";

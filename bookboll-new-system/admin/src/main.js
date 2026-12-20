@@ -99,11 +99,17 @@ const router = createRouter({
     admin('/website-domain', WebsiteDomain),
     admin('/tracking', Tracking),
     admin('/notifications', Notifications),
+    admin('/service-rules', () => import('./pages/ServiceRules.vue')),
     admin('/platform-policies', () => import('./pages/PlatformPolicies.vue')),
     admin('/email-sender', EmailSender),
     admin('/whatsapp', WhatsAppPage),
     admin('/audit-logs', AuditLogs),
-    { ...admin('/settings', Settings), beforeEnter: to => [to.query.tab, to.query.section, to.hash.slice(1)].includes('notifications') ? '/notifications?tab=mine' : true },
+    { ...admin('/settings', Settings), beforeEnter: to => {
+      const links = [to.query.tab, to.query.section, to.hash.slice(1)]
+      if (links.includes('notifications')) return '/notifications?tab=mine'
+      if (links.includes('policies')) return '/service-rules'
+      return true
+    } },
     { path: '/settings/notifications', redirect: '/notifications?tab=mine' },
     admin('/payment-setup', PaymentSetup),
     { path:'/payout-requests', redirect: { path:'/payment-setup', query:{payouts:'1'} } },

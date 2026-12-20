@@ -3,7 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\HostedGame;
-use App\Models\Setting;
+use App\Support\BookingPolicies;
 use App\Models\StripeSession;
 use App\Services\CustomerGameService;
 use App\Services\StripeService;
@@ -28,8 +28,9 @@ class DiscardUnpaidHostedGames extends Command
     public function handle(StripeService $stripe, CustomerGameService $games): int
     {
         if ($this->option('apply')) app(\App\Support\PaymentReleaseGate::class)->assertReady();
-        $timeout = (int) (Setting::where('key', 'deposit_payment_timeout_minutes')->value('value') ?: 10);
-        $grace   = max(0, (int) Setting::where('key', 'payment_timeout_grace_minutes')->value('value'));
+        $rules = BookingPolicies::forStaff();
+        $timeout = $rules['deposit_payment_timeout_minutes'];
+        $grace = $rules[BookingPolicies::GRACE];
 
         if ($timeout <= 0) {
             $this->info('Timeout is not set, nothing to do.');

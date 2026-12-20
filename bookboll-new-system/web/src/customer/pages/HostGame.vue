@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, computed, watch, nextTick } from 'vue'
+import { useBookingPolicies } from '../../lib/bookingPolicies.js'
 import { appBaseUrl } from '../../lib/appBase.js'
 import EventInviteLinks from '../components/EventInviteLinks.vue'
 import { useRouter, useRoute } from 'vue-router'
@@ -1207,6 +1208,7 @@ const holdMMSS = computed(() => {
   const s = Math.max(0, Math.round(holdRemainingMs.value / 1000))
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 })
+const { policies: serviceRules } = useBookingPolicies()
 const holdLow = computed(() => holdActive.value && holdRemainingMs.value <= 120000)   // ≤2 min → nudge
 const holdRefreshing = ref(false)
 // Re-hold every currently-picked slot for a fresh window (holdSlots only needs the listing id).
@@ -1770,7 +1772,7 @@ function goToPublished() { const p = publishedPath.value; published.value = null
           <button v-for="o in [{ v: 0, l: 'At start' }, { v: 60, l: '1h before' }, { v: 120, l: '2h before' }, { v: 720, l: '12h before' }, { v: 1440, l: '24h before' }]" :key="o.v"
             type="button" class="hg-lock-chip" :class="{ on: Number(f.lock_minutes_before) === o.v }" @click="f.lock_minutes_before = o.v">{{ o.l }}</button>
         </div>
-        <div class="hg-hint">Paid players manage their own spot. Full payments return as credit if they leave at least 48 hours before play. Deposits return only if the event is cancelled.</div>
+        <div class="hg-hint">Paid players manage their own spot. Full payments qualify for a refund if they leave at least {{ serviceRules?.event_credit_hours ?? 48 }} hours before play. Deposits return only if the event is cancelled.</div>
 
         </details>
         <!-- Optional live rounds: the game-day matchmaking engine — only for small

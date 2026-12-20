@@ -198,7 +198,7 @@ class EventJoinPaymentService
             'line_items' => [['quantity' => 1, 'price_data' => ['currency' => strtolower($policy['currency']), 'unit_amount' => Money::toMinor($payment->amount,$payment->currency),
                 'product_data' => ['name' => 'Spot: '.$game->title, 'description' => $game->payment_mode === 'deposit'
                     ? 'Deposit is non-refundable if you leave. Pay '.$policy['currency'].' '.$policy['arrivalDue'].' directly to the host on arrival.'
-                    : 'Leave at least 48 hours before the start for a full refund in Bookboll credit. No refund for late cancellations or no-shows.']]]],
+                    : 'Leave at least '.self::CREDIT_HOURS.' hours before the start for a full refund in Bookboll credit. No refund for late cancellations or no-shows.']]]],
         ], ['idempotency_key' => 'event-spot-'.$payment->id]);
         StripeSession::firstOrCreate(['session_id' => $session->id], ['source' => self::CHECKOUT_SOURCE, 'booking_ids' => [], 'processed' => false,
             'settlement' => ['source' => self::CHECKOUT_SOURCE, 'event_join_request_id' => $request->id, 'payment_id' => $payment->id, 'amount_minor' => Money::toMinor($payment->amount,$payment->currency), 'currency' => $policy['currency']]]);

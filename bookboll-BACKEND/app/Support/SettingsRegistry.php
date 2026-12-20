@@ -164,13 +164,26 @@ final class SettingsRegistry
             'help' => 'Added to the timeout before anything is auto-cancelled.',
             'rules' => ['required', 'integer', 'min:0', 'max:120'],
         ],
+        'event_hold_minutes' => [
+            'group' => 'booking', 'input' => 'number', 'label' => 'Event venue hold', 'unit' => 'minutes',
+            'help' => 'Reserves the court while the host sets up an event.',
+            'rules' => ['required', 'integer', 'min:1', 'max:120'],
+        ],
+        'membership_checkout_notice' => [
+            'group' => 'payments', 'input' => 'textarea', 'label' => 'Paid membership notice',
+            'rules' => ['nullable', 'string', 'max:500', 'not_regex:/\p{Arabic}/u'],
+        ],
+        'event_join_notice' => [
+            'group' => 'payments', 'input' => 'textarea', 'label' => 'Paid event notice',
+            'rules' => ['nullable', 'string', 'max:500', 'not_regex:/\p{Arabic}/u'],
+        ],
         'noshow_policy' => [
             'group' => 'payments', 'input' => 'textarea', 'label' => 'No-show policy',
-            'help' => 'Shown to customers at checkout.', 'rules' => ['nullable', 'string', 'max:2000'],
+            'help' => 'Shown to customers at checkout.', 'rules' => ['nullable', 'string', 'max:2000', 'not_regex:/\p{Arabic}/u'],
         ],
         'trial_cancel_policy' => [
             'group' => 'payments', 'input' => 'textarea', 'label' => 'Trial cancellation policy',
-            'rules' => ['nullable', 'string', 'max:2000'],
+            'rules' => ['nullable', 'string', 'max:2000', 'not_regex:/\p{Arabic}/u'],
         ],
         'stripe_catalog_prices' => [
             'group' => 'payments', 'input' => 'textarea', 'label' => 'Stripe catalogue mapping',

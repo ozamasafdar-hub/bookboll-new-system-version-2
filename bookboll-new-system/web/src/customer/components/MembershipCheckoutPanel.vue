@@ -4,7 +4,7 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
-import { availablePackageOptions, billingDate, billingMoney, billingTime, completeTermQuote, datedTermPricing, paymentSchedule, prepaidAccess, safeInvoiceUrl, trialDisclosure } from '../../lib/membershipBilling.js'
+import { membershipMessages, availablePackageOptions, billingDate, billingMoney, billingTime, completeTermQuote, datedTermPricing, paymentSchedule, prepaidAccess, safeInvoiceUrl, trialDisclosure } from '../../lib/membershipBilling.js'
 import TermPaymentDates from './TermPaymentDates.vue'
 import CheckoutTax from './CheckoutTax.vue'
 import BookingCredit from './BookingCredit.vue'
@@ -193,10 +193,11 @@ async function submit() {
         <p><strong>Your trial ends {{ trialTerms.relative ? '' : 'on ' }}{{ trialTerms.end }}.</strong><template v-if="trialTerms.estimated"> If you confirm today, the expected end date is {{ trialTerms.estimated }}.</template></p>
         <p>{{ trialTerms.outcome }}</p>
         <p>{{ trialTerms.cancellation }}</p>
-        <p v-if="policies?.trial_cancel_policy" class="trial-notice">{{ policies.trial_cancel_policy }}</p>
-        <p v-if="policyFailed">Current trial notices could not be loaded. <button type="button" @click="reloadPolicies">Retry</button></p>
+        <p v-if="policies?.trial_cancel_policy" class="trial-notice" lang="en" dir="ltr" translate="no" data-no-translate>{{ policies.trial_cancel_policy }}</p>
         <RouterLink to="/terms#memberships">Membership terms</RouterLink>
       </section>
+      <p v-if="!startTrial && policies?.membership_checkout_notice" class="trial-notice" lang="en" dir="ltr" translate="no" data-no-translate>{{ policies.membership_checkout_notice }}</p>
+      <p v-if="policyFailed" role="status">Membership notices could not be loaded. <button type="button" @click="reloadPolicies">Retry</button></p>
       <CheckoutTax v-if="netDue > 0" :tax="firstTax" :currency="quote.currency" />
       <dl v-if="rows.length" class="payment-schedule">
         <div v-for="row in rows" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></div>
@@ -209,9 +210,9 @@ async function submit() {
       </template>
       <p v-else-if="packageQuote">This {{ quote.package_months }}-month package ends automatically.<template v-if="packageMonthly"> Pay the first invoice in Stripe. Your saved card pays the remaining instalments.</template></p>
       <p v-else-if="prepaid && quote.access_window==='fixed'">Pay once for access during the programme dates shown above. Joining after the first day gives access for the rest of the term.</p>
-      <p v-else-if="prepaid">Pay once. Access starts when your payment is confirmed and does not renew.</p>
-      <p v-else-if="!startTrial && automatic">Your saved card is charged automatically until cancellation takes effect.</p>
-      <p v-else-if="!startTrial && ['weekly','monthly','yearly'].includes(quote.interval)">Pay each renewal from My memberships when it is due.</p>
+      <p v-else-if="prepaid">{{ membershipMessages.prepaid }}</p>
+      <p v-else-if="!startTrial && automatic">{{ membershipMessages.recurring }}</p>
+      <p v-else-if="!startTrial && ['weekly','monthly','yearly'].includes(quote.interval)">{{ membershipMessages.manual }}</p>
       <details v-if="quote.dated_sessions?.length || quote.schedule?.length" class="checkout-policies"><summary>Class schedule</summary>
         <ul><li v-for="s in quote.schedule" :key="'w'+s.weekday+s.start_time">{{['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][s.weekday-1]}} · {{s.start_time}} – {{s.end_time}}</li><li v-for="s in quote.dated_sessions" :key="s.date+s.start_time">{{billingDate(s.date)}} · {{s.start_time}} – {{s.end_time}}</li></ul><p>{{quote.timezone || 'Venue local time'}}</p>
       </details>
@@ -226,8 +227,8 @@ async function submit() {
         <p v-else-if="prepaid && quote.cancel_mode === 'period_end'">Your payment covers the full access shown above. There are no future payments to cancel.</p>
         <p v-else-if="prepaid">You can end your pass early from My memberships. Any remaining access ends immediately.</p>
         <p v-else-if="automatic && Number(quote.commitment_months) > 0">Once paid access starts, your minimum term runs<span v-if="quote.commitment_ends_on"> until {{ billingDate(quote.commitment_ends_on) }}</span>. You can schedule a cancellation in My memberships.</p>
-        <p v-else-if="quote.cancel_mode === 'period_end'">Cancelling paid access keeps your membership active through the paid period.</p>
-        <p v-else>Cancellation ends paid access immediately.</p>
+        <p v-else-if="quote.cancel_mode === 'period_end'">{{ membershipMessages.periodEnd }}</p>
+        <p v-else>{{ membershipMessages.immediate }}</p>
         <p v-if="quote.pause_mode === 'allowed' && !automatic">You can pause and resume in My memberships.<template v-if="prepaid"> The original expiry date still applies while access is paused.</template></p>
         <p v-else>This plan does not allow pauses.</p>
       </details>

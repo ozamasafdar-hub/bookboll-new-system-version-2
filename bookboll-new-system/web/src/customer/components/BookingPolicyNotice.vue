@@ -1,6 +1,6 @@
 <script setup>
 import { useBookingPolicies } from '../../lib/bookingPolicies.js'
-import { cancellationNotice, cancellationRule, paymentDeadline, refundFeeRule } from '../../../../shared/bookingPolicies.js'
+import { bookingNotices } from '../../../../shared/serviceRules.js'
 
 defineProps({ online: Boolean })
 const { policies, failed, reload } = useBookingPolicies()
@@ -9,11 +9,7 @@ const { policies, failed, reload } = useBookingPolicies()
 <template>
   <details class="booking-policy-notice">
     <summary>Cancellation and booking policy</summary>
-    <p>{{ cancellationRule }}</p>
-    <p v-if="policies">{{ cancellationNotice(policies.cancellation_hours) }}</p>
-    <p v-if="online">{{ refundFeeRule }}</p>
-    <p v-if="online && policies?.deposit_payment_timeout_minutes > 0">{{ paymentDeadline(policies.deposit_payment_timeout_minutes) }}</p>
-    <p v-if="policies?.noshow_policy">{{ policies.noshow_policy }}</p>
+    <p v-for="(line, index) in bookingNotices(policies, online)" :key="index" lang="en" dir="ltr" translate="no" data-no-translate>{{ line }}</p>
     <p v-if="failed" role="status">Current notices could not be loaded. <button type="button" @click="reload">Retry</button></p>
     <RouterLink to="/terms#refunds">Booking terms</RouterLink>
   </details>

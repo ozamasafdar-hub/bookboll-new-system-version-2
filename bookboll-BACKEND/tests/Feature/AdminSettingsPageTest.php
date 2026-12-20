@@ -277,11 +277,17 @@ it('publishes only customer policy fields and uses the published hold for a real
         ['key' => 'cancellation_hours', 'value' => '0'],
         ['key' => 'noshow_policy', 'value' => 'Call reception if you will miss your session.'],
         ['key' => 'trial_cancel_policy', 'value' => 'Check the trial end date in your membership.'],
+        ['key' => 'membership_checkout_notice', 'value' => 'Review your payment dates.'],
+        ['key' => 'event_join_notice', 'value' => 'Check the start time.'],
+        ['key' => 'event_hold_minutes', 'value' => '26'],
     ])->assertOk()->assertJsonPath('success', true);
 
     $this->getJson('/api/marketplace/booking-policies')->assertExactJson([
         'success' => true, 'message' => 'Booking policies', 'data' => [
             'booking_hold_minutes' => 23, 'deposit_payment_timeout_minutes' => 17,
+            'membership_checkout_notice' => 'Review your payment dates.',
+            'event_join_notice' => 'Check the start time.',
+            'event_hold_minutes' => 26, 'event_credit_hours' => 48,
             'cancellation_hours' => 0, 'noshow_policy' => 'Call reception if you will miss your session.',
             'trial_cancel_policy' => 'Check the trial end date in your membership.',
         ],
@@ -292,6 +298,11 @@ it('publishes only customer policy fields and uses the published hold for a real
         'start_time' => '20:00', 'end_time' => '20:30',
     ])->assertOk()->assertJsonPath('success', true)->json('data.locked_until');
     expect(\Carbon\Carbon::parse($expiry)->timestamp)->toBe(now()->addMinutes(23)->timestamp);
+    $expiry = $this->postJson('/api/lock-slot', [
+        'listing_id' => $pool['listings']['court']->id, 'date' => $pool['date'], 'hold_purpose' => 'event',
+        'start_time' => '20:00', 'end_time' => '20:30',
+    ])->assertOk()->assertJsonPath('success', true)->json('data.locked_until');
+    expect(\Carbon\Carbon::parse($expiry)->timestamp)->toBe(now()->addMinutes(26)->timestamp);
 });
 
 it('rejects invalid policy updates without publishing part of a batch', function () {
@@ -313,3 +324,34 @@ it('shows legacy lock timing and suppresses obsolete stock notices on anonymous 
         ->assertOk()->assertJsonPath('data.booking_hold_minutes', 12)
         ->assertJsonPath('data.noshow_policy', '')->assertJsonPath('data.trial_cancel_policy', '');
 });
+
+it('separates editable platform rules from plan, host and staff details', function () {
+    putSetting('payment_timeout_grace_minutes','8','integer');
+    $this->actingAs(settingsAdmin(),'sanctum')->getJson('/api/admin/service-rules')
+        ->assertOk()->assertJsonPath('data.can_edit',true)
+        ->assertJsonPath('data.rules.payment_timeout_grace_minutes',8)
+        ->assertJsonPath('data.rules.event_credit_hours',\App\Services\EventJoinPaymentService::CREDIT_HOURS);
+    $this->postJson('/api/admin/settings/event_credit_hours',['value'=>'1'])->assertForbidden();
+    $this->postJson('/api/admin/settings',[
+        ['key'=>'event_join_notice','value'=>'Not saved'],
+        ['key'=>'event_hold_minutes','value'=>'0'],
+    ])->assertUnprocessable();
+    $this->postJson('/api/admin/settings/membership_checkout_notice',['value'=>str_repeat('x',501)])->assertUnprocessable();
+    $this->postJson('/api/admin/settings/event_join_notice',['value'=>'تعليمات'])->assertUnprocessable();
+    $this->getJson('/api/marketplace/booking-policies?brand_slug=academy')
+        ->assertJsonPath('data.event_join_notice','')->assertJsonPath('data.event_hold_minutes',20)
+        ->assertJsonMissingPath('data.payment_timeout_grace_minutes');
+});
+
+it('shows published rules without permitting changes through either settings endpoint', function ($role) {
+    Role::findOrCreate($role,'web');
+    $user=User::factory()->create(['status'=>User::ACTIVE])->assignRole($role);
+    putSetting('payment_timeout_grace_minutes','3','integer');
+    $this->actingAs($user,'sanctum')->getJson('/api/admin/service-rules')
+        ->assertOk()->assertJsonPath('data.can_edit',false)->assertJsonMissingPath('data.rules.payment_timeout_grace_minutes')
+        ->assertJsonPath('data.rules',\App\Support\BookingPolicies::published());
+    $this->getJson('/api/admin/settings')->assertJsonMissingPath('data.settings.payment_timeout_grace_minutes');
+    $this->postJson('/api/admin/settings',[['key'=>'event_hold_minutes','value'=>'1']])->assertForbidden();
+    $this->postJson('/api/admin/settings/membership_checkout_notice',['value'=>'Denied'])->assertForbidden();
+    $this->postJson('/api/admin/settings/DEFAULT_BOOKINGS_SLOT_LOCK_TIME',['value'=>'12'])->assertForbidden();
+})->with(['provider_admin','country_admin','platform_viewer']);

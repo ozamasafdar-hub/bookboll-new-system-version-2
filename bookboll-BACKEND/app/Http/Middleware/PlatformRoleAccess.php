@@ -37,7 +37,7 @@ class PlatformRoleAccess
             $export=match($group){'bookings'=>C::EXPORT_BOOKINGS,'customers'=>C::EXPORT_CUSTOMERS,'provider-members','subscriptions'=>C::EXPORT_SUBSCRIPTIONS,'events','hosted-games','games'=>C::EXPORT_EVENTS,'dashboard'=>C::EXPORT_ANALYTICS,default=>C::EXPORT_PAYMENTS};
             abort_unless($u->hasCapability($export),403,'Export permission is required.');
         }
-        if($read && in_array($path,['reference-data','settings','mobile-app-status'],true))return $next($r);
+        if($read && in_array($path,['reference-data','settings','service-rules','mobile-app-status'],true))return $next($r);
         if(preg_match('#^(roles|business-support|payment-connections|platform-fees|security|tracking|email-sender|whatsapp)(/|$)#',$path))abort(403,'This action requires Superadmin.');
         if (preg_match('#^payments/[0-9]+/review(?:-preview)?$#', $path)) {
             abort_unless(\App\Support\PaymentRefundAccess::allows($u),403,'Only platform admins can resolve payment reviews.');

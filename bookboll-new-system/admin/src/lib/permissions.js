@@ -234,6 +234,7 @@ export const PAGE_CAP = {
   '/audit-logs':    CAP.PLATFORM_ADMIN,
   '/venue-requests':CAP.APPROVE_LISTINGS,
   '/settings':      null,
+  '/service-rules': null, // Everyone can read. The server decides who may change global rules.
 }
 
 /** Can `role` (+ overrides) open the page at `path`? */

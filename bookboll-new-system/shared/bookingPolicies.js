@@ -3,8 +3,8 @@ export const refundFeeRule = 'We do not deduct bank charges or online payment ga
 export const trialRule = 'Some trials end without payment. A trial that converts to a paid membership shows the first charge before you authorise it. You can cancel during the trial in My memberships.'
 
 export function cancellationNotice(hours) {
-  if (Number(hours) === 0) return 'Cancel by the scheduled start to start a refund of eligible online payments. Later cancellations receive no refund.'
-  return 'Cancel at least ' + hours + (Number(hours) === 1 ? ' hour' : ' hours') + ' before the scheduled start to start a refund of eligible online payments. If you cancel closer to the start, you receive no refund.'
+  if (Number(hours) === 0) return 'Cancel by the scheduled start for a refund of eligible online payments. Later cancellations receive no refund.'
+  return 'Cancel at least ' + hours + (Number(hours) === 1 ? ' hour' : ' hours') + ' before the start for a refund of eligible online payments. Later cancellations receive no refund.'
 }
 
 export function paymentDeadline(minutes) {
