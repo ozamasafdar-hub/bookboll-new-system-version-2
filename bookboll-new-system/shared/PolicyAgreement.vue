@@ -28,6 +28,10 @@ function lock(value){
 function close(){
   if(!busy.value && !locked.value)modal.value?.close()
 }
+// Some browsers issue a non-cancellable close on repeated Escape or Back.
+function restorePrompt(){
+  if(locked.value && !props.quiet && modal.value?.isConnected && !modal.value.open)display(view.value)
+}
 async function display(page){
   view.value=page
   await nextTick()
@@ -119,7 +123,8 @@ onUnmounted(()=>{
 </script>
 <template>
   <dialog ref="modal" data-no-translate class="agreement" translate="no" :dir="ar?'rtl':'ltr'" :lang="ar?'ar':'en'"
-      aria-labelledby="agreement-title" @cancel.prevent="close" @click.self="close">
+      aria-labelledby="agreement-title" :closedby="locked ? 'none' : 'closerequest'"
+      @keydown.esc.prevent.stop="close" @cancel.prevent="close" @close="restorePrompt" @click.self="close">
     <div class="sheet">
       <header>
         <span class="seal"><component :is="ownerNeeded?LockKeyhole:view==='history'?History:ShieldCheck" :size="23"/></span>
