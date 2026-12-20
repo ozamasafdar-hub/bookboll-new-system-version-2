@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\DB;
 /** Independent, read-only arithmetic check of persisted internal allocations. */
 final class StoredPaymentAllocationCheck
 {
-    public static function inspect(): array
+    public static function inspect(?\Closure $onInvalid = null): array
     {
         $checked = 0;
         $invalid = 0;
@@ -21,7 +21,7 @@ final class StoredPaymentAllocationCheck
             ->addSelect('p.charge_id as processor_charge', 'p.booking_id', 'p.financial_context', 'p.payment_id as reference', 'p.status', 'p.user_id', 'p.payment_intent_id')
             ->selectRaw("JSON_UNQUOTE(JSON_EXTRACT(b.creation_context, '$.channel')) AS creator_channel")
             ->selectRaw("JSON_UNQUOTE(JSON_EXTRACT(p.financial_context, '$.channel')) AS payment_channel")
-            ->orderBy('a.payment_id')->chunk(1000, function ($rows) use (&$checked, &$invalid) {
+            ->orderBy('a.payment_id')->chunk(1000, function ($rows) use (&$checked, &$invalid, $onInvalid) {
                 foreach ($rows as $row) {
                     $checked++;
                     $manual = $row->creator_channel === 'admin' || $row->payment_channel === 'admin';
@@ -31,12 +31,19 @@ final class StoredPaymentAllocationCheck
                         $row->payment_channel === 'dashboard' && $row->method === 'online' => self::dashboardCollection($row),
                         default => !$manual || (int)$row->platform_minor === 0,
                     };
-                    $valid = $row->receipt_id && $row->currency && $row->amount >= 0
+                    $conserved = $row->receipt_id && $row->currency && $row->amount >= 0
                         && (int) $row->invalid_rows === 0 && (int) $row->allocation_count === (int) $row->bucket_count
                         && $row->min_currency === $row->currency && $row->max_currency === $row->currency
-                        && (int) $row->allocated_minor === Money::toMinor($row->amount, $row->currency)
-                        && $feeValid;
-                    if (!$valid) $invalid++;
+                        && (int) $row->allocated_minor === Money::toMinor($row->amount, $row->currency);
+                    if (!$conserved || !$feeValid) {
+                        $invalid++;
+                        if ($onInvalid) $onInvalid(match (true) {
+                            !$conserved => 'amount_currency_or_bucket',
+                            $onlineMembership => 'membership_receipt',
+                            $row->payment_channel === 'dashboard' && $row->method === 'online' => 'collection_receipt',
+                            default => 'manual_platform_share',
+                        });
+                    }
                 }
             });
         return ['checked_receipts'=>$checked,'invalid_receipts'=>$invalid];

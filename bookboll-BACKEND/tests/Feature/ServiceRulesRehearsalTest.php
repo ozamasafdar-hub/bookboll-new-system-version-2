@@ -7,6 +7,24 @@ use Illuminate\Support\Facades\{DB, Schema};
 
 uses(RefreshDatabase::class);
 
+it('keeps transaction locks for wallet actions and avoids them in the snapshot report', function () {
+    $user = \App\Models\User::factory()->create();
+    $wallet = app(\App\Services\CustomerBookingCredit::class);
+    $source = DB::connection();
+    $source->enableQueryLog();
+    try {
+        $wallet->statement($user, readOnlyReport: true);
+        $reads = collect($source->getQueryLog())->pluck('query')->implode(' ');
+        $source->flushQueryLog();
+        $wallet->statement($user);
+        $actions = collect($source->getQueryLog())->pluck('query')->implode(' ');
+    } finally {
+        $source->disableQueryLog();
+    }
+    expect(strtolower($reads))->toContain('customer_booking_credits')->not->toContain('for update')
+        ->and(strtolower($actions))->toContain('for update');
+});
+
 it('refuses to run on a non-preview database even with preview flags', function () {
     config(['preview.enabled'=>true, 'preview.workspace'=>true]);
     $this->artisan('preview:rehearse-service-rules')->assertFailed();

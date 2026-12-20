@@ -148,11 +148,17 @@ class CustomerBookingCredit
         ];
     }
 
-    public function statement(User $user, ?User $scopeActor=null): array
+    public function statement(User $user, ?User $scopeActor=null, bool $readOnlyReport=false): array
     {
-        $credits=Credit::where('user_id',$user->id)->when($scopeActor,fn($q)=>\App\Support\CustomerWalletScope::apply($q,$scopeActor))->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate())
-            ->with(['payment'=>fn($q)=>$q->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate()),'payment.paymentRefund','refund',
-                'uses'=>fn($q)=>$q->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate()),'uses.payment','game','request','bankRefunds'=>fn($q)=>$q->when(DB::transactionLevel()>0,fn($q)=>$q->lockForUpdate())])->orderByDesc('id')->get();
+        // The pool report must read one repeatable snapshot. Locking reads would see newer rows.
+        $lock = DB::transactionLevel() > 0 && !$readOnlyReport;
+        $related = fn($q) => $q->when($lock, fn($query) => $query->lockForUpdate());
+        $credits = Credit::where('user_id', $user->id)
+            ->when($scopeActor, fn($q) => \App\Support\CustomerWalletScope::apply($q, $scopeActor))
+            ->when($lock, fn($q) => $q->lockForUpdate())
+            ->with(['payment'=>$related, 'payment.paymentRefund', 'refund', 'uses'=>$related,
+                'uses.payment', 'game', 'request', 'bankRefunds'=>$related])
+            ->orderByDesc('id')->get();
         $balances=[]; $entries=[]; $backing=['currency'=>'AUD','available_minor'=>0,'pending_minor'=>0,'reserved_minor'=>0,'spent_minor'=>0,'refund_pending_minor'=>0,'debt_minor'=>0];
         foreach ($credits as $c) {
             $used=(int)$c->uses->whereIn('state',['reserved','spent','refund_pending'])->sum('amount_minor');

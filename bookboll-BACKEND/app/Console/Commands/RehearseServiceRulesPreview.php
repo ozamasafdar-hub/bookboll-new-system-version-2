@@ -30,6 +30,7 @@ final class RehearseServiceRulesPreview extends Command
         'hosted_games' => 'status price_per_person payment_mode payment_policy game_date start_time',
         'game_join_requests' => 'game_id payment_id payment_status payment_snapshot refund_state',
         'payments' => 'source_type type status amount currency financial_context payment_refund_id',
+        'payment_allocations' => 'payment_id bucket amount_minor currency fee_rate basis',
         'payment_refunds' => 'amount_minor currency status credit_context',
         'customer_booking_credits' => 'payment_id amount_minor native_amount_minor revoked_at',
         'customer_booking_credit_uses' => 'payment_id credit_id state amount_minor',
@@ -180,10 +181,15 @@ final class RehearseServiceRulesPreview extends Command
 
     public function reconcile(): array
     {
+        $issues = [];
+        $splits = \App\Support\StoredPaymentAllocationCheck::inspect(function (string $kind) use (&$issues) {
+            $issues[$kind] = ($issues[$kind] ?? 0) + 1;
+        });
         $report = app(CustomerCreditPoolReport::class)->show([], new User);
         $pool = $report['pool'];
         $review = app(PayoutReconciliation::class)->review(null, 0, ['customer_credit_pool'=>$pool]);
         $checks = [
+            'invalid_receipts'=>$splits['invalid_receipts'],
             'wallet_difference'=>$report['difference_minor'],
             'activity_difference'=>$report['activity_difference_minor'],
             'bucket_difference'=>$pool['protected_minor'] - $pool['cleared_minor'] - $pool['pending_minor']
@@ -195,6 +201,8 @@ final class RehearseServiceRulesPreview extends Command
         ];
         return $checks + [
             'review_required'=>(bool)array_filter($checks),
+            'receipts_checked'=>$splits['checked_receipts'],
+            'receipt_issues'=>$issues,
             'protected_aud_minor'=>$pool['protected_minor'],
             'pending_refunds_aud_minor'=>$review['pending_refund_minor'],
             'provider_transfers_aud_minor'=>$review['provider_held_minor'],

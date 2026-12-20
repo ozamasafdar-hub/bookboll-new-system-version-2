@@ -28,7 +28,7 @@ final class CustomerCreditPoolReport
         $customers = User::whereIn('id', Credit::select('user_id'))->get(['id','name'])->keyBy('id');
         $wallets = 0;
         foreach ($customers as $customer) {
-            $b = $this->credits->statement($customer)['backing'];
+            $b = $this->credits->statement($customer, readOnlyReport: true)['backing'];
             $wallets += $b['available_minor'] + $b['pending_minor'] + $b['reserved_minor'] + $b['refund_pending_minor'];
         }
 
