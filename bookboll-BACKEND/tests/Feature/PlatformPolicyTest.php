@@ -36,6 +36,33 @@ it('keeps default event settlement and explicit agreement notices consistent in 
     expect($defaults['privacy']['changes']['en'])->toContain('No acceptance is required')->not->toContain('Accept and continue');
 });
 
+it('keeps venue rules with Bookboll and leaves variable rates and deadlines out of general terms', function () {
+    $provider = $this->getJson('/api/admin/platform-policies/provider')->assertOk()->json('data');
+    $terms = $provider['draft']['sections'];
+    expect($terms['cancellations']['en'])->toContain('Bookboll sets', 'marketplace', 'provider websites', 'My Wallet')
+        ->not->toContain('Publish and honour');
+    expect($terms['website']['en'])->toContain('cannot override');
+    expect($terms['fees']['en'])->toContain('country or city', 'business, venue or listing', 'excluding provider tax')
+        ->not->toContain('%');
+    expect($terms['wallets']['en'])->not->toContain('after rollout', 'offline charges');
+    expect($provider['rules'])->toBe([]);
+
+    $customer = $this->getJson($this->url)->assertOk()->json('data');
+    $terms = $customer['draft']['sections'];
+    expect($terms['refunds']['en'])->toContain('Bookboll sets', 'venue’s time zone', 'Online deposits', 'returns as credit')
+        ->not->toContain('under their own policy', '[[cancellation]]');
+    expect($terms['events']['en'])->toContain('event location', '[[event_hours]]')->not->toContain('[[event]]%');
+    expect($customer['tokens']['bookings'])->toBe([]);
+    expect($customer['tokens']['refunds'])->toBe(['[[noshow_policy]]']);
+});
+
+it('requires a fresh review before publishing a draft with a retired global rate', function () {
+    $this->payload['sections']['events']['en'] .= ' Default fee [[event]]%.';
+    $this->putJson($this->url,$this->payload)->assertOk();
+    $this->postJson($this->url.'/publish',$this->approve)->assertJsonValidationErrors('events');
+    $this->getJson($this->public)->assertJsonPath('data.release',null);
+});
+
 it('keeps drafts private and releases English terms at the UTC boundary', function () {
     $this->putJson($this->url,$this->payload)->assertOk();
     $this->getJson($this->public)->assertJsonPath('data.release',null);
@@ -46,7 +73,7 @@ it('keeps drafts private and releases English terms at the UTC boundary', functi
     $this->travel(61)->minutes();
     $this->getJson($this->public)->assertJsonPath('data.release.version',1)
         ->assertJsonPath('data.release.sections.about.en',$this->payload['sections']['about']['en'])
-        ->assertDontSee('[[event]]')->assertDontSee('editor_id');
+        ->assertDontSee('[[event_hours]]')->assertDontSee('editor_id');
     $first=$this->getJson($this->public.'/1')->json('data.release');
     $this->payload['sections']['about']['en']='Updated text';
     $this->payload['revision']=2;

@@ -67,7 +67,7 @@ const ALL_CARDS = [
   { to: '/payout-requests', icon: Wallet, title: 'Payout requests', desc: 'Review business payouts and bank transfers.' },
   { to: '/payment-setup', icon: Wallet, title: 'Online wallet', desc: 'Online earnings, bank details and scheduled payouts.' },
   { to: '/promocodes', icon: Ticket, title: 'Promotions', desc: 'Create promo codes to bring in more bookings.' },
-  { to: '/payments', icon: LayoutDashboard, title: 'Transactions', desc: 'Collect and reconcile payments.' },
+  { to: '/payments', icon: LayoutDashboard, title: 'Payment Records', desc: 'Collect and reconcile payments.' },
   { to: '/special-days', icon: CalendarDays, title: 'Schedule exceptions', desc: 'Set holidays and one-off hours or closures.' },
   { to: '/approvals', icon: CheckSquare, title: 'Approvals', desc: 'Review listings and programs awaiting approval.' },
   { to: '/moderation', icon: Flag, title: 'Event Moderation', desc: 'Keep player-hosted games safe and on-brand.' },

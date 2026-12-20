@@ -11,7 +11,7 @@ const preview = ref('booking')
 
 <template>
   <form class="policy-editor" @submit.prevent="$emit('save')">
-    <header><h3>Booking policies</h3><p>Set checkout deadlines and the notices customers see on Bookboll and provider websites.</p></header>
+    <header><h3>Booking policies</h3><p>Bookboll sets these rules for the marketplace and provider websites. Changes to the refund window apply to new bookings.</p></header>
     <fieldset :disabled="busy">
       <legend><Clock3 /> Checkout timing</legend>
       <div class="timers">
@@ -23,7 +23,7 @@ const preview = ref('booking')
     <fieldset :disabled="busy">
       <legend><CalendarDays /> Cancellations and no-shows</legend>
       <label>Refundable window <span><input v-model.number="policy.cancellation_hours" required type="number" min="0" max="720" /> hours</span></label>
-      <small>Minimum notice for an automatic refund on eligible online payments. Zero allows refunds until the booking starts. New bookings use this window.</small>
+      <small>Minimum notice for a refund of eligible online payments. Zero allows cancellation with a refund up to the start time.</small>
       <label class="note">Additional no-show notice <textarea v-model.trim="policy.noshow_policy" rows="2" maxlength="2000" placeholder="Optional instructions for customers who miss a booking" /></label>
     </fieldset>
     <fieldset :disabled="busy">

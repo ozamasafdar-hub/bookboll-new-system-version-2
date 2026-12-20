@@ -80,7 +80,7 @@ const SECTIONS = [
         <h2>4. Payments &amp; deposits</h2>
         <p class="tc-callout"><b>Your deposit counts toward the booking price.</b> It secures your slot. If you cancel or miss the session, your online deposit is non-refundable, including inside the refundable window. Your statutory rights are unaffected. Your booking shows the balance due on arrival.</p>
         <ul>
-          <li>Payment options vary per venue. Depending on the venue and where you book, you'll pay one of: an <b>online deposit</b> (rest on arrival, in person), the <b>full amount online</b> (some venues allow this), or — on some providers' own websites — <b>everything at the venue</b>.</li>
+          <li>Checkout shows which payment options are available for your booking. You may be able to pay in full online, pay an online deposit and settle the balance later, or pay at the venue.</li>
           <li>What you pay now vs. at the venue is always itemised at checkout before you confirm. No hidden charges are added afterwards.</li>
           <li>Amounts are charged in the venue's local currency shown at checkout. Any card or bank fees your issuer charges are yours.</li>
         </ul>
@@ -90,15 +90,14 @@ const SECTIONS = [
         <h2>5. Cancellations, refunds &amp; no-shows</h2>
         <p v-if="$route.query.cancellation === 'late'" class="tc-callout" role="status"><b>Booking cancelled.</b> The refundable window had closed, so no refund is due. <RouterLink to="/my-bookings">Return to My bookings</RouterLink></p>
         <ul>
-          <li>{{ cancellationRule }}</li>
+          <li>Bookboll sets the cancellation rules for venue bookings on the marketplace and on provider websites powered by Bookboll. {{ cancellationRule }}</li>
           <li v-if="policies">{{ cancellationNotice(policies.cancellation_hours) }}</li>
           <li><b>Bank charges and online payment gateway fees.</b> {{ refundFeeRule }} Your card issuer may apply its own exchange rate if your account currency differs from the checkout currency.</li>
-          <li>My bookings shows the deadline for your booking in the venue’s time zone. Within the refundable window, you can request a refund of your full online payment or any separately paid online balance. The venue handles money paid directly to it. Contact the venue or Bookboll if a payment needs reconciliation.</li>
+          <li>My bookings shows your refund deadline in the venue’s time zone. Cancelling by that deadline starts a refund of eligible full online payments and any balance paid separately online.</li>
           <li v-if="policies?.noshow_policy" class="public-notice">{{ policies.noshow_policy }}</li>
-          <li><b>Refund choices.</b> For eligible refunds, choose Bookboll credit or the original payment method in My Wallet. If a deadline is shown and you haven’t chosen by then, we’ll return eligible funds to your original card. Accepted credit stays in your wallet and cannot be withdrawn. Contact support about older unused refund credit. Host earnings and points cannot be withdrawn.</li>
-          <li><b>Direct refunds.</b> Providers cannot issue credits or card refunds through Bookboll. If you arrange a refund directly with a provider, check your wallet and payment history first to avoid a duplicate refund.</li>
+          <li><b>Refund choices.</b> My Wallet shows your options for eligible card payments. Choose Bookboll credit or a refund to your original card. If you miss the decision deadline shown, eligible funds return to your original card. The part paid with credit returns as credit. Accepted credit, host earnings and points cannot be withdrawn. Contact support about older unused refund credit.</li>
+          <li><b>If the provider cancels</b>, contact the provider about rebooking and check My Wallet for any online refund. Contact Bookboll if an online payment needs review. The provider handles money you paid directly to them. Providers cannot issue Bookboll credit or card refunds through Bookboll. Check your payment history before arranging a direct repayment.</li>
           <li><b>Refund timing.</b> Refunds to the original payment method usually arrive within 5–10 business days after issue. Your bank may take longer. Credit does not change whether a booking is refundable.</li>
-          <li><b>If the provider cancels on you</b> (court closed, class cancelled), contact the provider: rebooking, credit or any money back for amounts they hold is handled by them under their own policy and the law that applies to them.</li>
           <li>Refunds use the discounted price. Eligible points are restored and points earned on the refunded portion are reversed.</li>
           <li>Repeated no-shows can lead to booking restrictions or a ban (see section 12).</li>
         </ul>
@@ -116,7 +115,7 @@ const SECTIONS = [
         <ul>
           <li>Promo codes apply to the payment being made today, respect their published limits (audience, usage caps, expiry) and can't be exchanged for cash.</li>
           <li>Participating businesses set their own earning, expiry and discount rules. Use points with the same business in the same currency. See My rewards for details.</li>
-          <li>Checkout shows your discount before you pay. Points have no cash value. Previous Bookboll points keep their original country and redemption rules.</li>
+          <li>Checkout shows your discount before you pay. Points have no cash value.</li>
           <li>Abusing offers (fake accounts, card cycling, code sharing outside the rules) forfeits the benefit and can lead to a ban.</li>
         </ul>
       </section>
@@ -127,11 +126,11 @@ const SECTIONS = [
         <ul>
           <li><b>Hosting.</b> When a host books a venue for an event, that court reservation is a normal booking — the deposit the host pays is <b>non-refundable</b>, like any booking deposit, including if the event doesn't fill and the host cancels.</li>
           <li><b>Joining.</b> New games confirm your spot when payment succeeds. Community events require accepted community membership first. Existing events may retain their original joining arrangements. Hosts may set a <b>joining deadline</b>; no more joins are accepted after it passes.</li>
-          <li><b>Spot payments.</b> New paid events offer either full online payment or a host-selected online deposit that covers the Bookboll fee. The default fee is 10% of the spot price for either option; country or city rates may differ and the exact rate is shown before publishing and payment. Any deposit above that fee becomes host booking credit; the remaining spot price is paid directly to the host on arrival. Processing costs are paid from Bookboll’s fee. The event and checkout show your exact payment plan before you agree.</li>
+          <li><b>Spot payments.</b> New paid events offer either full online payment or a host-selected online deposit that covers the Bookboll fee. The Bookboll fee depends on the event location. The host sees the applicable rate before publishing. Any deposit above that fee becomes host booking credit. The remaining spot price is paid directly to the host on arrival. Processing costs are paid from Bookboll’s fee. The event and checkout show your exact payment plan before you agree.</li>
           <li><b>Leaving an event.</b> If you paid in full online, leave through your account at least 48 hours before the scheduled start to get the payment back as Bookboll credit in the same currency. Later cancellations and no-shows receive no refund. If you chose a deposit, it is non-refundable whenever you leave.</li>
           <li><b>Cancelled events.</b> If the host or Bookboll cancels the entire event, players still booked receive their online payment, including any deposit, as a refund. Check My wallet for delivery options. The corresponding host earnings are reversed. Your statutory rights are unaffected.</li>
           <li><b>Host booking credit.</b> Bookboll deducts its fee from the amount paid online, whether a full payment or a deposit. Any remainder becomes booking credit in the event currency. The host can use it after the event ends and Bookboll verifies the funds. For card payments, this requires confirmed receipt in Wise. It can pay for eligible bookings in the same currency. Refunding a booking restores the eligible credit in its original currency. Bookboll covers any shortfall if funds have already been paid out. Host credit is separate from loyalty points and cannot be withdrawn, transferred or exchanged for cash. A refund or dispute may reverse the related credit.</li>
-          <li><b>Hosting price.</b> No per-spot platform fee is charged to the host upfront. A venue-linked event’s spot price must be at least one tenth of the listing’s base price. Online payment minimums may also apply. New games require a venue reservation and guests are confirmed after payment succeeds. Private groups can organise games through a community; guests must join that community first. Venue reservations remain separate purchases.</li>
+          <li><b>Hosting price.</b> No per-spot platform fee is charged to the host upfront. A venue-linked event’s spot price must be at least one tenth of the listing’s base price. Online payment minimums may also apply. New games require a venue reservation and paid public spots are confirmed after payment succeeds. Private groups can organise games through a community; guests must join that community first. Venue reservations remain separate purchases.</li>
           <li><b>Earlier events.</b> Events created under an earlier payment model retain the payment and cancellation terms recorded for that event; the new split does not rewrite earlier transactions.</li>
           <li><b>Player changes.</b> Hosts can remove unpaid players. Paid players must cancel their own spot through their account.</li>
           <li><b>Tournaments.</b> Brackets, match scheduling, scoring and results are managed by the host. Bookboll displays what the host enters; it does not referee, verify results or adjudicate disputes between players and hosts.</li>

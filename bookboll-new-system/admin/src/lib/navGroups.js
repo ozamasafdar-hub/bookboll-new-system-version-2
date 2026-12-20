@@ -55,7 +55,7 @@ export const NAV_GROUPS = [
       'Add bank details for automatic payout requests.',
     ],
     items: [
-    { path: '/payments', label: 'Transactions', icon: ArrowLeftRight, desc: 'Every payment, in and out' },
+    { path: '/payments', label: 'Payment Records', icon: ArrowLeftRight, desc: 'Every payment, in and out' },
     { path: '/payment-setup', label: 'Online wallet', icon: Banknote, desc: 'Earnings, bank details and scheduled payouts' },
     { path: '/payout-requests', label: 'Payout requests', icon: Banknote, desc: 'Approve payouts and track bank transfers or returns' },
     { path: '/bookboll-balance', label: 'Bookboll balance', icon: Banknote, desc: 'Company earnings, transfer fees and receipts' },

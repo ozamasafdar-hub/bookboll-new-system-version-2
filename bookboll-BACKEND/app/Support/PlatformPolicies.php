@@ -2,7 +2,7 @@
 
 namespace App\Support;
 
-use App\Services\{BookingWalletService, EventJoinPaymentService};
+use App\Services\EventJoinPaymentService;
 use Illuminate\Validation\ValidationException;
 
 final class PlatformPolicies
@@ -16,26 +16,12 @@ final class PlatformPolicies
 
     public static function rules(string $document): array
     {
-        if ($document === 'privacy') return [];
-        $rates = app(MarketSettings::class);
-        if ($document === 'provider') {
-            return [
-                'facility' => $rates->rate('facility'),
-                'program' => $rates->rate('program'),
-                'site' => $rates->websiteRate(),
-                'hold_days' => BookingWalletService::DEFAULT_HOLD_DAYS,
-            ];
-        }
+        // A signed copy must not turn a location rate or a booking deadline into a universal rule.
+        if ($document !== 'customer') return [];
         $values = BookingPolicies::published();
-        $minutes = $values['deposit_payment_timeout_minutes'];
-        $hours = $values['cancellation_hours'];
         return [
-            'booking_hold_minutes' => $values['booking_hold_minutes'],
-            'deadline' => $minutes > 0 ? "Complete online payment within $minutes minutes of booking. Unpaid reservations can expire after that." : '',
-            'cancellation' => $hours ? "Cancel at least $hours hours before the scheduled start for an automatic refund of eligible online payments. Later cancellations receive no refund." : 'Cancel by the scheduled start for an automatic refund of eligible online payments. Later cancellations receive no refund.',
             'noshow_policy' => $values['noshow_policy'],
             'trial_cancel_policy' => $values['trial_cancel_policy'],
-            'event' => $rates->rate('event'),
             'event_hours' => EventJoinPaymentService::CREDIT_HOURS,
         ];
     }

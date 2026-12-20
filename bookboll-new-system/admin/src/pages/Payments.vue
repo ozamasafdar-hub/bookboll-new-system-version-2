@@ -257,7 +257,7 @@ onBeforeUnmount(() => { mounted=false; ++requestId; reportAbort?.abort(); clearT
   <ReportDrawer v-if="report && canExport" path="/admin/payments/export" :title="feeRegister ? 'Export fees' : 'Export payments'" v-bind="report" @close="report=null"/>
   <div class="page payments-page">
     <header class="page-header">
-      <div><h1>{{ feeRegister ? 'Bookboll fees' : 'Transactions' }}</h1><p>{{ feeRegister ? 'Platform fees earned on bookings and memberships, including offline collections.' : platform ? 'Customer payments across Bookboll and provider businesses.' : 'Your payments, net earnings and amounts still to collect.' }}</p></div>
+      <div><h1>{{ feeRegister ? 'Bookboll fees' : 'Payment Records' }}</h1><p>{{ feeRegister ? 'Platform fees recorded for bookings and memberships.' : platform ? 'Customer payments across Bookboll and provider businesses.' : 'Your payments, net earnings and amounts still to collect.' }}</p></div>
       <div class="pay-actions"><button class="btn" :disabled="loading" @click="load(true)"><RefreshCw :size="15" /> Refresh</button><button v-if="canExport" class="btn btn-primary report-trigger" :disabled="!ready || loading || !!invalid || !!error" @click="openExport"><Download :size="15"/> {{ tr('Export','تصدير') }}<small v-if="!isPremium">Premium</small></button></div>
     </header>
 
@@ -279,7 +279,7 @@ onBeforeUnmount(() => { mounted=false; ++requestId; reportAbort?.abort(); clearT
     <PaymentTotalsOverview v-if="!feeRegister" :platform="platform" :summary="summary" :loading="loading" :available="ready === true && !error && !invalid" analytics-link @analytics="openAnalytics" />
 
     <section class="pay-ledger" aria-labelledby="ledger-heading" :aria-busy="loading">
-      <div class="pay-ledger-heading"><div><h2 id="ledger-heading" tabindex="-1">{{ feeRegister ? 'Fee transactions' : 'Payment records' }}</h2></div><span v-if="!loading && !invalid && !error && ready !== null">{{ total.toLocaleString() }} {{ feeRegister ? (total === 1 ? 'fee' : 'fees') : (total === 1 ? 'payment' : 'payments') }}</span></div>
+      <div class="pay-ledger-heading"><div><h2 id="ledger-heading" tabindex="-1">{{ feeRegister ? 'Fee transactions' : 'Payment history' }}</h2></div><span v-if="!loading && !invalid && !error && ready !== null">{{ total.toLocaleString() }} {{ feeRegister ? (total === 1 ? 'fee' : 'fees') : (total === 1 ? 'payment' : 'payments') }}</span></div>
       <PaymentFilterControls :fee-register="feeRegister" :filters="filters" :choices="choices" :platform="platform" :ready="!!ready" :can-reset="canResetFilters"
         @change="changeFilter" @remove="removeFilter" @quick="applyQuickView" @reset="reset" />
       <p v-if="filters.booking_id" class="pay-booking-filter">Payments for booking {{ route.query.ref || '#'+filters.booking_id }} <button class="pay-link" @click="reset">Show all payments</button></p>
