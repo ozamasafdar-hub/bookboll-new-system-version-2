@@ -10,7 +10,7 @@ import { accountChoices, chooseAdminAccount, signOut, authUser } from '../lib/au
 import { useCurrentUser } from '../lib/currentUser.js'
 import { Building2, ShieldCheck, Users, LogOut, ChevronRight } from 'lucide-vue-next'
 import BrandMark from '../components/BrandMark.vue'
-import { adminBrand, adminLogoSquareStyle } from '../lib/adminBrand.js'
+import { adminBrand, adminBrandVars, adminLogoSquareStyle } from '../lib/adminBrand.js'
 
 const { allUsers } = useCurrentUser()
 
@@ -37,7 +37,7 @@ function open(id) { chooseAdminAccount(id) }
 </script>
 
 <template>
-  <div class="ap-shell">
+  <div class="ap-shell" :style="adminBrandVars">
     <div class="ap-card">
       <div class="ap-brand"><div class="ap-logo" :style="adminBrand.logo ? { backgroundImage: `url(${adminBrand.logo})`, backgroundSize: 'cover', backgroundPosition: 'center' } : adminLogoSquareStyle"><BrandMark v-if="!adminBrand.logo" /></div><div><div class="ap-brand-name">Bookboll</div><div class="ap-brand-sub">Admin Portal</div></div></div>
       <h1 class="ap-title">Choose a business</h1>
@@ -65,10 +65,10 @@ function open(id) { chooseAdminAccount(id) }
 </template>
 
 <style scoped>
-.ap-shell { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #0f172a 0%, #1e293b 60%, #0f766e22 100%); padding: 24px; }
+.ap-shell { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #0f172a 0%, #1e293b 60%, color-mix(in srgb, var(--primary) 13%, transparent) 100%); padding: 24px; }
 .ap-card { width: 100%; max-width: 440px; background: var(--surface, #ffffff); border-radius: 20px; padding: 32px 32px 24px; box-shadow: 0 24px 60px rgba(0,0,0,.35); }
 .ap-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
-.ap-logo { width: 44px; height: 44px; border-radius: 12px; background: linear-gradient(135deg, #14b8a6, #0f766e); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 16px; }
+.ap-logo { width: 44px; height: 44px; border-radius: 12px; background: var(--primary); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 16px; }
 .ap-brand-name { font-size: 18px; font-weight: 800; color: var(--text, #0f172a); }
 .ap-brand-sub { font-size: 12px; color: var(--text-muted, #64748b); }
 .ap-title { font-size: 22px; font-weight: 800; color: var(--text, #0f172a); margin: 0 0 4px; }
@@ -76,13 +76,13 @@ function open(id) { chooseAdminAccount(id) }
 .ap-sub b { color: var(--text, #0f172a); }
 .ap-list { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .ap-item { width: 100%; display: flex; align-items: center; gap: 13px; background: var(--surface, #ffffff); border: 1.5px solid var(--border, #e2e8f0); border-radius: 14px; padding: 13px 15px; cursor: pointer; text-align: left; transition: border-color .12s, box-shadow .12s, transform .12s; }
-.ap-item:hover { border-color: #14b8a6; box-shadow: 0 8px 22px rgba(15,23,42,.08); transform: translateY(-1px); }
-.ap-ava { flex-shrink: 0; width: 42px; height: 42px; border-radius: 12px; background: color-mix(in srgb, #0f766e 12%, var(--surface, #fff)); color: var(--primary-ink, #0f766e); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 15px; }
+.ap-item:hover { border-color: var(--primary); box-shadow: 0 8px 22px rgba(15,23,42,.08); transform: translateY(-1px); }
+.ap-ava { flex-shrink: 0; width: 42px; height: 42px; border-radius: 12px; background: var(--primary-soft); color: var(--primary-ink); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 15px; }
 .ap-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .ap-name { font-size: 15.5px; font-weight: 800; color: var(--text, #0f172a); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ap-role { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 700; color: var(--text-muted, #64748b); }
 .ap-go { color: var(--text-light, #cbd5e1); flex-shrink: 0; }
-.ap-item:hover .ap-go { color: var(--primary-ink, #14b8a6); }
+.ap-item:hover .ap-go { color: var(--primary-ink); }
 .ap-signout { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 7px; background: none; border: none; color: var(--text-light, #94a3b8); font-size: 13px; font-weight: 700; cursor: pointer; padding: 8px; }
 .ap-signout:hover { color: var(--danger-ink, #dc2626); }
 

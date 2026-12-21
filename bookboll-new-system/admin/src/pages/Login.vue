@@ -6,7 +6,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { signIn, authError, requestAdminPasswordReset, resetAdminPassword } from '../lib/auth.js'
 import { Eye, EyeOff, Loader, ArrowLeft } from 'lucide-vue-next'
 import BrandMark from '../components/BrandMark.vue'
-import { adminBrand, adminLogoSquareStyle } from '../lib/adminBrand.js'
+import { adminBrand, adminBrandVars, adminLogoSquareStyle } from '../lib/adminBrand.js'
 import { businessSignupUrl } from '../lib/crossApp.js'
 
 const router = useRouter()
@@ -74,7 +74,7 @@ async function submitReset() {
 </script>
 
 <template>
-  <div class="auth-shell">
+  <div class="auth-shell" :style="adminBrandVars">
     <div class="auth-card">
       <!-- Brand -->
       <div class="auth-brand">
@@ -190,7 +190,7 @@ async function submitReset() {
 <style scoped>
 .auth-shell {
   min-height: 100vh; display: flex; align-items: center; justify-content: center;
-  background: linear-gradient(135deg, #0f172a 0%, #1e293b 60%, #0f766e22 100%);
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 60%, color-mix(in srgb, var(--primary) 13%, transparent) 100%);
   padding: 24px;
 }
 .auth-card {
@@ -200,7 +200,7 @@ async function submitReset() {
 .auth-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 28px; }
 .auth-logo {
   width: 44px; height: 44px; border-radius: 12px;
-  background: linear-gradient(135deg, #14b8a6, #0f766e);
+  background: var(--primary);
   color: #fff; display: flex; align-items: center; justify-content: center;
   font-weight: 700; font-size: 16px;
 }
@@ -218,7 +218,7 @@ async function submitReset() {
   font-size: 14px; color: var(--text, #0f172a); background: var(--surface, #ffffff); box-sizing: border-box;
   transition: border-color .15s, box-shadow .15s;
 }
-.auth-input:focus { outline: none; border-color: #14b8a6; box-shadow: 0 0 0 3px rgba(20,184,166,.12); }
+.auth-input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
 
 .auth-pw-wrap { position: relative; }
 .auth-pw-wrap .auth-input { padding-right: 42px; }
@@ -229,8 +229,8 @@ async function submitReset() {
 .auth-pw-eye:hover { color: var(--text, #0f172a); }
 
 .auth-error { font-size: 13px; color: var(--danger-ink, #dc2626); background: var(--danger-bg, #fef2f2); border: 1px solid var(--danger-border, #fecaca); border-radius: 8px; padding: 8px 12px; }
-.auth-info { font-size: 13px; color: var(--primary-ink, #0f766e); background: var(--primary-soft, #f0fdfa); border: 1px solid var(--primary-border, #99f6e4); border-radius: 8px; padding: 8px 12px; }
-.auth-forgot { align-self: flex-end; margin-top: 2px; background: none; border: none; padding: 0; color: var(--primary-ink, #0f766e); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.auth-info { font-size: 13px; color: var(--primary-ink); background: var(--primary-soft); border: 1px solid var(--primary-border); border-radius: 8px; padding: 8px 12px; }
+.auth-forgot { align-self: flex-end; margin-top: 2px; background: none; border: none; padding: 0; color: var(--primary-ink); font-size: 12.5px; font-weight: 600; cursor: pointer; }
 .auth-forgot:hover { text-decoration: underline; }
 .auth-back { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; margin-top: 18px; background: none; border: none; color: var(--text-muted, #64748b); font-size: 13px; font-weight: 600; cursor: pointer; }
 .auth-back:hover { color: var(--text, #0f172a); }
@@ -238,7 +238,7 @@ async function submitReset() {
 
 .auth-btn {
   width: 100%; padding: 12px; border: none; border-radius: 10px;
-  background: linear-gradient(135deg, #14b8a6, #0f766e); color: #fff;
+  background: var(--primary); color: #fff;
   font-size: 15px; font-weight: 700; cursor: pointer; display: flex;
   align-items: center; justify-content: center; gap: 8px; transition: opacity .15s;
 }
@@ -248,7 +248,7 @@ async function submitReset() {
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .auth-footer { margin-top: 20px; text-align: center; font-size: 13.5px; color: var(--text-muted, #64748b); }
-.auth-link { color: var(--primary-ink, #0f766e); font-weight: 600; text-decoration: none; }
+.auth-link { color: var(--primary-ink); font-weight: 600; text-decoration: none; }
 .auth-link:hover { text-decoration: underline; }
 
 /* Mobile (narrow phones, 344-600px) */

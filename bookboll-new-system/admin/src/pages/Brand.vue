@@ -79,7 +79,7 @@ const f = reactive({
 })
 
 // Accent-colour presets for the admin-dashboard branding section (platform mode).
-const ADMIN_PRESETS = ['#0f766e', '#059669', '#2563eb', '#4f46e5', '#7c3aed', '#e11d48', '#d97706', '#334155']
+const ADMIN_PRESETS = ['#0f766e', '#059669', DEFAULT_ADMIN_PRIMARY, '#4f46e5', '#7c3aed', '#e11d48', '#d97706', '#334155']
 const adminActivePrimary = computed(() => f.admin_primary || DEFAULT_ADMIN_PRIMARY)
 
 // ── Publish / unpublish — ONE button, saved instantly (no separate Save step) ──
@@ -745,6 +745,8 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
             <span class="wl-label">Accent colour</span>
             <div class="wl-admin-swatches">
               <button v-for="c in ADMIN_PRESETS" :key="c" type="button" class="wl-admin-sw"
+                      :aria-label="c === DEFAULT_ADMIN_PRIMARY ? 'Bookboll blue (default)' : 'Accent colour '+c"
+                      :aria-pressed="adminActivePrimary.toLowerCase() === c.toLowerCase()"
                       :class="{ on: adminActivePrimary.toLowerCase() === c.toLowerCase() }"
                       :style="{ background: c }" @click="pickAdminPrimary(c)">
                 <Check v-if="adminActivePrimary.toLowerCase() === c.toLowerCase()" :size="14" />

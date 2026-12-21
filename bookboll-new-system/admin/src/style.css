@@ -3,9 +3,9 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root {
-  --primary: #0f766e;
-  --primary-dark: #0d5e58;
-  --primary-light: #14b8a6;
+  --primary: #2563eb;
+  --primary-dark: #1e53c5;
+  --primary-light: #5585ef;
   /* Customer storefront brand colors. Defaults = the Bookboll teal pair; a provider's
      white-label site overrides --brand / --brand-accent on <html> at runtime
      (see lib/brand.js). Soft tints are derived per-use with color-mix(). */
@@ -25,7 +25,7 @@
   --text-light: #94a3b8;
   --sidebar-bg: #0f172a;
   --sidebar-text: #cbd5e1;
-  --sidebar-active: #14b8a6;
+  --sidebar-active: #4c7fef;
   --shadow-sm: 0 1px 2px rgba(15,23,42,0.04);
   --shadow: 0 1px 3px rgba(15,23,42,0.08), 0 1px 2px rgba(15,23,42,0.04);
   --shadow-lg: 0 10px 15px -3px rgba(15,23,42,0.08), 0 4px 6px -2px rgba(15,23,42,0.04);
@@ -67,7 +67,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--primary); curs
 input:focus, select:focus, textarea:focus {
   outline: none;
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(15,118,110,0.12);
+  box-shadow: 0 0 0 3px var(--primary-soft);
 }
 
 /* Required-field validation indicators (used across all forms) */

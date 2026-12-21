@@ -198,6 +198,34 @@ test('provider invitation errors stay inline and preserve the draft',async t=>{
   assert.match(s.formError.value,/Email already exists/);assert.equal(s.teamForm.value.full_name,'Co-owner');assert.equal(s.showModal.value,true);assert.equal(s.saving.value,false)
 })
 
+test('staff directory filters by resolved venue access, including empty and unrestricted scopes', t => {
+  const {state:s}=mount(t)
+  s.locations.value=[{id:5, name:'West',country_id:1,city_id:11},{id:6,name:'East',country_id:2,city_id:22}]
+  s.allUsers.value=[
+    {id:1,role:'super_admin',status:'active',allowed_venue_ids:null},
+    {id:2,role:'platform_staff',status:'inactive',allowed_venue_ids:['5'],last_login:'2026-01-01'},
+    {id:3,role:'platform_viewer',status:'active',allowed_venue_ids:[],country_id:1},
+    {id:4,role:'admin',status:'active',allowed_venue_ids:[6],last_login:'2026-02-01'},
+  ]
+  const ids=()=>s.filteredPlatformTeam.value.map(u=>u.id)
+  assert.deepEqual(ids(),[1,3,4,2])
+  assert.equal(s.filteredPlatformTeam.value[1].access.label,'No matching venues')
+  s.filterCountry.value=['1']
+  s.filterCity.value=['11']
+  assert.deepEqual(ids(),[1,2])
+  s.filterCity.value=[22]
+  assert.deepEqual(ids(),[])
+  s.clearBusinessFilters()
+  s.search.value='west'
+  assert.deepEqual(ids(),[2])
+  s.clearBusinessFilters()
+  s.staffSort.value='recent'
+  assert.deepEqual(ids().slice(0,2),[4,2])
+  s.directoryLogin.value='never'
+  s.directoryRole.value='platform_viewer'
+  assert.deepEqual(ids(),[3])
+  assert.equal(s.staffTabs.value[0].count,2)
+})
 test('platform admins see the two team pages and can edit platform staff within their role', t => {
   const {state: s} = mount(t, {role:'admin'})
   assert.equal(permissions.canAccessPage('/team/platform', 'admin'),true)

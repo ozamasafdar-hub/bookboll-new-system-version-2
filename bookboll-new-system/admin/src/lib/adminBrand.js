@@ -14,7 +14,7 @@ import { ref, computed } from 'vue'
 import { fetchSettings, updateSettings } from './settings.js'
 import { adminTheme } from './adminTheme.js'
 
-export const DEFAULT_ADMIN_PRIMARY = '#0f766e'   // Bookboll teal (matches --primary)
+export const DEFAULT_ADMIN_PRIMARY = '#2563eb'   // Bookboll blue
 
 // Shared state — loaded once in App.vue, read by App / AccountPicker / Login / Signup.
 export const adminBrand = ref({ logo: '', primary: '' })
@@ -45,15 +45,12 @@ export const adminPrimary = computed(() => adminBrand.value.primary || DEFAULT_A
 /**
  * CSS custom properties to bind on the admin shell (`.app`).
  *
- * ALWAYS emits a full set (defaulting to Bookboll teal): the marketplace brand
- * (lib/brand.js applyBrandTheme) writes --brand/--brand-accent as inline styles
- * on <html> at boot, so if the admin shell emitted nothing it would INHERIT the
- * marketplace colours — the dashboard must stay on its own colour (default teal,
- * or the super-admin's dashboard pick), never ride the storefront theme.
+ * Always supply dashboard colours so the marketplace theme on <html>
+ * cannot override the saved accent or the built-in Bookboll blue.
  * Derived shades use color-mix so we don't need a JS colour library.
  */
 export const adminBrandVars = computed(() => {
-  const c = adminBrand.value.primary || DEFAULT_ADMIN_PRIMARY
+  const c = adminPrimary.value
   return {
     '--primary':        c,
     '--primary-dark':   `color-mix(in srgb, ${c}, #000 16%)`,
@@ -70,7 +67,7 @@ export const adminBrandVars = computed(() => {
 /** Inline style for a logo SQUARE (sidebar/auth) so its gradient follows the
  *  dashboard colour — always concrete for the same isolation reason as above. */
 export const adminLogoSquareStyle = computed(() => {
-  const c = adminBrand.value.primary || DEFAULT_ADMIN_PRIMARY
+  const c = adminPrimary.value
   return { background: `linear-gradient(135deg, color-mix(in srgb, ${c}, #fff 18%), ${c})` }
 })
 

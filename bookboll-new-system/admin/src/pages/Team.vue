@@ -9,6 +9,7 @@ import BusinessContact from '../components/BusinessContact.vue'
 import BusinessPhoneInput from '../components/BusinessPhoneInput.vue'
 import { businessContactLinks, normalizeBusinessPhone } from '../lib/businessPhone.js'
 import BusinessInvite from '../components/BusinessInvite.vue'
+import PlatformStaffList from '../components/PlatformStaffList.vue'
 import BusinessTeamCard from '../components/BusinessTeamCard.vue'
 import { brandPreviewUrl, wildcardDnsAvailable } from '../lib/brand.js'
 import BusinessAssignment from '../components/BusinessAssignment.vue'
@@ -145,7 +146,7 @@ const teamView = computed(() => route?.path === '/team/platform' ? 'platform' : 
 const businessReview = ref(false)
 const securityAccount = ref(null), planBusiness = ref(null), feeBusiness = ref(null)
 const directoryStatus = ref(''), directoryRole = ref(''), directoryLogin = ref('')
-const platformRoleIcons={super_admin:Crown,admin:ShieldCheck,platform_staff:Users,platform_viewer:Eye,data_room:BarChart3}
+const platformRoleIcons={all:UsersRound,country_admin:MapPin,super_admin:Crown,admin:ShieldCheck,platform_staff:Users,platform_viewer:Eye,data_room:BarChart3}
 const loadError = ref(''), loadingDirectory = ref(true)
 const businessQuickFilter = ref('all'), businessSort = ref('name')
 const directoryRoles = computed(() => teamView.value === 'platform' ? [...new Set([...PLATFORM_ROLES, ...platformTeam.value.map(u => u.role)])] : PROVIDER_ROLES)
@@ -851,17 +852,57 @@ function toggleBusiness(id) {
 }
 
 // Matching people are shown on demand. Typing never opens every team panel.
-const filteredPlatformTeam = computed(() => {
+const staffSort = ref('active')
+const staffVenueMap = computed(() => new Map(locations.value.map(v => [String(v.id), v])))
+function staffAccess(u) {
+  // The API resolves overlapping country, city, business and venue assignments.
+  // A null venue list is unrestricted. An empty array has no matching venues.
+  if (u.allowed_venue_ids === null || u.role === 'super_admin') return {label:'All locations', global:true}
+  if (!Array.isArray(u.allowed_venue_ids)) return {label:'Scope unavailable', venues:[]}
+  const ids = u.allowed_venue_ids
+  const venues = ids.map(id => staffVenueMap.value.get(String(id))).filter(Boolean)
+  if (!ids.length) return {label:'No matching venues', venues}
+  const place = (list, field) => list.find(item => String(item.id) === String(field))?.name
+  let label = ids.length === 1 ? venues[0]?.name : ''
+  if (!label && !u.assigned_location_ids?.length) {
+    if (u.assigned_business_ids?.length === 1) label = place(businesses.value, u.assigned_business_ids[0])
+    else if (!u.assigned_business_ids?.length && u.assigned_city_ids?.length === 1) label = place(cities.value, u.assigned_city_ids[0])
+    else if (!u.assigned_business_ids?.length && !u.assigned_city_ids?.length && u.assigned_country_ids?.length === 1) label = countryName(u.assigned_country_ids[0])
+  }
+  const count = ids.length + (ids.length === 1 ? ' venue' : ' venues')
+  return {label:label || count, detail:label && ids.length > 1 ? count : '', venues}
+}
+const scopedStaff = computed(() => platformTeam.value.map(u => ({...u, access:staffAccess(u)})))
+const staffMatches = computed(() => {
   const q = search.value.trim().toLowerCase()
-  return platformTeam.value.filter(u =>
-    accountMatch(u) && memberGeoMatch(u) && (!q ||
-      (u.full_name || '').toLowerCase().includes(q) ||
-      (u.email || '').toLowerCase().includes(q) ||
-      roleLabel(u.role).toLowerCase().includes(q))
-  )
+  const matches = (values, id) => !values.length || values.some(value => String(value) === String(id))
+  return scopedStaff.value.filter(u => {
+    if (directoryStatus.value && u.status !== directoryStatus.value) return false
+    if (directoryLogin.value && (directoryLogin.value === 'never') === !!u.last_login) return false
+    if (filterCountry.value.length || filterCity.value.length) {
+      const venues = u.access.global ? locations.value : u.access.venues
+      if (!venues.some(v => matches(filterCountry.value, v.country_id) && matches(filterCity.value, v.city_id))) return false
+    }
+    return !q || [u.full_name, u.email, roleLabel(u.role), u.access.label, ...(u.access.venues || []).map(v => v.name)]
+      .some(value => value?.toLowerCase().includes(q))
+  })
 })
-
-const { page: platformPage, perPage: platformPerPage, totalPages: platformTotalPages, paginated: paginatedPlatform, visiblePages: platformVisiblePages, goTo: platformGoTo } = usePagination(filteredPlatformTeam)
+const staffTabs = computed(() => ['', ...directoryRoles.value].map(role => ({
+  role, label:role ? roleLabel(role) : 'All accounts',
+  count:staffMatches.value.filter(u => !role || u.role === role).length,
+})))
+const filteredPlatformTeam = computed(() => {
+  const stamp = value => Date.parse(value) || 0
+  return staffMatches.value.filter(u => !directoryRole.value || u.role === directoryRole.value).sort((a,b) => {
+    const byName = (a.full_name || '').localeCompare(b.full_name || '', undefined, {numeric:true})
+    if (staffSort.value === 'recent') return stamp(b.last_login) - stamp(a.last_login) || byName
+    if (staffSort.value === 'newest') return stamp(b.created_at) - stamp(a.created_at) || byName
+    if (staffSort.value === 'active') return Number(b.status==='active') - Number(a.status==='active') || byName
+    return byName
+  })
+})
+const { page: platformPage, perPage: platformPerPage, totalPages: platformTotalPages, paginated: paginatedPlatform, visiblePages: platformVisiblePages, goTo: platformGoTo } = usePagination(filteredPlatformTeam,
+  [search, staffSort, filterCountry, filterCity, directoryRole, directoryStatus, directoryLogin])
 
 function matchesBusinessLocation(provider) {
   const inSelection = (ids, id) => !ids.length || ids.some(item => String(item) === String(id))
@@ -945,7 +986,6 @@ watch(
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const roleLabel  = (r) => roleLabelFn(r)
-const roleBadge  = (r) => ({ super_admin: 'badge-error', country_admin: 'badge-warning', provider_admin: 'badge-info', facility_admin: 'badge-info', senior_employee: 'badge-warning', junior_employee: 'badge-neutral', guard: 'badge-neutral' }[r] || 'badge-neutral')
 const roleInfo   = (r) => TEAM_ROLES.find(x => x.value === r) || { label: r, color: '#64748b', bg: '#f8fafc' }
 const locName    = (id) => locations.value.find(l => l.id === id)?.name || '—'
 // Human summary of a user's location scope (assigned_location_ids; empty = all).
@@ -956,35 +996,12 @@ function scopeSummary(u) {
 }
 
 const countryName = (id) => countries.value.find(c => String(c.id) === String(id))?.name
-const ownerTag   = (id) => { const o = allUsers.value.find(u => u.id === id); return o?.username ? `@${o.username}` : o?.full_name || '—' }
-
-// What this person can actually reach, in the order the server resolves it
-// (App\Support\AccessScope). Venue pins come FIRST: they are the narrowest and
-// most specific answer, and reading past them reported "Global" for someone
-// restricted to a single venue.
 const GLOBAL_ROLES = ['super_admin', 'admin']
 function refundAccessText(role, business) {
   if (business) return 'For refunds, contact the customer and arrange repayment offline. Only Bookboll can issue wallet credit or a card refund.'
   return GLOBAL_ROLES.includes(role)
     ? 'Stripe refunds require permission and are available only from Customer Wallets, within the assigned scope.'
     : role === 'platform_staff' ? 'Can issue Bookboll credit refunds. Stripe refunds are never available to Platform Staff.' : 'Read-only access. Refunds are not available.'
-}
-function scopeText(u) {
-  if (u.role === 'super_admin' || u.platform_scope_all) return 'Entire platform'
-  if (u.role === 'provider_admin') return u.username ? `@${u.username}` : '—'
-
-  const pins = u.assigned_location_ids || []
-  if (pins.length === 1) return locName(pins[0])
-  if (pins.length > 1) return `${pins.length} venues`
-
-  if (u.location_id) return locName(u.location_id)
-  if (u.owner_user_id) return ownerTag(u.owner_user_id)
-  if (u.assigned_country_ids?.length) return u.assigned_country_ids.map(countryName).filter(Boolean).join(', ') || `${u.assigned_country_ids.length} countries`
-  if (u.assigned_city_ids?.length) return `${u.assigned_city_ids.length} cities`
-  if (u.assigned_business_ids?.length) return `${u.assigned_business_ids.length} businesses`
-  if (!PLATFORM_ROLES.includes(u.role) && u.country_id) return countryName(u.country_id)
-
-  return PLATFORM_ROLES.includes(u.role) ? 'All locations' : 'No access'
 }
 
 const statusBadge = (s) => ({ approved: 'badge-success', active: 'badge-success', pending: 'badge-warning', rejected: 'badge-error', suspended: 'badge-error' }[s] || 'badge-neutral')
@@ -1013,32 +1030,37 @@ function avatarColor(id) {
 </script>
 
 <template>
-  <div class="page admin-workspace team-workspace" :class="{'provider-directory': isPlatformSide && teamView === 'businesses'}">
+  <div class="page admin-workspace team-workspace" :class="{'team-directory':isPlatformSide}">
 
     <!-- ── PLATFORM VIEW (Super / Country Admin / Platform Staff) ──────── -->
     <template v-if="isPlatformSide">
-      <header class="directory-header" :class="{'page-header': teamView==='platform'}">
+      <header class="directory-header">
         <div>
-          <h1 class="page-title">{{ teamView === 'platform' ? 'Platform team' : 'Provider businesses' }}</h1>
-          <p v-if="teamView === 'platform'" class="page-subtitle">Manage Bookboll staff accounts, roles and access.</p>
+          <h1 class="page-title">{{ teamView === 'platform' ? 'Platform staff' : 'Provider businesses' }}</h1>
         </div>
         <div class="workspace-actions">
-          <button v-if="teamView==='businesses'" class="role-help" :aria-expanded="showGuide" aria-controls="role-guide" @click="showGuide=!showGuide"><ShieldCheck :size="16"/>Roles &amp; access</button>
-          <button class="btn btn-secondary refresh-directory" aria-label="Refresh" title="Refresh" :disabled="loadingDirectory" @click="load"><RefreshCw :size="16" /><span v-if="teamView==='platform'">Refresh</span></button>
-          <button v-if="teamView === 'platform' && globalTeamAdmin" class="btn btn-primary" @click="openAdminNew"><Plus :size="16" />Add platform account</button>
+          <button class="role-help" :aria-expanded="showGuide" aria-controls="role-guide" @click="showGuide=!showGuide"><ShieldCheck :size="16"/>Roles &amp; access</button>
+          <button class="btn btn-secondary refresh-directory" aria-label="Refresh" title="Refresh" :disabled="loadingDirectory" @click="load"><RefreshCw :size="16" /></button>
+          <button v-if="teamView === 'platform' && globalTeamAdmin" class="btn btn-primary" @click="openAdminNew"><Plus :size="16" />Add staff</button>
           <button v-if="teamView === 'businesses' && isSuperAdmin" class="btn btn-primary" @click="openBusinessNew"><Plus :size="16" />Add business</button>
         </div>
       </header>
       <p v-if="loadError" class="form-error" role="alert">{{ loadError }} <button class="btn btn-sm btn-secondary" @click="load">Retry</button></p>
-      <div v-if="teamView==='platform'" class="platform-role-filters" aria-label="Filter by platform role"><button :aria-pressed="!directoryRole" @click="directoryRole=''" class="platform-role-filter"><UsersRound :size="19"/><span>All accounts</span><b>{{platformTeam.length}}</b></button><button v-for="r in PLATFORM_ROLES" :key="r" class="platform-role-filter" :aria-pressed="directoryRole===r" @click="directoryRole=directoryRole===r?'':r"><component :is="platformRoleIcons[r]||Shield" :size="19"/><span>{{roleLabel(r)}}</span><b>{{platformTeam.filter(u=>u.role===r).length}}</b></button></div>
-      <details v-show="teamView==='platform' || showGuide" id="role-guide" class="team-role-guide" :open="showGuide"><summary v-if="teamView==='platform'"><Shield :size="16"/>Understand roles &amp; access</summary>
+      <section v-show="showGuide" id="role-guide" class="team-role-guide">
         <p>{{ teamView === 'platform' ? 'Platform accounts work for Bookboll. Country and venue assignments limit where they work.' : 'Business roles only work within their assigned business and venues. They never gain platform access.' }}</p>
         <dl v-if="teamView === 'platform'"><dt>Superadmin</dt><dd>Full platform control, account security and complimentary plans.</dd><dt>Platform Admin</dt><dd>Manages operations and lower roles within assigned scope. Cannot manage Admins or Superadmins. Stripe refunds are restricted to Customer wallets.</dd><dt>Viewer</dt><dd>Read-only operational records within assigned scope. No exports.</dd><dt>Data Room</dt><dd>Aggregate analytics only. No customer records or exports.</dd><dt>Platform staff</dt><dd>Day-to-day operations with assigned venues and permissions.</dd></dl>
         <dl v-else><dt>Owner</dt><dd>Runs the business and its team. A business can have several owners. At least one owner must stay active.</dd><dt>Manager / Supervisor</dt><dd>Manage operations within assigned venues; use Edit access to inspect exact permissions.</dd><dt>Staff / Viewer</dt><dd>Staff handle bookings and collections. Viewers can view permitted records.</dd></dl>
         <p>Use Edit access for venue assignments and advanced permissions. Deactivate an account to stop sign-in without deleting its history.</p>
         <p v-if="teamView === 'businesses'">Businesses arrange refunds directly with customers offline.</p>
-      </details>
-      <div v-if="teamView==='businesses'" class="business-tabs" role="group" aria-label="Business attention filters">
+      </section>
+      <div v-if="teamView==='platform'" class="business-tabs staff-tabs" role="group" aria-label="Filter by platform role">
+        <button v-for="tab in staffTabs" :key="tab.role" :class="tab.role" :aria-pressed="directoryRole===tab.role"
+          @click="directoryRole=directoryRole===tab.role?'':tab.role">
+          <component :is="platformRoleIcons[tab.role || 'all'] || Shield" :size="16" aria-hidden="true" />
+          {{ tab.label }} <b>{{ loadingDirectory ? '…' : tab.count }}</b>
+        </button>
+      </div>
+      <div v-else class="business-tabs" role="group" aria-label="Business attention filters">
         <button v-for="tab in businessTabs" :key="tab.key" :class="tab.key" :aria-pressed="businessQuickFilter===tab.key"
           @click="businessQuickFilter=tab.key">
           <component :is="tab.icon" :size="16" aria-hidden="true" />{{ tab.label }} <b>{{ loadingDirectory ? '…' : tab.count }}</b>
@@ -1051,12 +1073,18 @@ function avatarColor(id) {
         v-model:city="filterCity"
         :countries="countries"
         :cities="cities"
-        :extra-count="(filterState ? 1 : 0) + (filterBizTypes.length ? 1 : 0) + (filterPlan ? 1 : 0) + (directoryStatus ? 1 : 0) + (directoryRole ? 1 : 0) + (directoryLogin ? 1 : 0)"
-        :search-placeholder="teamView === 'platform' ? 'Search name, email or role…' : 'Business, city or contact…'"
+        :extra-count="(filterState ? 1 : 0) + (filterBizTypes.length ? 1 : 0) + (filterPlan ? 1 : 0) + (directoryStatus ? 1 : 0) + (teamView==='businesses' && directoryRole ? 1 : 0) + (directoryLogin ? 1 : 0)"
+        :search-placeholder="teamView === 'platform' ? 'Name, email, role or venue…' : 'Business, city or contact…'"
         @clear="filterState=''; businessQuickFilter = 'all'; filterBizTypes = []; filterPlan = ''; directoryStatus = ''; directoryRole = ''; directoryLogin = ''"
       >
-        <template v-if="teamView==='businesses'" #actions>
-          <label class="directory-sort"><ArrowDownWideNarrow :size="16" aria-hidden="true" />
+        <template #actions>
+          <label v-if="teamView==='platform'" class="directory-sort"><ArrowDownWideNarrow :size="16" aria-hidden="true"/>
+            <select v-model="staffSort" aria-label="Sort staff">
+              <option value="active">Active first</option><option value="name">Name A–Z</option>
+              <option value="recent">Last sign-in</option><option value="newest">Newest first</option>
+            </select>
+          </label>
+          <label v-else class="directory-sort"><ArrowDownWideNarrow :size="16" aria-hidden="true" />
             <select v-model="businessSort" aria-label="Sort businesses">
               <option value="name">Name A–Z</option><option value="newest">Newest first</option><option value="listings">Most listings</option>
             </select>
@@ -1070,8 +1098,8 @@ function avatarColor(id) {
               <option value="suspended">Suspended</option><option value="rejected">Not approved</option>
             </select>
           </div>
-          <div class="lf-field"><label for="account-state">Account status</label><select id="account-state" v-model="directoryStatus" class="lf-select"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="blocked">Blocked</option></select></div>
-          <div class="lf-field"><label for="directory-role">Role</label><select id="directory-role" v-model="directoryRole" class="lf-select"><option value="">All roles</option><option v-for="r in directoryRoles" :key="r" :value="r">{{ roleLabel(r) }}</option></select></div>
+          <div class="lf-field"><label for="account-state">Account status</label><select id="account-state" v-model="directoryStatus" class="lf-select"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="blocked">Blocked</option><option v-if="teamView==='platform'" value="pending">Pending</option></select></div>
+          <div v-if="teamView==='businesses'" class="lf-field"><label for="directory-role">Role</label><select id="directory-role" v-model="directoryRole" class="lf-select"><option value="">All roles</option><option v-for="r in directoryRoles" :key="r" :value="r">{{ roleLabel(r) }}</option></select></div>
           <div class="lf-field"><label for="sign-in-filter">Sign-in activity</label><select id="sign-in-filter" v-model="directoryLogin" class="lf-select"><option value="">Everyone</option><option value="never">Never signed in</option><option value="used">Has signed in</option></select></div>
           <div v-if="teamView==='businesses'" class="lf-field"><label>Business type</label>
             <MultiSelect v-model="filterBizTypes" :options="bizTypeOptions" placeholder="All types" />
@@ -1088,36 +1116,20 @@ function avatarColor(id) {
 
 
       <!-- ── Platform Team ───────────────────────────────────────────── -->
-      <div v-if="teamView === 'platform'" class="section-block">
-        <p class="directory-results" role="status">{{ loadingDirectory ? 'Loading platform accounts…' : filteredPlatformTeam.length + ' of ' + platformTeam.length + ' accounts' }}</p>
-        <div class="card" style="padding:0;overflow:hidden;">
-          <div class="table-wrap">
-            <table class="platform-directory">
-              <thead>
-                <tr><th>Account</th><th>Role</th><th>Scope</th><th>Status</th><th>Last Login</th><th></th></tr>
-              </thead>
-              <tbody>
-                <tr v-for="u in paginatedPlatform" :key="u.id">
-                  <td>
-                    <div class="cell-main">
-                      <div class="avatar-sm" :style="`background:${avatarColor(u.id)}`">{{ avatarInitials(u.full_name) }}</div>
-                      <div class="account-identity"><strong>{{ u.full_name }}</strong><small>{{ u.email }}</small></div>
-                    </div>
-                  </td>
-                  <td data-label="Role"><span class="badge platform-role-badge" :class="roleBadge(u.role)"><component :is="platformRoleIcons[u.role]||Shield" :size="14" />{{ roleLabel(u.role) }}</span></td>
-                  <td data-label="Scope" style="color:var(--text-muted);">{{ scopeText(u) }}</td>
-                  <td data-label="Status"><span class="badge" :class="u.status==='active'?'badge-success':'badge-neutral'">{{ u.status }}</span></td>
-                  <td data-label="Last login" style="color:var(--text-muted);">{{ timeAgo(u.last_login) }}</td>
-                  <td><div v-if="mayEditAccount(u)" class="row-actions"><button class="btn btn-sm btn-secondary" @click="openAdminEdit(u)"><Edit2 :size="14" />Edit access</button><button v-if="isSuperAdmin && String(u.id)!==String(currentUser?.id)" class="btn btn-sm btn-secondary" @click="securityAccount=u"><KeyRound :size="14" />Account security</button><button v-if="String(u.id)!==String(currentUser?.id)" class="btn-icon danger" :aria-label="'Delete account for ' + u.full_name" @click="removeAdmin(u)"><Trash2 :size="15" /></button></div></td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+      <section v-if="teamView === 'platform'" class="section-block" :aria-busy="loadingDirectory">
+        <p class="directory-results" role="status" :class="{'count-only': filteredPlatformTeam.length === platformTeam.length}">
+          {{ loadingDirectory ? 'Loading platform accounts…' : filteredPlatformTeam.length + ' of ' + platformTeam.length + ' accounts' }}
+        </p>
+        <div v-if="loadingDirectory && !platformTeam.length" class="directory-loading"><RefreshCw :size="20"/> Loading staff…</div>
+        <div v-else-if="!filteredPlatformTeam.length && !loadError" class="workspace-empty">
+          <strong>No staff match these filters.</strong>
+          <button class="btn btn-secondary" @click="clearBusinessFilters">Clear filters</button>
         </div>
-      </div>
-
-      <PaginationBar v-if="teamView === 'platform' && filteredPlatformTeam.length" :page="platformPage" :per-page="platformPerPage" :total="filteredPlatformTeam.length" :total-pages="platformTotalPages" :visible-pages="platformVisiblePages" @goTo="platformGoTo" @update:perPage="platformPerPage = $event" />
-      <div v-if="teamView === 'platform' && !filteredPlatformTeam.length && !loadingDirectory && !loadError" class="workspace-empty">No team members match your search.</div>
+        <PlatformStaffList v-else-if="paginatedPlatform.length" :accounts="paginatedPlatform" :icons="platformRoleIcons"
+          :actor-id="currentUser?.id" :superadmin="isSuperAdmin" :can-edit="mayEditAccount" :assignable-roles="assignableRoles"
+          @edit="openAdminEdit" @security="securityAccount=$event" @remove="removeAdmin"/>
+        <PaginationBar v-if="filteredPlatformTeam.length" :page="platformPage" :per-page="platformPerPage" :total="filteredPlatformTeam.length" :total-pages="platformTotalPages" :visible-pages="platformVisiblePages" @goTo="platformGoTo" @update:perPage="platformPerPage = $event" />
+      </section>
       <!-- Provider business directory -->
       <section v-if="teamView === 'businesses'" class="section-block" :aria-busy="loadingDirectory">
         <p class="directory-results" role="status" :class="{'count-only': filteredProviderGroups.length === providerGroups.length}">
@@ -1392,19 +1404,19 @@ function avatarColor(id) {
 </template>
 
 <style scoped>
-.provider-directory {
+.team-directory {
   container: directory / inline-size;
   --dir-grid: minmax(180px,2.4fr) minmax(112px,1.25fr) minmax(70px,.8fr) minmax(72px,.8fr) minmax(96px,1fr) 111px 205px;
 }
-.provider-directory .directory-header { border:0; margin:0 0 14px; padding:0; gap:12px; }
-.provider-directory .directory-header h1 { margin:0; }
-.provider-directory .role-help {
+.team-directory .directory-header { border:0; margin:0 0 14px; padding:0; gap:12px; }
+.team-directory .directory-header h1 { margin:0; }
+.team-directory .role-help {
   display:flex; align-items:center; gap:7px; padding:8px; border:0; border-radius:8px;
   font-size:13px; font-weight:550; color:var(--text-secondary); background:transparent; cursor:pointer;
 }
-.provider-directory .role-help:hover,.provider-directory .role-help[aria-expanded=true] { color:var(--primary-ink); background:var(--primary-soft); }
-.provider-directory .refresh-directory { padding:0; width:42px; min-height:42px; flex:none; }
-.provider-directory .team-role-guide { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:16px; }
+.team-directory .role-help:hover,.team-directory .role-help[aria-expanded=true] { color:var(--primary-ink); background:var(--primary-soft); }
+.team-directory .refresh-directory { padding:0; width:42px; min-height:42px; flex:none; }
+.team-directory .team-role-guide { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:16px; }
 .business-tabs { display:flex; gap:24px; border-bottom:1px solid var(--border); margin-bottom:18px; }
 .business-tabs button {
   display:flex; align-items:center; gap:8px; cursor:pointer; white-space:nowrap;
@@ -1417,13 +1429,13 @@ function avatarColor(id) {
 .business-tabs b { font-size:11px; background:var(--surface-hover); border-radius:6px; padding:2px 6px; }
 .business-tabs button[aria-pressed=true],.business-tabs button:hover { color:var(--primary-ink); border-color:currentColor; }
 .business-tabs button[aria-pressed=true] b { background:var(--primary-soft); }
-.provider-directory :deep(.lf-search),.provider-directory :deep(.lf-search input) { width:100%; max-width:none; }
-.admin-workspace.provider-directory :deep(.lf-search-wrap) { flex:1; min-width:0; max-width:none; }
-.provider-directory :deep(.lf-spacer) { display:none; }
-.provider-directory :deep(.lf-search input),.provider-directory :deep(.lf-toggle),.provider-directory .directory-sort select { height:42px; border-radius:9px; }
-.provider-directory .directory-sort { position:relative; }
-.provider-directory .directory-sort svg { position:absolute; inset-inline-start:12px; pointer-events:none; }
-.provider-directory .directory-sort select { padding-inline-start:36px; font-size:13px; }
+.team-directory :deep(.lf-search),.team-directory :deep(.lf-search input) { width:100%; max-width:none; }
+.admin-workspace.team-directory :deep(.lf-search-wrap) { flex:1; min-width:0; max-width:none; }
+.team-directory :deep(.lf-spacer) { display:none; }
+.team-directory :deep(.lf-search input),.team-directory :deep(.lf-toggle),.team-directory .directory-sort select { height:42px; border-radius:9px; }
+.team-directory .directory-sort { position:relative; }
+.team-directory .directory-sort svg { position:absolute; inset-inline-start:12px; pointer-events:none; }
+.team-directory .directory-sort select { padding-inline-start:36px; font-size:13px; }
 .count-only { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
 .business-list { background:var(--surface); border:1px solid var(--border); border-radius:14px; }
 .business-columns,.business-list :deep(.business-summary) {
@@ -1444,19 +1456,19 @@ function avatarColor(id) {
   }
 }
 @container directory (max-width:705px) {
-  .provider-directory .directory-header { flex-direction:column; align-items:stretch; }
-  .provider-directory .workspace-actions { width:100%; gap:8px; }
-  .provider-directory .role-help { font-size:12px; }
-  .provider-directory .workspace-actions .btn-primary { padding-inline:12px; }
-  .provider-directory .workspace-actions .role-help { margin-inline-end:auto; padding-inline:0; }
-  .provider-directory .workspace-actions .btn-primary { flex:none; }
+  .team-directory .directory-header { flex-direction:column; align-items:stretch; }
+  .team-directory .workspace-actions { width:100%; gap:8px; }
+  .team-directory .role-help { font-size:12px; }
+  .team-directory .workspace-actions .btn-primary { padding-inline:12px; }
+  .team-directory .workspace-actions .role-help { margin-inline-end:auto; padding-inline:0; }
+  .team-directory .workspace-actions .btn-primary { flex:none; }
   .business-tabs { display:grid; grid-template-columns:1fr 1fr; gap:6px; border:0; margin:0 0 14px; }
   .business-tabs button { font-size:12px; gap:6px; padding:10px; background:var(--surface); border:1px solid var(--border); border-radius:8px; margin:0; }
   .business-tabs button[aria-pressed=true] { background:var(--primary-soft); border-color:var(--primary-border); }
   .business-tabs b { margin-inline-start:auto; }
-  .provider-directory :deep(.lf-bar) { display:grid; grid-template-columns:auto 1fr; gap:8px; }
-  .provider-directory :deep(.lf-search-wrap) { grid-column:1/-1; }
-  .provider-directory .directory-sort select { width:100%; }
+  .team-directory :deep(.lf-bar) { display:grid; grid-template-columns:auto 1fr; gap:8px; }
+  .team-directory :deep(.lf-search-wrap) { grid-column:1/-1; }
+  .team-directory .directory-sort select { width:100%; }
   .business-list :deep(.business-summary) {
     padding:15px; grid-template-columns:1fr 1fr auto; gap:12px 6px;
     grid-template-areas:"name name status" "location location location" "listings team joined" "actions actions actions";
@@ -1467,26 +1479,28 @@ function avatarColor(id) {
   .business-tabs button svg { width:14px; }
 }
 @container directory (max-width:320px) {
-  .business-tabs button svg,.provider-directory .role-help svg { display:none; }
-  .provider-directory .workspace-actions .btn-primary { font-size:13px; padding-inline:9px; }
+  .business-tabs button svg,.team-directory .role-help svg { display:none; }
+  .team-directory .workspace-actions .btn-primary { font-size:13px; padding-inline:9px; }
   .business-list :deep(.business-summary) { padding:12px; }
 }
 .provider-role-filters button{display:flex;align-items:center;gap:8px;min-height:46px}.provider-guide{margin:0 0 20px;border:1px solid var(--border);border-radius:12px;padding:12px 16px;background:var(--surface)}.provider-guide summary{cursor:pointer}.provider-guide summary svg:last-child{margin-left:auto}.provider-guide>p{font-size:12px;color:var(--text-muted);line-height:1.6}.provider-guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:18px;padding:18px 0 6px}.provider-guide-grid>div{display:grid;grid-template-columns:24px 1fr;gap:8px;align-items:center;font-size:13px}.provider-guide-grid svg{color:var(--primary-ink)}.provider-guide-grid p{grid-column:1/-1;font-size:12px;line-height:1.5;margin:0;color:var(--text-muted)}.provider-custom{font-size:11px;color:#6952aa;background:#f0ebfc;border-radius:5px;padding:4px 6px}.team-card .team-card-menu .btn-icon:first-child{width:auto;display:inline-flex;gap:6px;padding:8px;color:var(--primary-ink);font-size:12px;min-height:44px}.team-card .team-card-menu .btn-icon.danger{min-width:44px;min-height:44px}.team-card .team-card-header{flex-wrap:wrap}.team-card .team-card-info{min-width:0}.team-card .team-email{overflow-wrap:anywhere}.team-card .team-card-menu{margin-left:auto}.team-card .team-meta{align-items:flex-start;line-height:1.6}.team-card .team-meta svg{flex-shrink:0;margin-top:3px}@media(max-width:600px){.team-grid{grid-template-columns:minmax(0,1fr)!important}.team-card .team-card-menu{width:100%;justify-content:flex-end}.provider-guide-grid{grid-template-columns:1fr}.team-card .team-card-body{flex-wrap:wrap}}
 
-.platform-role-filters{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 14px;margin-bottom:4px;scrollbar-width:thin}.platform-role-filter{display:flex;align-items:center;gap:9px;flex-shrink:0;min-height:48px;padding:10px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text-muted);cursor:pointer;font:inherit;font-size:13px}.platform-role-filter b{font-size:12px;background:var(--bg);border-radius:5px;padding:2px 6px;color:var(--text)}.platform-role-filter[aria-pressed=true]{border-color:#245fe5;color:var(--primary-ink,#245fe5);background:color-mix(in srgb,var(--surface) 94%,#245fe5);font-weight:700}.platform-role-filter:focus-visible{outline:2px solid #245fe5;outline-offset:2px}.platform-role-badge{gap:6px;padding:6px 9px;font-size:12px}.team-role-guide summary{display:flex;align-items:center;gap:8px;min-height:42px}.team-role-guide dl{line-height:1.6}.platform-directory .row-actions{flex-wrap:wrap}.platform-directory .account-identity small{overflow-wrap:anywhere}.platform-directory .btn{min-height:38px}@media(max-width:650px){.platform-directory .row-actions .btn{min-height:44px}.platform-role-filter{padding:10px 12px}.platform-directory td[data-label=Scope]{line-height:1.6}}
+.staff-tabs { gap:clamp(12px,2cqi,28px); flex-wrap:wrap; }
+.staff-tabs .super_admin svg { color:var(--purple-ink); }
+.staff-tabs .platform_staff svg { color:var(--positive-ink); }
+.staff-tabs .admin svg { color:var(--info-ink); }
+.staff-tabs .data_room svg { color:var(--warning-ink); }
+@container directory (min-width:706px) and (max-width:975px) {
+  .staff-tabs { display:grid; grid-template-columns:repeat(3,1fr); gap:4px 16px; }
+  .staff-tabs button { padding:9px 8px; }
+  .staff-tabs b { margin-inline-start:auto; }
+}
+@container directory (max-width:705px) {
+  .staff-tabs { gap:6px; }
+}
 .directory-header { display:flex; flex-wrap:wrap; gap:16px; align-items:center; justify-content:space-between; }
 .directory-header p { margin-bottom:0; }
-.account-identity { display:grid; gap:3px; min-width:0; overflow-wrap:anywhere; }
-.account-identity small { font-size:12px; color:var(--text-muted); }
 .refund-access { display:grid; gap:4px; padding:12px 14px; background:var(--surface-hover); border-left:3px solid var(--primary); font-size:13px; line-height:1.5; }
-@media(max-width:760px) {
-  .platform-directory, .platform-directory tbody, .platform-directory tr { display:block; width:100%; }
-  .platform-directory thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-  .platform-directory tr { padding:14px 16px; border-bottom:1px solid var(--border); box-sizing:border-box; }
-  .platform-directory td { display:flex; align-items:baseline; gap:12px; justify-content:space-between; border:0; padding:4px 0; white-space:normal; }
-  .platform-directory td[data-label]::before { content:attr(data-label); font-size:12px; color:var(--text-muted); }
-  .platform-directory td:last-child { margin-top:8px; }
-}
 .team-workspace .workspace-switcher{display:flex;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--border);margin-bottom:0}.team-workspace .workspace-switcher button{flex:0 1 auto;padding:12px 16px;gap:9px;border-radius:8px;border:1px solid transparent;background:transparent;box-shadow:none}.team-workspace .workspace-switcher button[aria-pressed="true"]{border-color:var(--primary-border);background:var(--primary-soft)}.team-workspace .workspace-switcher small{display:none}.team-workspace .workspace-switcher svg{width:17px;height:17px}.directory-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:16px 0}.directory-quick-filters{display:flex;gap:8px;flex-wrap:wrap}.directory-quick-filters button{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text-muted);padding:8px 11px;font-size:12px;cursor:pointer}.directory-quick-filters button[aria-pressed="true"]{color:var(--primary-ink);background:var(--primary-soft);border-color:var(--primary-border)}.directory-quick-filters b{font-size:11px;font-weight:600}.directory-sort{display:flex;align-items:center;gap:8px;color:var(--text-muted);font-size:12px}.directory-sort select{width:auto;padding:8px;min-height:34px}.directory-results{font-size:12px;color:var(--text-muted);margin:12px 0}.directory-loading{display:flex;align-items:center;justify-content:center;gap:12px;min-height:180px;color:var(--text-muted);font-size:14px}.provider-role-filters{margin:20px 0}.team-role-field{margin:18px 0 12px}.access-guidance{border-left:3px solid var(--primary);padding:8px 12px;background:var(--primary-soft)}.team-card-menu button:disabled{opacity:.35;cursor:not-allowed}.team-workspace button:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
 @media(max-width:650px){.team-workspace .workspace-switcher{gap:4px}.team-workspace .workspace-switcher button{padding:10px 8px;font-size:12px;min-width:0}.team-workspace .workspace-switcher strong{font-size:12px}.team-role-guide dl{grid-template-columns:1fr!important;gap:6px!important}.team-role-guide dd{margin-bottom:8px!important}.form-row{grid-template-columns:1fr!important}}
 .primary-owner-label{display:block;font-size:11px;color:var(--text-muted);margin-top:5px}

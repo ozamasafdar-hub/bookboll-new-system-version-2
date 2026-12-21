@@ -356,11 +356,11 @@ const initials = computed(() => {
   display: flex; flex-direction: column; align-items: center; gap: 4px;
   position: sticky; top: 0; height: 100vh; padding: 14px 0; z-index: 30; overflow-y: auto; }
 .rail::-webkit-scrollbar { width: 0; }
-.rail-brand { width: 46px; height: 46px; border-radius: 13px; background: linear-gradient(135deg, var(--brand-accent, #14b8a6), var(--brand, #0f766e)); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 15px; text-decoration: none; margin-bottom: 12px; flex-shrink: 0; overflow: hidden; }
+.rail-brand { width: 46px; height: 46px; border-radius: 13px; background: linear-gradient(135deg, var(--brand-accent, #4c7fef), var(--brand, #2563eb)); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 15px; text-decoration: none; margin-bottom: 12px; flex-shrink: 0; overflow: hidden; }
 /* ── Account menu (top-right) ─────────────────────────────────────────── */
 .acct { position: relative; }
 .acct-btn { display: inline-flex; align-items: center; gap: 8px; padding: 5px 8px 5px 5px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface, #ffffff); cursor: pointer; max-width: 220px; }
-.acct-btn:hover, .acct-btn.open { border-color: var(--brand-accent, #14b8a6); }
+.acct-btn:hover, .acct-btn.open { border-color: var(--brand-accent, #4c7fef); }
 .acct-avatar { width: 30px; height: 30px; border-radius: 50%; background: linear-gradient(135deg, #f59e0b, #d97706); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px; flex-shrink: 0; }
 .acct-name { font-size: 13.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .acct-chev { color: var(--text-light, #94a3b8); flex-shrink: 0; transition: transform .15s; }
@@ -376,7 +376,7 @@ const initials = computed(() => {
 /* ── Mobile drawer (full grouped list) ────────────────────────────────── */
 .drawer { display: none; }
 .brand { display: flex; align-items: center; gap: 12px; padding: 18px 20px; border-bottom: 1px solid var(--border); }
-.brand-mark { width: 38px; height: 38px; border-radius: 10px; background: linear-gradient(135deg, var(--brand-accent, #14b8a6), var(--brand, #0f766e)); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 15px; overflow: hidden; }
+.brand-mark { width: 38px; height: 38px; border-radius: 10px; background: linear-gradient(135deg, var(--brand-accent, #4c7fef), var(--brand, #2563eb)); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 15px; overflow: hidden; }
 .brand-text { flex: 1; min-width: 0; }
 .brand-name { color: var(--text, #0f172a); font-weight: 800; font-size: 16px; }
 .brand-sub { font-size: 11px; color: var(--text-light, #94a3b8); }
