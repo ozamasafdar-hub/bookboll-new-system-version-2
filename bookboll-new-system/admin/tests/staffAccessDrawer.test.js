@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import * as vue from 'vue'
 import * as permissions from '../src/lib/permissions.js'
 import * as businessPhone from '../src/lib/businessPhone.js'
 import { setupComponent } from './helpers/componentSetup.mjs'
@@ -27,6 +28,30 @@ test('validates name, email and optional phone before moving to scope', async t 
   await state.next()
   assert.equal(state.step.value, 1)
   assert.equal(state.attempted.value, false)
+})
+
+test('a teleported scope picker returns focus to the original field at either tab boundary', t => {
+  const noop = () => {}
+  const { state, stop } = setupComponent('MultiSelect', {}, {
+    vue: { ...vue, onMounted: noop, onUnmounted: noop },
+  })
+  t.after(stop)
+  const done = {}
+  let focusCount = 0
+  state.trigger.value = { focus: () => { focusCount++ } }
+  state.panel.value = { querySelector: () => done }
+  state.searchInput.value = {}
+  state.open.value = true
+  state.onPanelTab({ target: state.searchInput.value, shiftKey: false })
+  assert.equal(state.open.value, true)
+  for (const [target, shiftKey] of [[state.searchInput.value, true], [done, false]]) {
+    let prevented = false
+    state.open.value = true
+    state.onPanelTab({ target, shiftKey, preventDefault: () => { prevented = true } })
+    assert.ok(prevented)
+    assert.equal(state.open.value, false)
+  }
+  assert.equal(focusCount, 2)
 })
 
 test('fixed roles and contact-only edits skip uneditable steps and preserve access locks', async t => {

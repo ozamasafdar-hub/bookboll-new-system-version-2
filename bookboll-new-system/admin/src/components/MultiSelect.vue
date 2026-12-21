@@ -51,6 +51,16 @@ async function toggleOpen(event) {
   focusTarget?.focus({ preventScroll: true })
 }
 function close(focus = true) { open.value = false; if (focus) trigger.value?.focus({ preventScroll: true }) }
+// This panel is teleported outside the drawer. At either tab boundary,
+// return focus to its trigger so the next Tab stays in the original dialog.
+function onPanelTab(event) {
+  const atStart = event.target === searchInput.value || event.target === panel.value
+  const atEnd = event.target === panel.value?.querySelector('.ms-footer-actions button:last-child')
+  if (event.shiftKey ? atStart : atEnd) {
+    event.preventDefault()
+    close()
+  }
+}
 function toggle(value) {
   emit('update:modelValue', selected.value.includes(value) ? selected.value.filter(v => v !== value) : [...selected.value, value])
 }
@@ -86,7 +96,7 @@ onUnmounted(() => {
         here: Escape below, outside pointerdown/focusin above, and close()
         returning focus to the trigger.
       -->
-      <div v-if="open" :id="uid" ref="panel" role="group" tabindex="-1" :aria-label="placeholder" class="ms-dropdown" :style="[adminBrandVars, dropdownStyle]" @click.stop @mousedown.stop @keydown.esc.stop.prevent="close()">
+      <div v-if="open" :id="uid" ref="panel" data-picker-panel role="group" @keydown.tab="onPanelTab" tabindex="-1" :aria-label="placeholder" class="ms-dropdown" :style="[adminBrandVars, dropdownStyle]" @click.stop @mousedown.stop @keydown.esc.stop.prevent="close()">
         <div class="ms-search"><Search :size="16" /><input ref="searchInput" v-model="query" type="search" :aria-label="'Search ' + placeholder.toLowerCase()" placeholder="Search options…" /></div>
         <div class="ms-options">
           <label v-for="opt in matches" :key="opt.value" class="ms-option" :class="{ checked: selected.includes(opt.value) }"><input type="checkbox" :checked="selected.includes(opt.value)" @change="toggle(opt.value)" /><span>{{ opt.label }}</span></label>
