@@ -1,6 +1,6 @@
 <script setup>
 import { computed, inject, ref } from 'vue'
-import { ArrowUpRight, ChevronRight, Copy, ExternalLink, Globe2, Mail, MessageCircle, Pencil, Search, Share2, X } from 'lucide-vue-next'
+import { ArrowUpRight, Building2, ChevronRight, Copy, ExternalLink, Globe2, Link2, LockKeyhole, Mail, MessageCircle, Pencil, Search, Share2, X } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import { setupState } from '../lib/providerSetup.js'
 import { supportSession } from '../lib/businessSupport.js'
@@ -21,13 +21,18 @@ const editSite = computed(() => provider.value
   ? !!currentOwnerUserId.value && can(CAP.MANAGE_WEBSITE)
   : can(CAP.MANAGE_PLATFORM_WEBSITE))
 const live = computed(() => !provider.value || currentUser.value.brand_enabled === true)
+const domainLabel = computed(() => currentUser.value.brand_custom_domain
+  ? 'Manage domain' : 'Connect custom domain')
 const siteName = computed(() => provider.value ? currentUser.value.business_name || 'Your website' : 'Bookboll marketplace')
 const siteUrl = computed(() => {
   if (!provider.value) return appBaseUrl() + '/'
   const ownerId = currentOwnerUserId.value
   const user = currentUser.value
-  if (!live.value) return editSite.value ? brandPreviewById(ownerId) : ''
   const slug = user.brand_subdomain || user.username
+  if (!live.value) {
+    if (!editSite.value) return ''
+    return slug ? brandPreviewUrl(slug, {preview:true}) : brandPreviewById(ownerId)
+  }
   const customDomain = user.brand_domain_status === 'active' ? user.brand_custom_domain : ''
   if (!wildcardDnsAvailable()) return slug ? brandPreviewUrl(slug) : ''
   return slug || customDomain ? brandSiteUrl({ slug, ownerId, customDomain, published: true }) : ''
@@ -51,6 +56,7 @@ const query = ref('')
 const input = ref(null)
 const matches = ref(null)
 const catalog = computed(() => homeDirectory(groups.value, { provider: provider.value, editSite: editSite.value, can }))
+const shortcuts = computed(() => catalog.value.shortcuts)
 const results = computed(() => query.value.trim() ? matchFeatures(query.value, catalog.value.searchable) : null)
 function clear() { query.value = ''; input.value.focus() }
 function openFirst() { if (results.value?.length) router.push(results.value[0].to) }
@@ -80,21 +86,23 @@ function moveFocus(step) {
         <path d="m393 50 17-6m-28-7 9-15m8 44 14 3" stroke="#dbfb62" stroke-linecap="round" stroke-width="4"/>
       </svg>
       <h1>Welcome back, {{ firstName }}</h1>
-      <div class="address">
-        <Globe2 :size="16" aria-hidden="true"/>
-        <a v-if="siteUrl" :href="siteUrl" target="_blank" rel="noopener noreferrer" :title="siteUrl">
-          {{ live ? siteName : 'Preview website' }} <ExternalLink :size="14" />
+      <div v-if="siteUrl" class="address" role="group" :aria-label="siteName">
+        <a :href="siteUrl" target="_blank" rel="noopener noreferrer" :title="siteUrl">
+          <component :is="live ? Globe2 : LockKeyhole" :size="17" aria-hidden="true"/>
+          <span v-if="live" dir="ltr" translate="no">{{ siteUrl }}</span>
+          <span v-else>Private preview · {{ siteName }}</span>
+          <ExternalLink :size="15" aria-hidden="true" />
         </a>
-        <span v-else>{{ siteName }}</span>
-        <span v-if="!live" class="draft">Unpublished</span>
+        <div v-if="live" class="link-tools">
+          <button type="button" aria-label="Copy link" title="Copy link" @click="copyLink"><Copy :size="17" aria-hidden="true" /></button>
+          <button type="button" aria-label="Share" title="Share" @click="shareSite"><Share2 :size="17" aria-hidden="true" /></button>
+        </div>
       </div>
-      <div v-if="(live && siteUrl) || editSite" class="actions">
-        <template v-if="live && siteUrl">
-          <button type="button" @click="copyLink()"><Copy :size="16"/>Copy link</button>
-          <button type="button" @click="shareSite"><Share2 :size="16"/>Share</button>
-        </template>
-        <router-link v-if="editSite && can(CAP.MANAGE_LISTINGS) && !supportSession() && setupState(currentUser)" to="/setup"><ArrowUpRight :size="15"/>Resume setup</router-link>
-        <router-link v-if="editSite" to="/brand"><Pencil :size="15"/>{{ live ? 'Edit site' : 'Edit & publish' }}</router-link>
+      <div v-if="shortcuts.edit || shortcuts.listings" class="actions">
+        <router-link v-if="shortcuts.edit" :to="shortcuts.edit"><Pencil :size="16" aria-hidden="true" />Edit site</router-link>
+        <router-link v-if="shortcuts.listings" :to="shortcuts.listings"><Building2 :size="16" aria-hidden="true" />Manage listings</router-link>
+        <router-link v-if="shortcuts.domain" :to="shortcuts.domain"><Link2 :size="17" aria-hidden="true" />{{ domainLabel }}</router-link>
+        <router-link v-if="shortcuts.edit && shortcuts.listings && !supportSession() && setupState(currentUser)" to="/setup"><ArrowUpRight :size="16" aria-hidden="true" />Resume setup</router-link>
       </div>
     </header>
 
@@ -148,16 +156,39 @@ function moveFocus(step) {
 .court { position:absolute; z-index:-1; inset-inline-end:0; bottom:0; width:min(49%,520px); height:100%; pointer-events:none; }
 :dir(rtl) .court, :dir(rtl) .chevron { transform:scaleX(-1); }
 .welcome h1 { margin:0; font-size:clamp(23px,2.3vw,32px); font-weight:700; line-height:1.2; letter-spacing:-.03em; color:inherit; overflow-wrap:anywhere; max-width:62%; }
-.address, .address a, .actions, .actions > * { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.address { margin-top:8px; color:#e4efff; font-size:14px; max-width:62%; overflow-wrap:anywhere; }
-.address a { color:inherit; font-weight:550; min-height:26px; }
-.address a:hover { text-decoration:underline; text-underline-offset:4px; }
-.draft { font-size:12px; border-radius:6px; padding:3px 7px; background:#102979; }
-.actions { margin-top:19px; }
-.actions > * { color:white; font:inherit; font-weight:600; font-size:13px; background:#0f2f9b73; border:1px solid #ffffff52; border-radius:9px; padding:0 14px; min-height:39px; cursor:pointer; }
-.actions a { background:white; color:#133eae; }
-.actions button:hover { background:#0f318d; }
-.actions a:hover { background:#e9f0ff; }
+.address,.address a,.link-tools,.actions,.actions a { display:flex; align-items:center }
+.address {
+  margin-top:16px; width:fit-content; max-width:min(74%, 670px); padding:3px;
+  background:#09257566; border:1px solid #ffffff57; border-radius:12px; color:#fff;
+}
+.address a {
+  min-width:0; min-height:40px; padding:6px 12px; gap:10px; border-radius:9px;
+  color:inherit; font-size:14px; font-weight:500; line-height:1.45; text-decoration:none;
+}
+.address a span { overflow-wrap:anywhere; user-select:text }
+.address svg, .actions svg { flex:none }
+.address a svg:last-child { color:#cae3ff }
+.address a:hover span { text-decoration:underline; text-underline-offset:3px }
+.link-tools { flex:none; padding-inline-start:4px; position:relative }
+.link-tools::before { content:""; position:absolute; inset-inline-start:0; height:22px; width:1px; background:#ffffff52 }
+.link-tools button {
+  width:40px; height:40px; display:grid; place-items:center; border-radius:9px;
+  color:#fff; background:none; border:none; cursor:pointer;
+}
+.address a:hover,.link-tools button:hover { background:#ffffff1f }
+.actions { margin-top:14px; gap:9px; flex-wrap:wrap; max-width:78% }
+.actions a {
+  color:#fff; gap:8px; font:inherit; font-weight:600; font-size:13px; background:#102f951f;
+  border:1px solid #ffffff80; border-radius:10px; padding:8px 14px; min-height:40px; text-decoration:none;
+}
+.actions a:hover { background:#11369d }
+.actions a:first-child { background:#fff; border-color:#fff; color:#133eae }
+.actions a:first-child:hover { background:#e9f0ff }
+@media(max-width:1080px) {
+  .address,.actions { max-width:100% }
+  .court { height:auto; width:32%; top:0; bottom:auto }
+  .actions a { padding-inline:10px }
+}
 dialog { margin:auto; width:min(360px,92vw); padding:20px; border-radius:16px; border:1px solid var(--border); color:var(--text); background:var(--surface); }
 dialog::backdrop { background:#08163388; }
 dialog :is(form,button,a) { display:flex; align-items:center; gap:12px; min-height:44px; font-size:14px; color:inherit; }
@@ -199,13 +230,22 @@ dialog :is(a,button):hover { color:var(--primary-ink); }
 @media(max-width:680px) {
   .home-page { gap:20px; }
   .welcome { padding:20px 16px 16px; border-radius:14px; }
-  .welcome h1, .address { max-width:72%; }
-  .address { font-size:13px; gap:5px; }
+  .welcome h1 { max-width:73%; min-height:32px }
+  .address { width:100%; margin-top:13px; background:#092575a8 }
+  .address a { flex:1; min-height:44px; padding-inline:8px; gap:7px; font-size:13px }
+  .address a svg:last-child { display:none }
+  .address a span { text-wrap:balance }
+  .link-tools button { width:42px; height:44px }
   .court { width:225px; height:auto; top:0; inset-inline-end:-38px; bottom:auto; mask-image:radial-gradient(ellipse at 80% 23%, black 31%,transparent 61%); }
-  .actions { gap:6px; margin-top:22px; }
-  .actions > * { font-size:12px; min-height:44px; padding:0 8px; gap:6px; }
-  .actions > *:not(:only-child) { flex:1 0 auto; justify-content:center; }
+  .actions { gap:8px; margin-top:12px }
+  .actions a { font-size:13px; min-height:44px; padding-inline:9px; gap:6px; justify-content:center; flex:1 0 auto; max-width:100% }
+  .actions a:nth-child(3) { flex-basis:100% }
+  .actions a:only-child { flex-grow:0 }
   .directory .sections:has(> section) { grid-template-columns:1fr; gap:12px; }
   .directory a { min-height:46px; }
+}
+@media(max-width:360px) {
+  .address a svg { display:none }
+  .address a { font-size:12px; padding-inline:6px }
 }
 </style>

@@ -25,7 +25,7 @@ import { loadApprovedTypes, approvedTypesFor, addPendingType } from '../lib/cust
 import { usePremium, planState, openUpgrade } from '../lib/premium.js'
 import { askConfirm } from '../lib/confirm.js'
 import { idIn } from '../lib/geoFilter.js'
-import { contentChanged } from '../lib/approvalState.js'
+import { contentChanged, venueNotice } from '../lib/approvalState.js'
 import PhotoOrderEditor from '../components/PhotoOrderEditor.vue'
 import ListingRecommendation from '../components/ListingRecommendation.vue'
 import PricingSetupReminder from '../components/PricingSetupReminder.vue'
@@ -750,7 +750,7 @@ async function resumeEligibility(table, row) {
   loadList()
 }
 
-/* unified state helper — single source of truth */
+/* Marketplace approval applies to listings. Venue restrictions are separate. */
 function rowState(row) {
   const eligibility = row.eligibility_status || 'eligible'
   const approval = row.approval_status || 'approved'
@@ -2601,33 +2601,13 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
             </div>
           </div>
 
-          <!-- Location state notice -->
-          <template v-if="rowState(loc) !== 'active'">
-            <!-- resubmitted: provider edited after pause, awaiting admin review -->
-            <div v-if="rowState(loc) === 'resubmitted'" class="eligibility-notice notice-review">
-              <RefreshCw :size="15" />
-              <div v-if="userRole === 'provider'"><strong>New changes under review.</strong> Your updates have been submitted and are awaiting admin approval.</div>
-              <div v-else><strong>Pending approval — new changes submitted by provider.</strong><span v-if="loc.admin_note"> Your earlier note: &ldquo;{{ loc.admin_note }}&rdquo;</span></div>
+          <div v-if="venueNotice(loc)" class="eligibility-notice" :class="userRole === 'provider' ? 'notice-provider' : 'notice-admin'">
+            <AlertTriangle :size="15" aria-hidden="true" />
+            <div>
+              <strong>{{ venueNotice(loc) }}</strong>
+              <span v-if="loc.admin_note"> &ldquo;{{ loc.admin_note }}&rdquo;</span>
             </div>
-            <!-- paused: admin flagged, waiting on provider -->
-            <div v-else-if="rowState(loc) === 'paused'" class="eligibility-notice" :class="userRole === 'provider' ? 'notice-provider' : 'notice-admin'">
-              <AlertTriangle :size="15" />
-              <div v-if="userRole === 'provider'">
-                <strong>Action required:</strong> This location has been paused by admin.
-                <span v-if="loc.admin_note"> &ldquo;{{ loc.admin_note }}&rdquo;</span>
-                Please edit and resubmit for review.
-              </div>
-              <div v-else>
-                <strong>Paused by admin</strong> — awaiting provider update.<span v-if="loc.admin_note"> Note sent: &ldquo;{{ loc.admin_note }}&rdquo;</span>
-              </div>
-            </div>
-            <!-- pending_new: brand-new submission (no prior approval) -->
-            <div v-else-if="rowState(loc) === 'pending_new'" class="eligibility-notice notice-review">
-              <RefreshCw :size="15" />
-              <div v-if="userRole === 'provider'"><strong>Under review.</strong> Awaiting admin approval for first-time publishing.</div>
-              <div v-else><strong>New submission — pending approval.</strong></div>
-            </div>
-          </template>
+          </div>
 
           <div class="loc-body">
             <div
@@ -3423,7 +3403,8 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
         <div class="modal-body">
           <div class="pause-info">
             <AlertTriangle :size="18" />
-            <div>This will mark the <strong>{{ pauseTarget?.table === 'locations' ? 'location' : 'listing' }}</strong> as ineligible and notify the provider with your note. The provider must edit and resubmit for your approval before it goes live again.</div>
+            <div v-if="pauseTarget?.table === 'locations'">The provider will see your note. The venue stays paused until an admin resumes it.</div>
+            <div v-else>This will mark the <strong>listing</strong> as ineligible and notify the provider with your note. The provider must edit and resubmit for your approval before it goes live again.</div>
           </div>
           <div class="form-group" style="margin-top:14px;">
             <label class="form-label">Note for provider <span class="req">*</span></label>

@@ -29,5 +29,11 @@ onUnmounted(() => { clearInterval(timer); resize?.disconnect(); document.documen
   </aside>
 </template>
 <style scoped>
-.business-support-banner{position:sticky;top:0;z-index:40;display:flex;gap:14px;align-items:center;padding:14px 24px;background:var(--surface,#fff);color:var(--text,#172b33);border-bottom:2px solid var(--primary,#2563eb);box-shadow:0 3px 12px #0002}.business-support-banner>div{flex:1}.business-support-banner strong,.business-support-banner small{display:block}.business-support-banner strong span{font-size:12px;font-weight:500;color:var(--text-muted);margin-left:14px}.business-support-banner small{margin-top:5px;font-size:12px;color:var(--text-muted)}@media(max-width:700px){.business-support-banner{flex-wrap:wrap;padding:12px}.business-support-banner strong span{display:block;margin:4px 0}.business-support-banner button{margin-left:36px}}
+.business-support-banner{position:sticky;top:0;z-index:40;display:flex;gap:14px;align-items:center;padding:14px 24px;background:var(--surface,#fff);color:var(--text,#172b33);border-bottom:2px solid var(--primary,#2563eb);box-shadow:0 3px 12px #0002}.business-support-banner>div{flex:1}.business-support-banner strong,.business-support-banner small{display:block}.business-support-banner strong span{font-size:12px;font-weight:500;color:var(--text-muted);margin-left:14px}.business-support-banner small{margin-top:5px;font-size:12px;color:var(--text-muted)}
+@media(max-width:700px) {
+  .business-support-banner { display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px 10px; padding:12px; align-items:start }
+  .business-support-banner>div { overflow-wrap:anywhere }
+  .business-support-banner strong span { display:inline-block; margin-inline-start:6px }
+  .business-support-banner button { grid-column:2; justify-self:start }
+}
 </style>

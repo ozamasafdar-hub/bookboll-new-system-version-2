@@ -29,6 +29,7 @@ RUN php tests/payment-report-rules.php
 COPY --from=frontend /build/dist /app/public/admin-preview
 COPY bookboll_live_with_yopmail_testing_data.sql /opt/bookboll-snapshot.sql
 COPY deploy/payments-preview/nginx.conf /etc/nginx/nginx.conf
+COPY deploy/payments-preview/2026_12_21_000002_restore_preview_signup_site.php /app/database/migrations/2026_12_21_000002_restore_preview_signup_site.php
 COPY deploy/payments-preview/lock-probe.php /opt/lock-probe.php
 COPY deploy/payments-preview/start.sh /usr/local/bin/start-preview
 RUN chmod +x /usr/local/bin/start-preview \

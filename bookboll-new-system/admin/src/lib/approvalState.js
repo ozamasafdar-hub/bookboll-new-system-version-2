@@ -1,3 +1,16 @@
+// Older setup forms sent "pending" for every new venue, even when
+// no one submitted it for review. Keep real restrictions and notes visible.
+export function venueNotice(venue) {
+  if (venue.eligibility_status === 'paused') return 'Venue paused by Bookboll.'
+  if (venue.eligibility_status === 'ineligible' || venue.approval_status === 'rejected') return 'Venue restricted by Bookboll.'
+  if (venue.approval_status === 'changes_requested') return 'Bookboll requested changes to this venue.'
+  if (venue.approval_status === 'pending') {
+    if (venue.submitted_at || venue.submitted_by_name || venue.previous_snapshot) return 'Venue changes submitted to Bookboll.'
+    if (venue.admin_note?.trim()) return 'Note from Bookboll'
+  }
+  return ''
+}
+
 export function rowState(row) {
   const eligibility = row?.eligibility_status || 'eligible'
   const approval = row?.approval_status || 'approved'

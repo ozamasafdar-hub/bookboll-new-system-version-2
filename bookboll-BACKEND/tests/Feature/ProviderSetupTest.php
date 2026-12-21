@@ -73,6 +73,7 @@ it('lets a pending provider accept the terms, add a venue and both listing types
     $this->getJson($cityPicker.'&map_center=1')->assertOk()
         ->assertJsonPath('data.cities.0', $plainCity + $coordinates);
 
+    // Earlier setup clients sent the same review flag for venues and listings.
     $venueData = [
         'name' => 'City Courts', 'country_id' => (string) $country->id, 'city_id' => (string) $city->id,
         'phone' => '+97455500001', 'currency_override' => null, 'approval_status' => 'pending',
@@ -84,11 +85,16 @@ it('lets a pending provider accept the terms, add a venue and both listing types
     $venue = (int) $this->postJson('/api/admin/venues/dashboard', $venueData + [
         'latitude' => 25.28, 'longitude' => 51.53,
     ])->assertOk()->assertJsonPath('data.location.name', 'City Courts')
+        ->assertJsonPath('data.location.approval_status', 'approved')
         ->assertJsonPath('data.location.google_maps_url', 'https://www.google.com/maps/search/?api=1&query=25.2800000,51.5300000')
         ->json('data.location.id');
     $this->assertDatabaseHas('venues', [
-        'id' => $venue, 'owner_user_id' => $owner, 'business_id' => $business, 'approval_status' => 'pending',
+        'id' => $venue, 'owner_user_id' => $owner, 'created_by' => $owner,
+        'business_id' => $business, 'approval_status' => 'approved',
     ]);
+    $this->putJson('/api/admin/venues/dashboard/'.$venue, $venueData + [
+        'latitude' => 25.28, 'longitude' => 51.53,
+    ])->assertOk()->assertJsonPath('data.location.approval_status', 'approved');
     $this->postJson('/api/admin/listings/dashboard', [
         'name' => 'Court 1', 'location_id' => $venue, 'base_price' => 60, 'slot_duration' => 60,
         'approval_status' => 'pending', 'show_on_marketplace' => true, 'show_on_provider_site' => true,

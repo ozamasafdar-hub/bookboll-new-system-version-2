@@ -9,7 +9,7 @@ import * as finance from '../src/lib/finance.js'
 import * as phone from '../src/customer/phone.js'
 import * as businessPhone from '../src/lib/businessPhone.js'
 import { movePhoto } from '../src/lib/photoOrder.js'
-import { contentChanged } from '../src/lib/approvalState.js'
+import { contentChanged, venueNotice } from '../src/lib/approvalState.js'
 import { markDirty, formDirty, clearDirty, registerDraftSaver, confirmDiscardIfDirty } from '../src/lib/unsavedGuard.js'
 import { resolveConfirm } from '../src/lib/confirm.js'
 
@@ -113,6 +113,32 @@ test('saving unrelated dashboard venue details leaves old local numbers untouche
   await vue.nextTick()
   await state.save()
   assert.equal(writes[0].phone, '5550 0123 ext 2')
+})
+
+test('dashboard and guided venue creation leave approval to the server and inherit currency', async t => {
+  for (const guided of [false, true]) {
+    const { state, writes } = venue(t, guided)
+    Object.assign(state.form.value, { name:'Club', city_id:2, approval_status:'pending', currency_override:'EUR' })
+    state.setPoint(25.28, 51.53)
+    await state.save()
+    assert.equal(writes.length,1)
+    assert.equal('approval_status' in writes[0],false)
+    assert.equal('eligibility_status' in writes[0],false)
+    assert.equal(writes[0].currency_override,null)
+  }
+})
+
+test('an inherited pending flag alone never prompts venue approval, but explicit moderation stays visible', () => {
+  const legacy = { approval_status:'pending', eligibility_status:'eligible', admin_note:'' }
+  assert.equal(venueNotice(legacy),'')
+  assert.equal(venueNotice({ ...legacy, approval_status:'approved' }),'')
+  assert.match(venueNotice({ ...legacy, eligibility_status:'paused' }), /paused/)
+  assert.match(venueNotice({ ...legacy, eligibility_status:'ineligible' }), /restricted/)
+  assert.match(venueNotice({ ...legacy, approval_status:'rejected' }), /restricted/)
+  assert.match(venueNotice({ ...legacy, approval_status:'changes_requested' }), /requested changes/)
+  assert.match(venueNotice({ ...legacy, submitted_at:'2026-12-20' }), /submitted/)
+  assert.match(venueNotice({ ...legacy, previous_snapshot:{name:'Club'} }), /submitted/)
+  assert.match(venueNotice({ ...legacy, admin_note:'Fix address' }), /Note/)
 })
 
 test('venue price overrides keep the country default separate and save the selected currency', async t => {

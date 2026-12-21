@@ -64,9 +64,44 @@ it('lets a pending business be approved before returning to its listing review',
     $this->postJson('/api/admin/approvals/listing/'.$listing->id.'/approve',['review_version'=>ApprovalReview::version($listing)])->assertOk();
     expect($listing->fresh()->approval_status)->toBe('approved');
 });
-it('keeps venue approval separate after business approval', function () {
+it('corrects only accidental setup reviews without approving a business or a listing', function () {
+    $owner = User::factory()->create(['status' => User::ACTIVE]);
+    $business = Business::create([
+        'username' => 'setup-'.uniqid(), 'name' => 'New business', 'owner_id' => $owner->id, 'status' => 'pending',
+    ]);
+    $setup = [
+        'name' => 'New venue', 'business_id' => $business->id, 'owner_user_id' => $owner->id,
+        'created_by' => $owner->id, 'status' => 'active', 'approval_status' => 'pending',
+        'eligibility_status' => 'eligible', 'created_at' => '2026-12-21 15:00:00',
+    ];
+    Venue::withoutEvents(fn () => $this->reviewVenue->forceFill($setup)->save());
+    $suspended = Business::create(['username' => 'paused-'.uniqid(), 'name' => 'Suspended operator', 'status' => 'suspended']);
+    $protected = collect([
+        ['submitted_at' => now()], ['submitted_by_name' => 'Owner'], ['admin_note' => 'Resubmit'],
+        ['previous_snapshot' => ['name' => 'Earlier version']], ['eligibility_status' => 'paused'],
+        ['eligibility_status' => 'ineligible'], ['status' => 'inactive'], ['approval_status' => 'rejected'],
+        ['operator_type' => 'bookboll'], ['created_by' => $this->reviewer->id],
+        ['created_at' => '2026-12-20 00:00:00'], ['business_id' => $suspended->id], [],
+    ])->map(fn ($attributes) => Venue::withoutEvents(fn () => Venue::forceCreate($attributes + $setup)));
+    DB::table('approval_decisions')->insert([
+        'entity_type' => 'venue', 'entity_id' => (string) $protected->last()->id, 'review_version' => str_repeat('a', 64),
+        'decision' => 'changes_requested', 'reviewed' => '{}', 'created_at' => now(),
+    ]);
+    $migration = require database_path('migrations/2026_12_21_000001_normalize_setup_venue_approvals.php');
+    $migration->up();
+    $migration->up();
+    expect($this->reviewVenue->fresh()->approval_status)->toBe('approved')
+        ->and($business->fresh()->status)->toBe('pending')
+        ->and($this->submission->fresh()->approval_status)->toBe('pending')
+        ->and(ApprovalReview::prerequisites($this->submission->fresh()))->toBe([['type' => 'business', 'id' => (string) $business->id]]);
+    foreach ($protected as $venue) {
+        expect($venue->fresh()->approval_status)->toBe($venue->approval_status);
+    }
+    $this->assertDatabaseCount('approval_decisions', 1);
+});
+it('keeps explicitly submitted venue reviews separate after business approval', function () {
     $business=Business::create(['username'=>'parent-'.uniqid(),'name'=>'New operator','status'=>'pending']);
-    $this->reviewVenue->forceFill(['business_id'=>$business->id,'approval_status'=>'pending'])->save();
+    $this->reviewVenue->forceFill(['business_id'=>$business->id,'approval_status'=>'pending','submitted_at'=>now()])->save();
     expect(ApprovalReview::prerequisites($this->submission->fresh()))->toBe([
         ['type'=>'business','id'=>(string)$business->id],['type'=>'venue','id'=>(string)$this->reviewVenue->id],
     ]);

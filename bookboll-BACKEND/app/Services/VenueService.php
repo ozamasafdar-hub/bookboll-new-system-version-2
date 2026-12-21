@@ -585,7 +585,9 @@ class VenueService
         try {
             $attrs = $this->normalizeDashboardVenueAttrs($validated);
             $attrs['sort_order'] = (int) ($this->venueModel->max('sort_order') ?? 0) + 1;
-            $attrs['approval_status'] = $attrs['approval_status'] ?? Venue::APPROVAL_APPROVED;
+            // Guided setup used to submit "pending" for the location itself.
+            // Review applies to listings. Venue details cannot change a review decision.
+            $attrs['approval_status'] = Venue::APPROVAL_APPROVED;
             $attrs['eligibility_status'] = $attrs['eligibility_status'] ?? Venue::ELIGIBILITY_ELIGIBLE;
             $attrs['min_advance_booking'] = $attrs['min_advance_booking'] ?? 2;
             $attrs['max_bookings_per_slot'] = $attrs['max_bookings_per_slot'] ?? 1;
@@ -874,7 +876,6 @@ class VenueService
             'photos.*'           => 'nullable|string',
             'photo_url'          => 'nullable|string|max:1024',
             'status'             => 'nullable|in:active,inactive',
-            'approval_status'    => 'nullable|in:pending,approved,rejected,changes_requested',
             'eligibility_status' => 'nullable|in:eligible,paused,ineligible',
             // Ranges, not just "numeric". The dashboard now lets a provider TYPE the
             // coordinates instead of only dragging the pin, so a transposed pair
@@ -987,7 +988,6 @@ class VenueService
             'photos'                => $photos,
             'photo_url'             => $photoUrl ?: '',
             'status'                => $validated['status'] ?? Venue::ACTIVE,
-            'approval_status'       => $validated['approval_status'] ?? null,
             'eligibility_status'    => $validated['eligibility_status'] ?? null,
             'latitude'              => $validated['latitude'] ?? null,
             'longitude'             => $validated['longitude'] ?? null,

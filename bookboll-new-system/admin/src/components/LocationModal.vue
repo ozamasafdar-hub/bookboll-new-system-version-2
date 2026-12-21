@@ -797,7 +797,6 @@ async function save(andClose = true) {
       // Empty owner = Bookboll-owned facility (owner_user_id NULL drives the
       // payment-split logic in NewBookingDrawer / wallet).
       ...(editingExisting.value ? {} : { owner_user_id: form.value.owner_user_id || null }),
-      ...(props.guided && !editingExisting.value ? {approval_status:'pending'} : {}),
       name: form.value.name,
       city_id: form.value.city_id || null,
       // The venue is filed under its CITY's country. Said explicitly so a stale
@@ -982,37 +981,17 @@ async function applyScheduleToSelected() {
             </div>
           </div>
 
-          <!-- A payout wallet (any country) enables full online payments anywhere; a local
-               wallet for this country is created automatically so earnings stay in local currency. -->
-          <p v-if="!guided && isProviderScoped && selectedCountryId" class="lm-country-hint">
-            Prices use this venue’s currency. Choose payment options when you create a listing.
-          </p>
-
-          <!-- Inherited geo preview -->
-          <div v-if="!guided && (resolvedGeo.timezone || resolvedGeo.currency)" class="geo-inherited-preview">
-            <div class="geo-inherited-title">{{ resolvedGeo.timezone ? 'Currency & time zone' : 'Venue currency' }}</div>
-            <div class="geo-inherited-pills">
-              <span v-if="resolvedGeo.timezone" class="geo-pill"><Clock :size="11" />{{ resolvedGeo.timezone }}</span>
-              <span v-if="resolvedGeo.currency" class="geo-pill"><DollarSign :size="11" />{{ resolvedGeo.currencySymbol }} {{ resolvedGeo.currency }}</span>
-              <span v-if="resolvedGeo.countryName" class="geo-pill geo-pill-muted">{{ resolvedGeo.countryName }}</span>
+          <details v-if="!guided && editingExisting && (resolvedGeo.timezone || resolvedGeo.currency)" class="venue-currency-override">
+            <summary>Change price currency</summary>
+            <div class="form-group">
+              <label for="venue-currency" class="form-label">Price currency</label>
+              <select id="venue-currency" v-model="form.currency_override">
+                <option :value="null">{{ resolvedGeo.defaultCurrency ? `${resolvedGeo.defaultCurrency} — ${resolvedGeo.countryName || 'country'} default` : 'Country default' }}</option>
+                <option v-for="c in currencyChoices" :key="c.code" :value="c.code">{{ c.code }} — {{ c.name }}</option>
+              </select>
+              <div class="form-hint">Applies to all bookings and memberships at this venue.</div>
             </div>
-            <!-- Currency is the only override that changes anything (listing/program prices).
-                 The old free-text timezone override drove nothing, so it's gone — timezone
-                 simply follows the city/country shown above. -->
-            <details v-if="editingExisting" style="margin-top:10px;">
-              <summary style="font-size:12px; color:var(--text-muted); cursor:pointer;">Charge prices in a different currency</summary>
-              <div class="form-row" style="margin-top:10px;">
-                <div class="form-group">
-                  <label for="venue-currency" class="form-label">Price currency</label>
-                  <select id="venue-currency" v-model="form.currency_override">
-                    <option :value="null">{{ resolvedGeo.defaultCurrency ? `${resolvedGeo.defaultCurrency} — ${resolvedGeo.countryName || 'country'} default` : 'Country default' }}</option>
-                    <option v-for="c in currencyChoices" :key="c.code" :value="c.code">{{ c.code }} — {{ c.name }}</option>
-                  </select>
-                  <div class="form-hint">All listing &amp; program prices at this venue use this currency.</div>
-                </div>
-              </div>
-            </details>
-          </div>
+          </details>
 
           <!-- Phone (address is derived from the map pin) -->
           <div class="form-group venue-wide" :style="!guided && {marginTop:'14px'}">
@@ -1170,8 +1149,6 @@ async function applyScheduleToSelected() {
 .lm-section.open { box-shadow:0 4px 16px rgba(15,23,42,.06); }
 /* Read-only field (e.g. country, fixed to the provider's business) */
 .lm-locked-field { display:flex; align-items:center; height:40px; padding:0 12px; border:1px solid var(--border); border-radius:8px; background:var(--bg, #f8fafc); color:var(--text); font-size:14px; font-weight:600; }
-.lm-country-hint { margin:10px 2px 0; font-size:12.5px; line-height:1.45; color:var(--text-muted); background:var(--primary-soft, #f0fdfa); border:1px solid #ccfbf1; border-radius:8px; padding:8px 11px; }
-.lm-country-hint strong { color:var(--primary-ink, #0f766e); font-weight:700; }
 /* Per-card action footer (Cancel + Save) */
 .lm-foot { display:flex; flex-direction:column; gap:8px; margin-top:18px; padding-top:16px; border-top:1px solid var(--border); }
 .lm-foot-btns { display:flex; justify-content:flex-end; gap:10px; }
@@ -1222,11 +1199,9 @@ async function applyScheduleToSelected() {
 }
 .geo-error { display:flex; align-items:center; gap:6px; font-size:12.5px; color:var(--danger-ink, #dc2626); background:var(--danger-bg, #fef2f2); border:1px solid var(--danger-border, #fecaca); border-radius:8px; padding:7px 10px; }
 
-.geo-inherited-preview { margin-top:14px; background:var(--bg-subtle, #f8fafc); border:1px solid var(--border); border-radius:10px; padding:12px 14px; }
-.geo-inherited-title { font-size:12px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:.03em; margin-bottom:8px; }
-.geo-inherited-pills { display:flex; flex-wrap:wrap; gap:6px; }
-.geo-pill { display:inline-flex; align-items:center; gap:4px; font-size:12px; font-weight:600; background:var(--surface, #ffffff); border:1px solid var(--border); border-radius:20px; padding:3px 10px; color:var(--text); }
-.geo-pill-muted { color:var(--text-muted); font-weight:500; }
+.venue-currency-override { margin-top:14px }
+.venue-currency-override summary { color:var(--primary-ink); font-size:13px; cursor:pointer }
+.venue-currency-override .form-group { margin-top:10px }
 
 .assigned-chip { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--text-muted); background:var(--bg-subtle, #f1f5f9); padding:6px 12px; border-radius:8px; }
 .form-hint { font-size:12px; color:var(--text-muted); margin-top:5px; }

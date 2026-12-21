@@ -70,5 +70,11 @@ export function homeDirectory(groups, { provider, editSite, can }) {
       if (!capability || can(capability)) searchable.push({ ...general, to: '/settings?tab=' + tab, title, keywords })
     }
   }
-  return { directory, searchable }
+  // Only offer shortcuts to pages present in this account's filtered navigation.
+  const shortcuts = {
+    edit: targets.get('/brand')?.to,
+    domain: provider && editSite ? targets.get('/website-domain')?.to : undefined,
+    listings: provider ? targets.get('/listings?type=venue')?.to : undefined,
+  }
+  return { directory, searchable, shortcuts }
 }

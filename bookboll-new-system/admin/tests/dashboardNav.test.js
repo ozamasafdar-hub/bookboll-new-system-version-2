@@ -45,3 +45,23 @@ test('redirects and listing types highlight exactly one destination', () => {
   assert.deepEqual(current('/listings',{type:'membership'}),['Membership listings'])
   assert.deepEqual(current('/team/businesses',{support:'ended'}),['Provider businesses'])
 })
+
+test('homepage site and listing shortcuts respect the same role and overrides as navigation', () => {
+  const actions = (role, revoke = [], provider = true) => {
+    const custom_permissions = { revoke }
+    const groups = visibleNavigation({ role, owner_user_id: 2, custom_permissions })
+    return homeDirectory(groups, {
+      provider, can: key => can(key, role, custom_permissions),
+      editSite: can(provider ? CAP.MANAGE_WEBSITE : CAP.MANAGE_PLATFORM_WEBSITE, role, custom_permissions),
+    }).shortcuts
+  }
+  const listings = '/listings?type=venue'
+  const domain = '/website-domain'
+  const edit = '/brand'
+  assert.deepEqual(actions('provider_admin'), { edit, listings, domain })
+  assert.deepEqual(actions('facility_admin', [CAP.MANAGE_WEBSITE]), { edit: undefined, domain: undefined, listings })
+  assert.deepEqual(actions('facility_admin', [CAP.MANAGE_LISTINGS]), { edit, domain, listings: undefined })
+  assert.deepEqual(actions('staff'), { edit: undefined, listings: undefined, domain: undefined })
+  assert.deepEqual(actions('super_admin', [], false), { edit, listings: undefined, domain: undefined })
+  assert.deepEqual(actions('platform_viewer', [], false), { edit: undefined, listings: undefined, domain: undefined })
+})
