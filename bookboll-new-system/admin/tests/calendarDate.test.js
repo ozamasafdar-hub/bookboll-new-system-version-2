@@ -23,3 +23,20 @@ for (const [zone, instant, expected] of [
     assert.equal(result, expected)
   })
 }
+
+test('toolbar steps by local days and weeks across daylight saving and month ends', () => {
+  const source = `
+    import { stepCalendarDate as step } from ${JSON.stringify(moduleUrl)}
+    process.stdout.write(JSON.stringify([
+      step('2026-03-08', 'day', 1), step('2026-11-01', 'day', -1),
+      step('2026-12-27', 'week', 1), step('2027-01-03', 'week', -1),
+      step('2026-01-31', 'month', 1), step('2027-01-31', 'month', -1),
+    ]))
+  `
+  for (const TZ of ['America/Los_Angeles', 'Asia/Qatar', 'Pacific/Auckland']) {
+    const output = execFileSync(process.execPath, ['--input-type=module', '-e', source], { env: { ...process.env, TZ } })
+    assert.deepEqual(JSON.parse(output.toString()), [
+      '2026-03-09', '2026-10-31', '2027-01-03', '2026-12-27', '2026-02-01', '2026-12-01',
+    ], TZ)
+  }
+})

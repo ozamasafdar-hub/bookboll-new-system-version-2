@@ -5,12 +5,13 @@ import { apiFetch } from '../lib/api.js'
 import MembershipClassRoster from '../components/MembershipClassRoster.vue'
 import MembershipWorkspaceNav from '../components/MembershipWorkspaceNav.vue'
 import AdminAppDownloadButton from '../components/AdminAppDownloadButton.vue'
-import { ChevronLeft, ChevronRight, Plus, CalendarDays, MapPin, RefreshCw, GraduationCap, GripVertical, Lock } from 'lucide-vue-next'
+import { ChevronDown, Clock3, LocateFixed, Plus, CalendarCheck, MapPin, RefreshCw, GraduationCap, GripVertical, Lock } from 'lucide-vue-next'
 import { useCurrentUser, activeUserId } from '../lib/currentUser.js'
 import { CAP } from '../lib/permissions.js'
 import BookingDetailModal from '../components/BookingDetailModal.vue'
 import NewBookingDrawer from '../components/NewBookingDrawer.vue'
-import MultiSelect from '../components/MultiSelect.vue'
+import CalendarToolbar from '../components/CalendarToolbar.vue'
+import { calendarEventColors } from '../lib/calendarColor.js'
 import { CALENDAR_GRANULARITIES, toMinutes, endMinutes, toTimeStr, fmt12, fmtRange12 } from '../lib/slots.js'
 import { resolveSpecialDay } from '../lib/specialDays.js'
 import { fetchCalendarDashboard } from '../lib/calendar.js'
@@ -202,27 +203,6 @@ const daySlots = computed(() => {
 // kept for the week/month helpers that still reference hourly buckets
 const hours = daySlots
 
-function shift(days) {
-  const d = new Date(selectedDate.value)
-  d.setDate(d.getDate() + days)
-  selectedDate.value = ymd(d)
-}
-function shiftWeek(weeks) {
-  const d = new Date(selectedDate.value)
-  d.setDate(d.getDate() + weeks * 7)
-  selectedDate.value = ymd(d)
-}
-function shiftMonth(n) {
-  const d = new Date(selectedDate.value + 'T00:00:00')
-  d.setMonth(d.getMonth() + n, 1)
-  selectedDate.value = ymd(d)
-}
-
-const formattedDate = computed(() =>
-  new Date(selectedDate.value + 'T00:00:00').toLocaleDateString('en-US', {
-    weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
-  })
-)
 const weekDates = computed(() => {
   const d = new Date(selectedDate.value + 'T00:00:00')
   const monday = new Date(d)
@@ -233,14 +213,6 @@ const weekDates = computed(() => {
     return ymd(dd)
   })
 })
-const weekLabel = computed(() => {
-  const [start, end] = [weekDates.value[0], weekDates.value[6]]
-  const fmt = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-  return `${fmt(start)} – ${fmt(end)}, ${new Date(end + 'T00:00:00').getFullYear()}`
-})
-const monthLabel = computed(() =>
-  new Date(selectedDate.value + 'T00:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
-)
 const monthDates = computed(() => {
   const d = new Date(selectedDate.value + 'T00:00:00')
   const year = d.getFullYear(), month = d.getMonth()
@@ -282,25 +254,12 @@ const classEvents = computed(() => classes.value
     }
   }))
 const events = computed(() => [...bookings.value, ...classEvents.value])
-function bookingColor(booking) {
-  if (booking.session) return /^#[0-9a-f]{6}$/i.test(booking.program?.color || '') ? booking.program.color : '#7c3aed'
-  const lst = listingById(booking.listing_id)
-  if (lst?.booking_color) return lst.booking_color
-  return { confirmed: '#3b82f6', completed: '#10b981', cancelled: '#94a3b8', pending: '#f59e0b' }[booking.booking_status] || '#64748b'
+const statusColors = { confirmed: '#3b82f6', completed: '#10b981', cancelled: '#94a3b8', pending: '#f59e0b' }
+function eventColors(booking) {
+  if (booking.session) return calendarEventColors(booking.program?.color, '#7c3aed')
+  return calendarEventColors(listingById(booking.listing_id)?.booking_color, statusColors[booking.booking_status])
 }
 
-// Pick black or white text for legibility on a given background colour (WCAG-ish luminance).
-function contrastText(hex) {
-  if (!hex) return '#ffffff'
-  let c = hex.replace('#', '')
-  if (c.length === 3) c = c.split('').map(x => x + x).join('')
-  const r = parseInt(c.slice(0, 2), 16)
-  const g = parseInt(c.slice(2, 4), 16)
-  const b = parseInt(c.slice(4, 6), 16)
-  if ([r, g, b].some(Number.isNaN)) return '#ffffff'
-  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
-  return lum > 0.6 ? '#0f172a' : '#ffffff'
-}
 function bookingLabel(booking) {
   if (booking.session) return booking.session.name
   return listingById(booking.listing_id)?.name || '—'
@@ -463,15 +422,8 @@ const visibleDayBookings = computed(() => {
   const ids = new Set(orderedLocations.value.map(loc => loc.id))
   return events.value.filter(b => b.booking_date === selectedDate.value && ids.has(resolvedLocationId(b)))
 })
-const daySummary = computed(() => {
-  if (loading.value) return 'Loading schedule…'
-  const classCount = visibleDayBookings.value.filter(b => b.session).length
-  const bookingCount = visibleDayBookings.value.length - classCount
-  const totals = []
-  if (!props.membershipOnly && !bookingError.value) totals.push(bookingCount + (bookingCount === 1 ? ' booking' : ' bookings'))
-  if (!classError.value) totals.push(classCount + (classCount === 1 ? ' class' : ' classes'))
-  return totals.join(' · ')
-})
+const dayClasses = computed(() => visibleDayBookings.value.filter(b => b.session).length)
+const dayBookings = computed(() => visibleDayBookings.value.length - dayClasses.value)
 const dayFocusMinute = computed(() => calendarFocusMinute(visibleDayBookings.value,
   orderedLocations.value.flatMap(loc => (openIntervalsByLoc.value[loc.id]?.open || []).map(iv => iv.startM))))
 const jumpHours = computed(() => daySlots.value.filter(h => h.endsWith(':00')))
@@ -490,7 +442,11 @@ function scrollToFirstBooking() {
   const column = [...scroller.querySelectorAll('.day-col')].find(el => el.dataset.trCol === String(resolvedLocationId(first)))
   if (column) {
     const gutterWidth = scroller.querySelector('.day-gutter').getBoundingClientRect().width
-    scroller.scrollLeft += column.getBoundingClientRect().left - scroller.getBoundingClientRect().left - gutterWidth
+    const bounds = scroller.getBoundingClientRect()
+    const target = column.getBoundingClientRect()
+    scroller.scrollLeft += scroller.matches(':dir(rtl)')
+      ? target.right - bounds.right + gutterWidth
+      : target.left - bounds.left - gutterWidth
   }
 }
 function jumpToTime(event) {
@@ -578,56 +534,11 @@ function hasPendingPayment(bk) {
 
     <MembershipWorkspaceNav v-if="membershipOnly" />
     <div class="card cal-card">
-      <!-- Toolbar -->
-      <div class="cal-toolbar">
-        <div class="date-nav">
-          <template v-if="view === 'day'">
-            <button class="btn-icon" aria-label="Previous day" @click="shift(-1)"><ChevronLeft :size="18" /></button>
-            <label class="date-label date-picker" title="Jump to a date">
-              <CalendarDays :size="15" />{{ formattedDate }}
-              <input type="date" v-model="selectedDate" class="date-picker-input" aria-label="Calendar date" />
-            </label>
-            <button class="btn-icon" aria-label="Next day" @click="shift(1)"><ChevronRight :size="18" /></button>
-          </template>
-          <template v-else-if="view === 'week'">
-            <button class="btn-icon" aria-label="Previous week" @click="shiftWeek(-1)"><ChevronLeft :size="18" /></button>
-            <label class="date-label date-picker" title="Jump to a date">
-              <CalendarDays :size="15" />{{ weekLabel }}
-              <input type="date" v-model="selectedDate" class="date-picker-input" aria-label="Calendar date" />
-            </label>
-            <button class="btn-icon" aria-label="Next week" @click="shiftWeek(1)"><ChevronRight :size="18" /></button>
-          </template>
-          <template v-else>
-            <button class="btn-icon" aria-label="Previous month" @click="shiftMonth(-1)"><ChevronLeft :size="18" /></button>
-            <label class="date-label date-picker" title="Jump to a date">
-              <CalendarDays :size="15" />{{ monthLabel }}
-              <input type="date" v-model="selectedDate" class="date-picker-input" aria-label="Calendar date" />
-            </label>
-            <button class="btn-icon" aria-label="Next month" @click="shiftMonth(1)"><ChevronRight :size="18" /></button>
-          </template>
-        </div>
-        <div class="cal-controls" style="display:flex;gap:10px;align-items:center;">
-          <!-- Slot granularity — day view only -->
-          <div v-if="view === 'day'" class="gran-toggle" title="Time slot size">
-            <button
-              v-for="g in CALENDAR_GRANULARITIES" :key="g.value"
-              :class="{ active: dayGranularity === g.value }"
-              @click="dayGranularity = g.value"
-            >{{ g.label }}</button>
-          </div>
-          <select v-if="membershipOnly" class="cal-membership-filter" aria-label="Membership" v-model="programFilter">
-            <option value="">All memberships</option>
-            <option v-for="p in memberships" :key="p.id" :value="String(p.id)">{{ p.name }} · {{ p.venue_name || 'Unassigned venue' }}</option>
-          </select>
-          <MultiSelect v-if="venueOptions.length > 1" v-model="venueFilter" placeholder="All venues" :options="venueOptions" class="cal-venue-filter" />
-          <div class="view-toggle">
-            <button :class="{ active: view === 'day' }"   @click="view='day'">Day</button>
-            <button :class="{ active: view === 'week' }"  @click="view='week'">Week</button>
-            <button :class="{ active: view === 'month' }" @click="view='month'">Month</button>
-          </div>
-          <button class="btn btn-secondary" @click="selectedDate = ymd(new Date())">Today</button>
-        </div>
-      </div>
+      <CalendarToolbar
+        v-model:date="selectedDate" v-model:view="view"
+        v-model:venues="venueFilter" v-model:program="programFilter"
+        :week-dates="weekDates" :venue-options="venueOptions"
+        :membership-only="membershipOnly" :memberships="memberships" />
 
       <div v-if="classError || bookingError" class="cal-error" role="alert">
         <span v-if="classError">Membership classes unavailable. {{ classError }}</span>
@@ -640,10 +551,28 @@ function hasPendingPayment(bk) {
         <button type="button" class="btn btn-sm btn-primary" @click="showAllVenues">Show all venues</button>
       </div>
       <div v-if="view === 'day'" class="day-navigation">
-        <span aria-live="polite">{{ daySummary }}<span v-if="orderedLocations.length > 3" class="day-scroll-hint"> · Scroll sideways for more venues</span></span>
-        <div class="day-jump-controls">
-          <button type="button" :disabled="loading || !visibleDayBookings.length" @click="scrollToFirstBooking">{{ membershipOnly ? 'First class' : 'First activity' }}</button>
-          <select aria-label="Go to time" @change="jumpToTime"><option value="" disabled selected>Go to time</option><option v-for="h in jumpHours" :key="h" :value="h">{{ fmt12(h) }}{{ toMinutes(h) >= 1440 ? ' (next day)' : '' }}</option></select>
+        <div class="day-stats" aria-live="polite" aria-atomic="true">
+          <span v-if="loading">Loading schedule…</span>
+          <template v-else>
+            <span v-if="!membershipOnly && !bookingError"><CalendarCheck :size="16" aria-hidden="true" />{{ dayBookings }} {{ dayBookings === 1 ? 'booking' : 'bookings' }}</span>
+            <span v-if="!classError"><GraduationCap :size="17" aria-hidden="true" />{{ dayClasses }} {{ dayClasses === 1 ? 'class' : 'classes' }}</span>
+          </template>
+        </div>
+        <button type="button" class="first-activity" :disabled="loading || !visibleDayBookings.length" @click="scrollToFirstBooking">
+          <LocateFixed :size="15" aria-hidden="true" />{{ membershipOnly ? 'First class' : 'First activity' }}
+        </button>
+        <label class="time-jump">
+          <Clock3 :size="15" aria-hidden="true" />
+          <select aria-label="Go to time" @change="jumpToTime">
+            <option value="" disabled selected>Go to time</option>
+            <option v-for="h in jumpHours" :key="h" :value="h">{{ fmt12(h) }}{{ toMinutes(h) >= 1440 ? ' (next day)' : '' }}</option>
+          </select>
+          <ChevronDown :size="14" aria-hidden="true" />
+        </label>
+        <div class="gran-toggle" role="group" aria-label="Time slot size">
+          <button v-for="g in CALENDAR_GRANULARITIES" :key="g.value" type="button"
+            :class="{ active: dayGranularity === g.value }" :aria-pressed="dayGranularity === g.value"
+            @click="dayGranularity = g.value">{{ g.label }}</button>
         </div>
       </div>
       <!-- ── DAY VIEW (positioned event blocks) ────────────────────────── -->
@@ -664,7 +593,7 @@ function hasPendingPayment(bk) {
 
           <!-- Location columns (drag a header to reorder — saved per user) -->
           <div class="day-cols">
-            <div v-for="loc in orderedLocations" :key="loc.id" class="day-col" :style="{ minWidth: dayLayouts[loc.id].width + 'px' }" :data-tr-col="loc.id" :class="{ 'col-dragover': dragOverColId === loc.id, 'col-dragging': dragColId === loc.id }">
+            <div v-for="loc in orderedLocations" :key="loc.id" class="day-col" :style="{ minWidth: dayLayouts[loc.id].lanes > 1 ? dayLayouts[loc.id].width + 'px' : undefined }" :data-tr-col="loc.id" :class="{ 'col-dragover': dragOverColId === loc.id, 'col-dragging': dragColId === loc.id }">
               <div
                 class="day-col-head" draggable="true" :title="`${loc.name} · Drag to reorder columns`"
                 @dragstart="onColDragStart(loc, $event)"
@@ -710,8 +639,8 @@ function hasPendingPayment(bk) {
                   :style="{ top: (idx * rowHeight) + 'px' }"
                 ></div>
                 <button v-for="ev in dayLayouts[loc.id].events" :key="ev.bk.id"
-                  type="button" class="day-event" :class="{ 'short-event': ev.height < 56 }"
-                  :style="{ top: ev.top + 'px', height: ev.height + 'px', left: `calc(${ev.leftPct}% + 2px)`, width: `calc(${ev.widthPct}% - 4px)`, '--c': bookingColor(ev.bk) }"
+                  type="button" class="day-event" :class="{ 'short-event': ev.height < 56, 'tiny-event': ev.height < 30 }"
+                  :style="{ top: ev.top + 'px', height: ev.height + 'px', left: `calc(${ev.leftPct}% + 2px)`, width: `calc(${ev.widthPct}% - 4px)`, ...eventColors(ev.bk) }"
                   :disabled="!!ev.bk.session && !canOpenRoster" :title="`${customerLabel(ev.bk)} · ${bookingLabel(ev.bk)} · ${eventTime(ev.bk)} · ${statusLabel(ev.bk.booking_status)}`"
                   @click.stop="onEventClick(ev.bk)">
                   <span class="day-event-inner">
@@ -729,7 +658,7 @@ function hasPendingPayment(bk) {
       </div>
 
       <!-- ── WEEK VIEW ─────────────────────────────────────────────────── -->
-      <div v-else-if="view === 'week'" class="week-scroll">
+      <div v-else-if="view === 'week'" class="week-scroll" tabindex="0" aria-label="Week schedule">
         <table class="week-table">
           <thead>
             <tr>
@@ -752,8 +681,8 @@ function hasPendingPayment(bk) {
                 <button type="button" :disabled="!!bk.session && !canOpenRoster"
                   v-for="bk in bookingsOnDay(loc.id, d)" :key="bk.id"
                   class="week-chip"
-                  :style="{ '--c': bookingColor(bk), '--tc': contrastText(bookingColor(bk)) }"
-                  :title="`${bookingLabel(bk)} · ${fmtRange12(bk.start_time, bk.end_time)}${hasPendingPayment(bk) ? ' · ⚠ Payment pending' : ''}`"
+                  :style="eventColors(bk)"
+                  :title="`${customerLabel(bk)} · ${bookingLabel(bk)} · ${fmtRange12(bk.start_time, bk.end_time)}${hasPendingPayment(bk) ? ' · ⚠ Payment pending' : ''}`"
                   @click.stop="onEventClick(bk)"
                 >
                   <span class="wk-inner">
@@ -792,12 +721,12 @@ function hasPendingPayment(bk) {
               <button type="button" :disabled="!!bk.session && !canOpenRoster"
                 v-for="bk in bookingsOnDate(cell.date).slice(0, 4)" :key="bk.id"
                 class="month-event"
-                :style="{ '--c': bookingColor(bk) }"
+                :style="eventColors(bk)"
+                :aria-label="`${cell.date} · ${bookingLabel(bk)} · ${eventTime(bk)} · ${statusLabel(bk.booking_status)}${hasPendingPayment(bk) ? ' · Payment pending' : ''}`"
                 :title="`${bookingLabel(bk)} · ${fmt12(bk.start_time)}${hasPendingPayment(bk) ? ' · ⚠ Payment pending' : ''}`"
                 @click.stop="onEventClick(bk)"
               >
                 <GraduationCap v-if="bk.session" :size="10" class="me-prog-icon" />
-                <span v-else class="me-dot"></span>
                 <span class="me-label">{{ bk.session?.cancelled ? 'Cancelled · ' : '' }}{{ bookingLabel(bk) }}</span>
                 <span v-if="hasPendingPayment(bk)" class="me-pay-dot" title="Payment pending"></span>
               </button>
@@ -830,11 +759,11 @@ function hasPendingPayment(bk) {
 
       <div v-if="listings.length || classEvents.length" class="legend">
         <div v-for="lst in listings" :key="lst.id" class="legend-item">
-          <span class="leg-dot" :style="{ background: lst.booking_color || '#94a3b8' }"></span>
+          <span class="leg-dot" :style="{ background: calendarEventColors(lst.booking_color, '#94a3b8')['--c'] }"></span>
           {{ lst.name }}
         </div>
         <div v-for="program in memberships.filter(p => classEvents.some(e => String(e.program?.id)===String(p.id)))" :key="'program-'+program.id" class="legend-item">
-          <span class="leg-dot" :style="{background: program.color || '#7c3aed'}"></span>
+          <span class="leg-dot" :style="{background: calendarEventColors(program.color, '#7c3aed')['--c']}"></span>
           {{ program.name }}
         </div>
         <div v-if="!membershipOnly" class="legend-sep"></div>
@@ -848,63 +777,11 @@ function hasPendingPayment(bk) {
 </template>
 
 <style scoped>
-.cal-membership-filter { color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:8px; max-width:min(240px,100%); font:inherit; }
 .cal-error { padding:12px 20px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; background:var(--warning-bg); color:var(--warning-ink); }
-button.week-chip, button.month-event { font-family:inherit; text-align:start; width:100%; }
-.cal-controls { flex-wrap:wrap; }
-
 .cal-head-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 @media (max-width: 600px) { .cal-head-actions { width: 100%; }.cal-head-actions :deep(.btn) { flex: 1 1 auto; justify-content: center; } }
 /* ── Shared ───────────────────────────────────────────────────────────────── */
-.cal-card { padding: 0; overflow: hidden; }
-
-/* ── Toolbar ──────────────────────────────────────────────────────────────── */
-.cal-toolbar {
-  padding: 14px 20px; border-bottom: 1px solid var(--border);
-  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
-}
-.date-nav { display: flex; align-items: center; gap: 8px; }
-.date-label {
-  font-weight: 600; font-size: 15px;
-  display: flex; align-items: center; gap: 7px; padding: 0 10px;
-}
-/* Clickable date label that opens a native date picker */
-.date-picker {
-  position: relative; cursor: pointer; border-radius: 8px;
-  min-width: 180px; justify-content: center; transition: background .12s;
-}
-.date-picker:hover { background: var(--bg); }
-.date-picker-input {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-  opacity: 0; cursor: pointer; border: 0; padding: 0;
-}
-/* hide the native text but keep the picker indicator clickable across the label */
-.date-picker-input::-webkit-calendar-picker-indicator {
-  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer;
-}
-.view-toggle {
-  display: flex; background: var(--bg); border-radius: 8px;
-  padding: 3px; border: 1px solid var(--border);
-}
-.view-toggle button {
-  padding: 6px 14px; border-radius: 6px;
-  font-size: 13px; font-weight: 500; color: var(--text-muted);
-}
-.view-toggle button.active { background: var(--surface, #ffffff); color: var(--text); box-shadow: var(--shadow-sm); }
-.btn-icon { padding: 8px; border-radius: 8px; color: var(--text-muted); }
-.btn-icon:hover { background: var(--bg); }
-
-/* Granularity toggle (day view) */
-.gran-toggle { display: flex; background: var(--bg); border-radius: 8px; padding: 3px; border: 1px solid var(--border); }
-.gran-toggle button { padding: 6px 11px; border-radius: 6px; font-size: 12.5px; font-weight: 500; color: var(--text-muted); }
-.gran-toggle button.active { background: var(--surface, #ffffff); color: var(--primary-ink); box-shadow: var(--shadow-sm); }
-
-/* Toolbar controls wrap on phones instead of overflowing off-screen. */
-@media (max-width: 600px) {
-  .cal-toolbar { padding: 12px 14px; }
-  .cal-controls { flex-wrap: wrap; gap: 8px; }
-  .date-picker { min-width: 150px; }
-}
+.cal-card { padding: 0; overflow: hidden; container: calendar / inline-size; }
 
 /* ── Day view — table grid ────────────────────────────────────────────────── */
 .cal-scroll { overflow: auto; max-height: 70vh; overscroll-behavior: contain; scrollbar-gutter: stable; }
@@ -912,12 +789,65 @@ button.week-chip, button.month-event { font-family:inherit; text-align:start; wi
 .cal-filter-notice { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:12px 18px; background:var(--primary-soft); border-bottom:1px solid var(--border); color:var(--text); font-size:13px; }
 .cal-filter-notice > svg { flex:none; color:var(--primary-ink); }
 .cal-filter-notice > span { flex:1; min-width:180px; }
-.day-navigation { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 9px 18px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--text-muted); }
-.day-jump-controls { display: flex; gap: 12px; align-items: center; }
-.day-jump-controls button { color: var(--primary-ink); font-weight: 600; white-space: nowrap; flex-shrink: 0; }
-.day-jump-controls button:disabled { opacity: .45; cursor: default; }
-.day-jump-controls select { width: auto; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font: inherit; }
-@media (max-width: 700px) { .day-scroll-hint { display: none; } }
+.day-navigation, .day-stats, .day-stats span, .first-activity, .time-jump, .gran-toggle {
+  display: flex; align-items: center;
+}
+.day-navigation {
+  padding: 8px 20px; gap: 14px; border-bottom: 1px solid var(--border);
+  font-size: 12.5px; color: var(--text-secondary); font-weight: 550;
+}
+.day-stats { gap: 14px; margin-inline-end: auto; }
+.day-stats span, .first-activity { gap: 6px; white-space: nowrap; }
+.day-stats .lucide-calendar-check { color: var(--primary-ink); }
+.day-stats .lucide-graduation-cap { color: var(--purple-ink); }
+.first-activity, .gran-toggle button, .time-jump select {
+  color: inherit; font: inherit; border-radius: 7px; white-space: nowrap;
+}
+.first-activity, .time-jump select { min-height: 34px; }
+.first-activity { color: var(--primary-ink); padding-inline: 6px; font-weight: 600; }
+.time-jump { position: relative; }
+.time-jump svg { position: absolute; pointer-events: none; }
+.time-jump svg:first-child { inset-inline-start: 7px; }
+.time-jump svg:last-child { inset-inline-end: 7px; }
+.time-jump select {
+  appearance: none; border: none; cursor: pointer; background: transparent;
+  padding: 0; padding-inline: 28px 23px; width: 118px;
+}
+.time-jump select:focus-visible { outline: 2px solid var(--primary-ink); }
+.time-jump option { color: var(--text); background: var(--surface); }
+.first-activity:enabled:hover, .time-jump:hover, .gran-toggle button:not(.active):hover {
+  background: var(--surface-hover); color: var(--primary-ink);
+}
+.gran-toggle { padding: 3px; gap: 2px; background: var(--bg); border-radius: 9px; }
+.gran-toggle button { min-height: 29px; padding: 0 11px; font-size: 12px; }
+.gran-toggle button.active { background: var(--surface); color: var(--primary-ink); box-shadow: 0 1px 4px #172f561f; }
+@container calendar (max-width: 755px) {
+  .day-navigation { padding: 8px 12px; gap: 6px; }
+  .day-stats { gap: 9px; }
+  .gran-toggle button { padding: 0 8px; }
+}
+@container calendar (max-width: 655px) {
+  .day-navigation { display: grid; grid-template-columns: auto 1fr; padding: 5px 12px 10px; gap: 3px 8px; }
+  .day-stats { grid-area: 1 / 1 / 2 / 3; flex-wrap: wrap; max-width: calc(100% - 108px); gap: 2px 9px; }
+  .first-activity { grid-area: 1 / 2; justify-self: end; }
+  .gran-toggle { justify-content: space-between; }
+  .first-activity, .time-jump select { min-height: 40px; }
+  .time-jump select { width: 115px; background: var(--bg); }
+  .gran-toggle button { flex: 1; min-height: 34px; }
+}
+@container calendar (max-width: 355px) {
+  .day-navigation { padding-inline: 8px; gap: 3px 5px; font-size: 12px; }
+  .day-stats span, .first-activity { gap: 4px; }
+  .first-activity { padding-inline: 0; }
+  .gran-toggle button { font-size: 11.5px; padding: 0 4px; }
+  .time-jump select { width: 101px; padding-inline: 23px 14px; }
+  .time-jump svg:first-child { inset-inline-start: 4px; }
+  .time-jump svg:last-child { inset-inline-end: 3px; }
+}
+@container calendar (max-width: 305px) {
+  .day-stats svg, .time-jump svg:first-child { display: none; }
+  .time-jump select { width: 87px; padding-inline-start: 7px; }
+}
 .cal-table { border-collapse: collapse; width: 100%; min-width: max-content; }
 
 /* Sticky header row */
@@ -1018,26 +948,12 @@ button.week-chip, button.month-event { font-family:inherit; text-align:start; wi
 }
 .bk-time { font-size: 10px; color: var(--text-muted); white-space: nowrap; margin-top: 1px; }
 
-/* Payment-pending indicator dot — day & week chips */
-.pay-dot {
-  width: 8px; height: 8px; border-radius: 50%;
-  background: #f59e0b;
-  flex-shrink: 0;
-  align-self: flex-start;
-  margin: 4px 4px 0 0;
-  box-shadow: 0 0 0 1.5px #fff;
-}
-.wk-pay-dot {
-  margin: 0 4px 0 2px;
-  align-self: center;
-}
-
 /* ── Day view: positioned event grid ──────────────────────────────────────── */
 .day-grid { --day-head-height: 56px; display: flex; min-width: max-content; }
 
 /* Time gutter */
 .day-gutter {
-  position: sticky; left: 0; z-index: 6;
+  position: sticky; inset-inline-start: 0; z-index: 6;
   width: 64px; min-width: 64px; flex-shrink: 0; background: var(--surface, #ffffff);
   border-right: 1px solid var(--border);
 }
@@ -1128,45 +1044,66 @@ button.week-chip, button.month-event { font-family:inherit; text-align:start; wi
 .day-gridline.is-hour { border-top-color: var(--border); }
 
 
+/* Use the listing swatch itself in every view, including read-only classes. */
+.day-event, .week-chip, .month-event {
+  background: var(--c); color: var(--tc); text-align: start; cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--text) 16%, var(--c));
+  overflow: hidden; font-family: inherit; transition: box-shadow .12s;
+}
+#app .cal-card button:is(.day-event, .week-chip, .month-event):disabled { opacity: 1; }
+.day-event:enabled:hover, .week-chip:enabled:hover, .month-event:enabled:hover {
+  box-shadow: inset 0 0 0 1px var(--tc), 0 2px 7px #0a204222;
+}
 .day-event {
-  position: absolute; overflow: hidden;
-  border-radius: 6px; cursor: pointer;
-  background: color-mix(in srgb, var(--c) 12%, var(--surface)); color: var(--text);
-  border: 1px solid color-mix(in srgb, var(--c) 45%, var(--border)); border-left: 4px solid var(--c); text-align: left; font: inherit; padding: 0;
-  display: flex; box-shadow: 0 1px 2px rgba(0,0,0,.10);
-  transition: box-shadow .12s, filter .12s; z-index: 2;
+  position: absolute; border-radius: 7px; padding: 0; display: flex; z-index: 2;
+  box-shadow: 0 1px 2px #0a204215;
 }
-.day-event:hover { box-shadow: 0 3px 12px rgba(0,0,0,.22); filter: brightness(.95); z-index: 3; }
+.day-event:hover, .day-event:focus-visible { z-index: 3; }
 .day-event-inner {
-  flex: 1; min-width: 0; padding: 6px 8px;
-  display: flex; flex-direction: column; gap: 1px; overflow: hidden;
+  flex: 1; min-width: 0; padding: 5px 9px; display: flex; flex-direction: column;
+  gap: 2px; overflow: hidden; line-height: 1.2;
 }
-.day-event-name {
-  font-size: 12px; font-weight: 500; color: var(--text-secondary);
+.day-event-customer, .day-event-name, .day-event-time, .wk-customer, .wk-name, .wk-time {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  color: inherit; flex: none;
 }
-.day-event-time { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
-.day-event-customer { font-size: 13px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 8px; }
-.day-event.short-event .day-event-inner { padding: 1px 6px; }
-.day-event.short-event .day-event-name { display: none; }
+.day-event-customer { font-size: 13px; font-weight: 750; padding-inline-end: 11px; }
+.day-event-name { font-size: 12px; font-weight: 550; }
+.day-event-time, .wk-time { font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.short-event .day-event-inner { padding: 0 7px; gap: 0; justify-content: center; }
+.short-event .day-event-name, .tiny-event .day-event-time { display: none; }
+.tiny-event .day-event-customer { font-size: 11px; }
 .day-gutter-slot small { display: block; font-size: 9px; color: var(--primary-ink); }
-.wk-customer { font-weight: 700; font-size: 12px; }
-.day-event .pay-dot {
-  position: absolute; top: 4px; right: 4px;
-  width: 7px; height: 7px; border-radius: 50%;
-  background: #f59e0b;
+.day-event .pay-dot, .week-chip .pay-dot {
+  position: absolute; top: 7px; inset-inline-end: 7px;
+}
+.tiny-event .pay-dot { top: 50%; transform: translateY(-50%); }
+.pay-dot, .me-pay-dot {
+  flex: none; width: 7px; height: 7px; border-radius: 50%;
+  background: #f59e0b; box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px #4a2c0b66;
 }
 .cal-empty-note { padding: 40px; text-align: center; color: var(--text-muted); font-size: 14px; }
 
 /* ── Week view ────────────────────────────────────────────────────────────── */
-.week-scroll { overflow-x: auto; }
-.week-table { width: 100%; border-collapse: collapse; }
+.week-scroll { overflow: auto; max-height: 70vh; scroll-padding-block-start: 78px; }
+.week-table { width: 100%; min-width: 985px; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+.week-table th { position: sticky; top: 0; z-index: 2; }
+.week-th-loc, .week-td-loc { position: sticky; inset-inline-start: 0; z-index: 1; }
+.week-table .week-th-loc { width: 17%; z-index: 3; }
+#app .week-table .week-td-day { padding: 5px; }
+#app .week-table .week-td-loc { padding: 10px 12px; vertical-align: middle; }
+@container calendar (max-width: 655px) {
+  .week-table { min-width: 1050px; }
+  .week-table .week-th-loc { min-width: 0; width: 116px; }
+  #app .week-table .week-td-loc { padding: 9px 7px; }
+  .week-scroll { scroll-padding-inline-start: 116px; }
+}
 .week-th-loc {
   padding: 10px 14px; background: var(--bg);
   border-bottom: 2px solid var(--border); border-right: 1px solid var(--border);
   font-size: 12px; color: var(--text-muted); font-weight: 600;
   text-transform: uppercase; letter-spacing: .04em;
-  min-width: 140px; text-align: left;
+  min-width: 140px; text-align: start;
 }
 .week-th-day {
   padding: 10px 8px; background: var(--bg);
@@ -1187,7 +1124,8 @@ button.week-chip, button.month-event { font-family:inherit; text-align:start; wi
   border-bottom: 1px solid var(--border); border-right: 1px solid var(--border);
   background: var(--bg); vertical-align: top;
 }
-.wk-loc-name { display: flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.wk-loc-name { display: flex; align-items: baseline; gap: 5px; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; text-align: start; }
+.wk-loc-name svg { color: var(--primary-ink); flex-shrink: 0; }
 .week-td-day {
   padding: 4px 5px;
   border-bottom: 1px solid var(--border); border-right: 1px solid var(--border);
@@ -1196,21 +1134,21 @@ button.week-chip, button.month-event { font-family:inherit; text-align:start; wi
 .week-td-day.today { background: var(--primary-soft); }
 
 .week-chip {
-  display: flex; align-items: stretch; position: relative;
-  border-radius: 5px; overflow: hidden;
-  cursor: pointer; margin-bottom: 3px;
-  background: var(--c); color: var(--tc); border: 1px solid rgba(0,0,0,.08);
-  transition: box-shadow 0.1s, filter .12s;
+  display: flex; width: 100%; position: relative; padding: 5px 7px;
+  border-radius: 6px; margin-bottom: 3px; line-height: 1.25;
 }
-.week-chip:hover { box-shadow: 0 1px 6px rgba(0,0,0,0.2); filter: brightness(.95); }
-.wk-inner { display: flex; justify-content: space-between; align-items: center; gap: 4px; padding: 6px 8px; flex: 1; min-width: 0; }
-.wk-name { font-size: 11px; font-weight: 700; color: var(--tc); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wk-time { font-size: 10px; color: var(--tc); opacity: .82; white-space: nowrap; flex-shrink: 0; }
+.wk-inner { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wk-customer { font-weight: 700; font-size: 12px; }
+.week-chip:has(.pay-dot) .wk-customer { padding-inline-end: 12px; }
+.wk-name {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  white-space: normal; overflow-wrap: anywhere; font-size: 11px; font-weight: 550;
+}
+.ev-prog-icon { vertical-align: -2px; margin-inline-end: 3px; }
 
 /* ── Month view ───────────────────────────────────────────────────────────── */
-.month-wrap { }
 .month-grid {
-  display: grid; grid-template-columns: repeat(7, 1fr);
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
   border-left: 1px solid var(--border); border-top: 1px solid var(--border);
 }
 .month-dow {
@@ -1236,26 +1174,12 @@ button.week-chip, button.month-event { font-family:inherit; text-align:start; wi
 .month-cell.other-month .month-day-num { color: var(--text-muted); }
 .month-events { display: flex; flex-direction: column; gap: 2px; }
 .month-event {
-  display: flex; align-items: center; gap: 4px;
-  border: 0; border-radius: 3px; padding: 1px 5px;
-  font-size: 11px; font-weight: 500; color: var(--text);
-  background: color-mix(in srgb, var(--c) 12%, var(--surface));
-  border-inline-start: 3px solid var(--c);
-  overflow: hidden;
-  cursor: pointer;
+  display: flex; align-items: center; gap: 4px; width: 100%;
+  border-radius: 5px; padding: 4px 6px; min-height: 23px; font-size: 11px; font-weight: 600;
 }
-.month-event:hover { background: var(--border, #e5e7eb); }
-.me-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
-.me-prog-icon { color: var(--c); flex-shrink: 0; }
-.ev-prog-icon { vertical-align: -2px; margin-right: 3px; opacity: .92; }
+.me-prog-icon { flex: none; }
 .me-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Payment pending dot for month events */
-.me-pay-dot {
-  width: 6px; height: 6px; border-radius: 50%;
-  background: #f59e0b;
-  flex-shrink: 0;
-  margin-left: auto;
-}
+.me-pay-dot { margin-inline-start: auto; margin-inline-end: 1px; }
 .month-more { font-size: 11px; color: var(--text-muted); padding-left: 3px; }
 
 /* ── Legend ───────────────────────────────────────────────────────────────── */
@@ -1276,27 +1200,6 @@ button.week-chip, button.month-event { font-family:inherit; text-align:start; wi
 
 /* ── Phone (≤600px) — 360px-wide fixes; desktop untouched ─────────────────── */
 @media (max-width: 600px) {
-  /* Toolbar: date nav takes the full first row, label ellipsizes instead of
-     pushing past 360px; controls row spreads across the full width. */
-  .date-nav { flex: 1; min-width: 0; }
-  .date-label {
-    font-size: 14px; min-width: 0; flex: 1; justify-content: center;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .date-picker { min-width: 0; }
-  .cal-controls { width: 100%; justify-content: space-between; }
-
-  /* Tap targets ≥44px */
-  .view-toggle button, .gran-toggle button { padding-top: 10px; padding-bottom: 10px; }
-  .btn-icon { padding: 12px; }
-
-  /* iOS zoom guard — input is opacity:0, no visual change */
-  .date-picker-input { font-size: 16px; }
-
-  /* Month view: shorter cells, dots instead of truncated 1-2 char labels */
-  .month-cell { min-height: 72px; padding: 4px; }
-  .month-event .me-label { display: none; }
-
   /* Type floor: nothing below 11px */
   .day-closed-tag { font-size: 11px; }
   .bk-time, .wk-time { font-size: 11px; }
@@ -1304,9 +1207,15 @@ button.week-chip, button.month-event { font-family:inherit; text-align:start; wi
   .day-event-time { font-size: 11px; }
 
   /* Day view: narrower gutter + columns keep more of the event area visible */
-  .day-col { min-width: 170px; }
+  .day-col { min-width: min(240px, calc(100cqi - 74px)); }
   .day-col-head { font-size: 12px; padding: 0 8px; }
   .day-gutter { width: 56px; min-width: 56px; }
 }
-.cal-venue-filter { min-width: 170px; max-width: 220px; }
+@container calendar (max-width: 660px) {
+  .month-cell { min-height: 72px; padding: 3px; }
+  .month-dow { font-size: 11px; padding-inline: 0; }
+  .month-event { min-height: 16px; padding: 2px 4px; justify-content: center; }
+  .month-event .me-label, .month-sd-label { display: none; }
+  .month-more { font-size: 10px; padding-inline: 0; }
+}
 </style>

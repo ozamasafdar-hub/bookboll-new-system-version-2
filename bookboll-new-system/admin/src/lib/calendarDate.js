@@ -3,6 +3,14 @@ export function localCalendarDate(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
+// Parse a local day at noon so stepping works west of UTC and across DST.
+export function stepCalendarDate(date, view, direction) {
+  const day = new Date(date + 'T12:00:00')
+  if (view === 'month') day.setMonth(day.getMonth() + direction, 1)
+  else day.setDate(day.getDate() + direction * (view === 'week' ? 7 : 1))
+  return localCalendarDate(day)
+}
+
 // Group only consecutive selections so skipped days stay visible in a schedule preview.
 export function groupCalendarDates(dates) {
   const months = new Map()
