@@ -9,9 +9,13 @@
  * (toggling a role-default cap OFF records a `revoke`; toggling an extra cap ON
  * records a `grant`).
  */
-import { ref, computed } from 'vue'
-import { PLATFORM_DEPS, CAP_INFO, roleBaseCaps, can, editableCapsForRole, prereqsOf, dependentsOf } from '../lib/permissions.js'
-import { Check, ChevronDown, SlidersHorizontal, MapPin, X, Search, RotateCcw, LockKeyhole } from 'lucide-vue-next'
+import { ref, computed, watch } from 'vue'
+import { PLATFORM_DEPS, CAP_INFO, ROLE_INFO, roleBaseCaps, effectiveCaps, editableCapsForRole, prereqsOf, dependentsOf } from '../lib/permissions.js'
+import {
+  BarChart3, Building2, CalendarDays, Check, ChevronDown, Download, Gift, Globe2,
+  Landmark, Link2, LockKeyhole, MapPin, Megaphone, RotateCcw, Search, Settings,
+  ShieldCheck, SlidersHorizontal, Users, Wallet, X,
+} from 'lucide-vue-next'
 import MultiSelect from './MultiSelect.vue'
 
 const props = defineProps({
@@ -35,10 +39,22 @@ const emit = defineEmits([
 const advancedOpen = ref(false)
 const search = ref('')
 const changedOnly = ref(false)
+const query = computed(() => search.value.trim().toLowerCase())
 const baseCaps = computed(() => roleBaseCaps(props.role))
 const grant = computed(() => props.permissions?.grant || [])
 const revoke = computed(() => props.permissions?.revoke || [])
 const hasCustom = computed(() => grant.value.length > 0 || revoke.value.length > 0)
+const enabled = computed(() => new Set(effectiveCaps(props.role, props.permissions)))
+const isOn = cap => enabled.value.has(cap)
+const isBase = cap => baseCaps.value.includes(cap)
+const isLocked = cap => !isOn(cap) && props.editableCapabilities && !props.editableCapabilities.includes(cap)
+
+const groupIcons = {
+  Operations: CalendarDays, Catalog: Building2, Reports: BarChart3, Marketing: Megaphone,
+  Administration: Users, 'Platform admin': ShieldCheck, 'Business settings': Settings,
+  'Refunds & wallets': Wallet, 'Payment setup': Landmark, 'Export data': Download,
+  'My Website': Globe2, 'Loyalty rewards': Gift,
+}
 
 // Group capabilities by their CAP_INFO.group — limited to the caps that make sense
 // for this role's side (e.g. provider Staff never see platform-only powers).
@@ -47,14 +63,26 @@ const groups = computed(() => {
   for (const key of editableCapsForRole(props.role).filter(c => !props.editableCapabilities || props.editableCapabilities.includes(c) || baseCaps.value.includes(c))) {
     const info = CAP_INFO[key]
     if (!info || info.retired) continue
-    ;(m[info.group] ||= []).push({ key, label: info.label })
+    const setupOnly = key === 'view_wallet' && ['platform_staff', 'platform_viewer'].includes(props.role)
+    ;(m[info.group] ||= []).push({ key, label: setupOnly ? 'View payment setup' : info.label })
   }
-  const query=search.value.trim().toLowerCase()
-  return Object.entries(m).map(([group,caps])=>({group,caps:caps.filter(c=>(!query||(c.label+' '+group).toLowerCase().includes(query))&&(!changedOnly.value||grant.value.includes(c.key)||revoke.value.includes(c.key)))})).filter(g=>g.caps.length)
+  return Object.entries(m).map(([group, items]) => {
+    const caps = items.filter(({ key, label }) =>
+      (!query.value || (label + ' ' + group).toLowerCase().includes(query.value)) &&
+      (!changedOnly.value || grant.value.includes(key) || revoke.value.includes(key))
+    )
+    return { group, caps, count: caps.filter(c => isOn(c.key)).length }
+  }).filter(g => g.caps.length)
 })
 
-const isOn = (cap) => can(cap, props.role, props.permissions)
-const isBase = (cap) => baseCaps.value.includes(cap)
+// Search results open immediately. Clearing filters restores the browsed sections.
+const expanded = ref({})
+const resultExpansion = ref({})
+const filtering = computed(() => !!query.value || changedOnly.value)
+const openGroups = computed(() => filtering.value ? resultExpansion.value : expanded.value)
+const groupOpen = name => openGroups.value[name] ?? (filtering.value || groups.value.length === 1)
+watch([query, changedOnly], () => { resultExpansion.value = {} })
+watch(hasCustom, value => { if (!value) changedOnly.value = false })
 
 // Toggle a capability, cascading dependencies so a contradictory state is
 // impossible: turning a cap ON also turns on its prerequisites (e.g. Manage
@@ -62,7 +90,7 @@ const isBase = (cap) => baseCaps.value.includes(cap)
 // depends on it (View bookings off ⇒ Manage bookings off). The resulting
 // effective set is converted back into { grant, revoke } relative to the role.
 function toggleCap(cap) {
-  if (!isOn(cap) && props.editableCapabilities && !props.editableCapabilities.includes(cap)) return
+  if (isLocked(cap)) return
   const editable = editableCapsForRole(props.role)
   const on = new Set(editable.filter(c => isOn(c)))
   if (on.has(cap)) {
@@ -159,25 +187,65 @@ const programOptions = computed(() => asOptions(scopedPrograms.value))
       </button>
 
       <div v-show="advancedOpen||permissionsOnly" class="pse-adv-body">
-        <div class="pse-tools"><label class="pse-search"><Search :size="16"/><input v-model="search" placeholder="Find a permission" aria-label="Find a permission"/><button v-if="search" type="button" aria-label="Clear permission search" @click="search=''"><X :size="15"/></button></label><button type="button" class="pse-changes" :aria-pressed="changedOnly" @click="changedOnly=!changedOnly">Changes <b>{{grant.length+revoke.length}}</b></button></div>
-        <div class="pse-adv-note">
-          Start from the role’s defaults, then tick to add or untick to remove for this person.
-          <button v-if="hasCustom" type="button" class="pse-reset" @click="resetToRole"><RotateCcw :size="13"/>Reset to role defaults</button>
+        <div class="pse-defaults">
+          <span role="status" class="pse-default-summary">
+            <template v-if="hasCustom">
+              <span v-if="grant.length" class="pse-tag granted">{{ grant.length }} added</span>
+              <span v-if="revoke.length" class="pse-tag revoked">{{ revoke.length }} removed</span>
+            </template>
+            <template v-else>
+              <ShieldCheck :size="17" aria-hidden="true" />
+              Using {{ ROLE_INFO[role]?.label || 'role' }} defaults
+            </template>
+          </span>
+          <button v-if="hasCustom" type="button" class="pse-reset" @click="resetToRole">
+            <RotateCcw :size="14" aria-hidden="true" />Reset to defaults
+          </button>
         </div>
-        <div class="pse-groups">
+        <div class="pse-tools">
+          <div class="pse-search">
+            <Search :size="16" aria-hidden="true" />
+            <input v-model="search" placeholder="Find a permission" aria-label="Find a permission" />
+            <button v-if="search" type="button" aria-label="Clear permission search" @click="search = ''">
+              <X :size="16" />
+            </button>
+          </div>
+          <button type="button" class="pse-changes" :aria-pressed="changedOnly" :disabled="!hasCustom" @click="changedOnly = !changedOnly">
+            <Check v-if="changedOnly" :size="14" aria-hidden="true" />
+            Changes <b>{{ grant.length + revoke.length }}</b>
+          </button>
+        </div>
+        <div v-if="groups.length" class="pse-groups">
           <div v-for="grp in groups" :key="grp.group" class="pse-group">
-            <div class="pse-group-name">{{ grp.group }}<small>{{grp.caps.filter(c=>isOn(c.key)).length}} / {{grp.caps.length}}</small></div>
-            <label v-for="c in grp.caps" :key="c.key" class="pse-cap" :class="{sensitive:c.key==='refund_stripe'||c.key.startsWith('export_')||c.key==='view_customer_wallets'}">
-              <span class="pse-check" :class="{ on: isOn(c.key) }"><Check v-if="isOn(c.key)" :size="12" /></span>
-              <input type="checkbox" :disabled="!isOn(c.key)&&editableCapabilities&&!editableCapabilities.includes(c.key)" :checked="isOn(c.key)" @change="toggleCap(c.key)" class="pse-native-check" />
-              <span class="pse-cap-label">{{ c.label }}</span>
-              <span v-if="!isBase(c.key) && isOn(c.key)" class="pse-tag granted">added</span>
-              <span v-else-if="isBase(c.key) && !isOn(c.key)" class="pse-tag revoked">removed</span>
-            </label>
+            <button type="button" class="pse-group-name" :aria-expanded="groupOpen(grp.group)" @click="openGroups[grp.group] = !groupOpen(grp.group)">
+              <span class="pse-icon" :data-category="grp.group">
+                <component :is="groupIcons[grp.group] || SlidersHorizontal" :size="16" aria-hidden="true" />
+              </span>
+              <span class="pse-group-title">{{ grp.group }}</span>
+              <small :class="{full: grp.count === grp.caps.length}">
+                {{ grp.caps.length === 1 ? (grp.count ? 'On' : 'Off') : `${grp.count} of ${grp.caps.length} enabled` }}
+              </small>
+              <ChevronDown :size="16" aria-hidden="true" />
+            </button>
+            <div v-if="groupOpen(grp.group)" class="pse-items" role="group" :aria-label="grp.group">
+              <label v-for="c in grp.caps" :key="c.key" class="pse-cap" :class="{locked: isLocked(c.key)}">
+                <input type="checkbox" :disabled="isLocked(c.key)" :checked="isOn(c.key)" @change="toggleCap(c.key)" class="pse-native-check" />
+                <span class="pse-check" aria-hidden="true"><Check v-if="isOn(c.key)" :size="14" :stroke-width="3" /></span>
+                <span class="pse-cap-label">{{ c.label }}</span>
+                <LockKeyhole v-if="isLocked(c.key)" :size="14" aria-label="Restricted by your access" />
+                <span v-if="!isBase(c.key) && isOn(c.key)" class="pse-tag granted">Added</span>
+                <span v-else-if="isBase(c.key) && !isOn(c.key)" class="pse-tag revoked">Removed</span>
+              </label>
+            </div>
           </div>
         </div>
-        <p v-if="!groups.length" class="pse-empty">{{changedOnly?'No custom changes match this filter.':'No permissions match your search.'}}</p>
-        <p v-if="platformScope" class="pse-dependency-note"><LockKeyhole :size="14"/>Related permissions update together. Role restrictions always apply.</p>
+        <p v-else class="pse-empty" role="status">
+          {{ filtering ? 'No matching permissions.' : 'No editable permissions for this role.' }}
+          <button v-if="filtering" type="button" class="pse-reset" @click="search = ''; changedOnly = false">Clear filters</button>
+        </p>
+        <p v-if="groups.length && role !== 'data_room'" class="pse-dependency-note">
+          <Link2 :size="15" aria-hidden="true" />Related permissions update together.
+        </p>
       </div>
     </div>
   </div>
@@ -185,7 +253,6 @@ const programOptions = computed(() => asOptions(scopedPrograms.value))
 
 <style scoped>
 .pse { display: flex; flex-direction: column; gap: 14px; }
-.pse-standalone{border:0!important;overflow:visible!important}.pse-standalone .pse-adv-body{padding:0}.pse-tools{display:flex;gap:8px;margin-bottom:16px}.pse-search{display:flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:9px;padding:0 10px;flex:1;min-width:0;color:var(--text-muted)}.pse-search input{border:0;box-shadow:none;background:none;min-width:0;width:100%;padding:12px 0;color:var(--text);font:inherit;font-size:13px;outline:0}.pse-search:focus-within{outline:2px solid var(--primary)}.pse-search button{border:0;background:none;color:inherit;cursor:pointer;display:grid;place-items:center;width:30px;height:36px}.pse-changes{border:1px solid var(--border);border-radius:9px;background:var(--surface);color:var(--text);display:flex;align-items:center;gap:7px;padding:8px 10px;cursor:pointer;font:inherit;font-size:12px}.pse-changes[aria-pressed=true]{border-color:var(--primary);background:var(--primary-soft)}.pse-changes b{background:var(--bg);border-radius:5px;padding:2px 5px}.pse-group-name{display:flex;justify-content:space-between;gap:8px}.pse-group-name small{color:var(--text-muted);font-weight:500;font-size:11px}.pse-standalone .pse-groups{grid-template-columns:1fr}.pse-standalone .pse-group{padding:16px}.pse-standalone .pse-cap{min-height:44px;border-top:1px solid var(--border);padding:10px 0}.pse-cap:has(input:disabled){opacity:.6;cursor:not-allowed}.pse-cap.sensitive .pse-check:not(.on){border-color:#bd8e38}.pse-dependency-note{display:flex;align-items:flex-start;gap:7px;font-size:12px;color:var(--text-muted);line-height:1.5;margin-top:16px}.pse-dependency-note svg{flex-shrink:0}.pse-reset{display:inline-flex;align-items:center;gap:5px;min-height:34px}
 .pse-section-title { font-size: 14px; font-weight: 700; color: var(--text); }
 .pse-hint { font-weight: 500; color: var(--text-muted); }
 
@@ -222,25 +289,99 @@ const programOptions = computed(() => asOptions(scopedPrograms.value))
 .pse-adv-chev { margin-left: auto; color: var(--text-muted); transition: transform .15s; }
 .pse-adv-chev.rot { transform: rotate(180deg); }
 .pse-adv-body { padding: 13px; }
-.pse-adv-note { font-size: 12.5px; color: var(--text-muted); margin-bottom: 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.pse-reset { font-size: 12px; font-weight: 700; color: var(--primary-ink); background: none; border: none; cursor: pointer; text-decoration: underline; }
+.pse-standalone { border: 0; overflow: visible; }
+.pse-standalone .pse-adv-body { padding: 0; }
+.pse-adv-body svg { flex: none; }
+.pse-adv-body button { background: none; border: 0; font: inherit; color: inherit; cursor: pointer; }
+.pse-adv-body button:disabled { cursor: default; color: var(--text-muted); }
+.pse-adv-body button:focus-visible,
+.pse-cap:focus-within { outline: 2px solid var(--primary-ink); outline-offset: -2px; border-radius: 8px; }
 
-.pse-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
-.pse-group { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
-.pse-group-name { font-size: 14px; font-weight: 700; color: var(--text); margin-bottom: 8px; }
-.pse-cap { position: relative; display: flex; align-items: center; gap: 8px; padding: 5px 0; cursor: pointer; font-size: 13px; }
-.pse-check { width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid var(--border); display: flex; align-items: center; justify-content: center; color: #fff; flex-shrink: 0; }
-.pse-check.on { background: var(--primary); border-color: var(--primary); }
-.pse-cap-label { flex: 1; }
-.pse-tag { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 1px 6px; border-radius: 999px; }
-.pse-tag.granted { background: var(--positive-bg, #ecfdf5); color: var(--positive-ink, #047857); }
-.pse-tag.revoked { background: var(--danger-bg, #fef2f2); color: var(--danger-ink, #b91c1c); }
-.pse-native-check { position: absolute; width: 1px; height: 1px; padding: 0; margin: 0; opacity: 0; }
-.pse-cap:has(input:focus-visible) { outline: 2px solid var(--primary-ink); outline-offset: 3px; }
+.pse-defaults, .pse-default-summary, .pse-tools, .pse-search, .pse-adv-body .pse-reset,
+.pse-adv-body .pse-changes, .pse-adv-body .pse-group-name, .pse-cap, .pse-dependency-note {
+  display: flex; align-items: center; gap: 8px;
+}
+.pse-defaults {
+  justify-content: space-between; flex-wrap: wrap; row-gap: 0; min-height: 36px; margin-bottom: 6px;
+  color: var(--text-secondary); font-size: 12.5px; font-weight: 550;
+}
+.pse-default-summary { flex-wrap: wrap; gap: 6px; }
+.pse-default-summary svg { color: var(--positive-ink); }
+.pse-adv-body .pse-reset { font-size: 12px; color: var(--primary-ink); font-weight: 600; min-height: 36px; padding: 0; gap: 5px; }
+.pse-tag { font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 5px; white-space: nowrap; }
+.pse-tag.granted { color: var(--positive-ink); background: var(--positive-bg); }
+.pse-tag.revoked { color: var(--danger-ink); background: var(--danger-bg); }
+
+.pse-tools { align-items: stretch; margin-bottom: 12px; }
+.pse-search, .pse-adv-body .pse-changes {
+  min-height: 42px; border: 1px solid var(--border-strong); background: var(--surface);
+  border-radius: 9px; padding: 0 11px; font-weight: 600; font-size: 12.5px;
+}
+.pse-search { flex: 1; min-width: 0; color: var(--text-muted); padding-inline-end: 4px; }
+.pse-search:focus-within { border-color: var(--primary-ink); box-shadow: 0 0 0 3px var(--primary-soft); }
+.pse-search input {
+  flex: 1; min-width: 0; align-self: stretch; border: 0; outline: none; color: var(--text);
+  font: inherit; font-weight: 400; font-size: 13px; padding: 0; background: none;
+}
+.pse-search input:focus { box-shadow: none !important; }
+.pse-search button { display: grid; place-items: center; width: 36px; height: 38px; padding: 0; }
+.pse-adv-body .pse-changes { gap: 6px; border-color: var(--border); }
+.pse-adv-body .pse-changes[aria-pressed=true] { border-color: var(--primary-ink); background: var(--primary-soft); color: var(--primary-ink); }
+.pse-changes b { font-size: 11.5px; min-width: 20px; padding: 2px 5px; background: var(--bg-subtle); border-radius: 5px; }
+.pse-changes[aria-pressed=true] b { background: var(--surface); }
+
+.pse-groups { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
+.pse-group + .pse-group { border-top: 1px solid var(--border); }
+.pse-adv-body .pse-group-name {
+  width: 100%; text-align: start; padding: 10px 12px; gap: 10px;
+  font-size: 13px; color: var(--text); font-weight: 650; line-height: 1.4;
+}
+.pse-group-name[aria-expanded=true] { background: var(--bg-subtle); }
+.pse-group-name > svg { color: var(--text-muted); }
+.pse-group-name[aria-expanded=true] > svg { transform: rotate(180deg); }
+.pse-group-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pse-group-name small { font-size: 12px; font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.pse-group-name small.full { color: var(--positive-ink); }
+.pse-icon {
+  display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 8px;
+  color: var(--primary-ink); background: var(--primary-soft);
+}
+.pse-icon:is([data-category="Payment setup"],[data-category="Refunds & wallets"]) { color: var(--positive-ink); background: var(--positive-bg); }
+.pse-icon:is([data-category="Reports"],[data-category="Loyalty rewards"],[data-category="Export data"]) { color: var(--purple-ink); background: var(--purple-bg); }
+.pse-cap {
+  position: relative; min-height: 44px; padding: 9px 14px; padding-inline-start: 20px;
+  gap: 10px; cursor: pointer; font-size: 13px; line-height: 1.4; color: var(--text); border-top: 1px solid var(--border);
+}
+.pse-cap.locked { color: var(--text-muted); cursor: not-allowed; }
+.pse-cap-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pse-check {
+  display: grid; place-items: center; width: 19px; height: 19px; border-radius: 5px;
+  border: 1.5px solid var(--text-muted); color: white; flex: none;
+}
+.pse-native-check { position: absolute; width: 19px; height: 19px; margin: 0; opacity: 0; cursor: inherit; }
+.pse-native-check:checked + .pse-check { background: var(--primary); border-color: var(--primary); }
+.pse-dependency-note { margin: 12px 0 0; font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+.pse-adv-body .pse-empty { margin: 0; text-align: center; padding: 18px 0; }
+.pse-empty .pse-reset { margin: 0 auto; }
+@media (hover: hover) {
+  .pse-cap:not(.locked):hover, .pse-adv-body .pse-group-name:hover,
+  .pse-adv-body .pse-changes:enabled:hover { background: var(--surface-hover); }
+  .pse-adv-body .pse-reset:hover { text-decoration: underline; }
+}
 
 @media (max-width: 600px) {
   .pse-scope-card { padding: 14px; }
   .pse-scope-top { flex-direction: column; gap: 8px; }
   .pse-bulk button { min-height: 36px; }
+  .pse-search, .pse-adv-body .pse-changes, .pse-adv-body .pse-reset { min-height: 44px; }
+  .pse-search input { font-size: 16px; }
+  .pse-search input::placeholder { font-size: 13px; }
+  .pse-adv-body .pse-changes { padding: 0 8px; }
+  .pse-adv-body .pse-group-name, .pse-cap { gap: 8px; padding: 10px; }
+  .pse-cap { min-height: 48px; }
+}
+@media (forced-colors: active) {
+  .pse-native-check { position: static; opacity: 1; }
+  .pse-check { display: none; }
 }
 </style>

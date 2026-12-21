@@ -74,6 +74,9 @@ const isPlatformSide = computed(() =>
   || actorRole.value === 'platform_staff'
   || actorRole.value === 'admin'
 )
+const scopedActor = computed(() => isPlatformSide.value && !isSuperAdmin.value && !currentUser.value?.platform_scope_all && (
+  isCountryAdmin.value || ['assigned_country_ids', 'assigned_city_ids', 'assigned_business_ids', 'assigned_location_ids'].some(key => currentUser.value?.[key]?.length)
+))
 const providerVenueLimited = computed(() => !isPlatformSide.value && actorRole.value !== 'provider_admin' && assignedLocationIds.value.length > 0)
 
 // Roles the CURRENT user may assign — you can never grant a role at or above your
@@ -138,8 +141,9 @@ const programs        = ref([])
 const countries       = ref([])
 const cities          = ref([])
 const businesses      = ref([])   // Laravel /admin/businesses
-const SCOPED_ROLES = ['facility_admin', 'provider_supervisor', 'staff', 'provider_viewer', 'admin', 'country_admin', 'platform_staff','platform_viewer','data_room']
-const isScopedRole = (r) => SCOPED_ROLES.includes(r)
+// Preserve existing country admins without offering the legacy role to new accounts.
+const isPlatformRole = role => PLATFORM_ROLES.includes(role) || role === 'country_admin'
+const isScopedRole = role => isProviderScopedRole(role) || (isPlatformRole(role) && role !== 'super_admin')
 const commissionRates = ref({})
 const route = useRoute()
 const teamView = computed(() => route?.path === '/team/platform' ? 'platform' : 'businesses')
@@ -249,7 +253,7 @@ const supportBusiness = ref(null)
 const inviteRoles = computed(() => {
   const inBusiness = adminForm.value.owner_user_id || editing.value?.business_id || editing.value?.role === 'provider_admin'
   const roles = [...assignableRoles.value]
-  if (editing.value && mayEditAccount(editing.value) && ['senior_employee','junior_employee','guard'].includes(editing.value.role)) roles.push(editing.value.role)
+  if (editing.value && mayEditAccount(editing.value) && ['country_admin','senior_employee','junior_employee','guard'].includes(editing.value.role)) roles.push(editing.value.role)
   return roles.filter(r => inBusiness ? PROVIDER_ROLES.includes(r) || r === editing.value?.role : PLATFORM_ROLES.includes(r) || (editing.value && r === editing.value.role))
 })
 function openBusinessNew() { showBusinessSetup.value = true }
@@ -355,7 +359,7 @@ function openAdminEdit(u) {
   adminForm.value = {
     business_name: u.business_name || '', business_types: normalizeBusinessTypes(u.business_types),
     full_name: u.full_name || '', email: u.email || '', role: u.role || 'staff',
-    country_id: u.country_id || '', assigned_country_ids: [...(u.assigned_country_ids || (u.country_id && u.role === 'country_admin' ? [u.country_id] : []))], location_id: u.location_id || '',
+    country_id: u.country_id || '', assigned_country_ids: u.assigned_country_ids?.length ? [...u.assigned_country_ids] : (u.country_id && u.role === 'country_admin' ? [u.country_id] : []), location_id: u.location_id || '',
     owner_user_id: u.owner_user_id || '', status: u.status || 'active',
     username: u.username || '', phone: u.phone || '', city_id: u.city_id || '',
     commission_rate_facility: u.commission_rate_facility ?? null,
@@ -370,7 +374,7 @@ function openAdminEdit(u) {
   }
   // Represent legacy unrestricted access with empty fields. New selections must
   // narrow access instead of being overridden by a hidden global flag.
-  if (PLATFORM_ROLES.includes(u.role) && u.platform_scope_all && !adminAccessWarning.value) {
+  if (isPlatformRole(u.role) && u.platform_scope_all && !adminAccessWarning.value) {
     adminForm.value.platform_scope_all = false
     for (const key of ['assigned_country_ids','assigned_city_ids','assigned_business_ids','assigned_location_ids']) adminForm.value[key] = []
   }
@@ -390,7 +394,7 @@ async function persistAdminUser(payload) {
     country_id: payload.country_id || null,
     ...(payload.assigned_country_ids !== undefined ? { assigned_country_ids: payload.assigned_country_ids } : {}),
     ...(!editing.value?.business_id ? {owner_user_id: payload.owner_user_id || null} : {}),
-    ...(PLATFORM_ROLES.includes(payload.role) ? {platform_scope_all:!!payload.platform_scope_all,assigned_city_ids:payload.assigned_city_ids||[],assigned_business_ids:payload.assigned_business_ids||[]} : {}),
+    ...(isPlatformRole(payload.role) ? {platform_scope_all:!!payload.platform_scope_all,assigned_city_ids:payload.assigned_city_ids||[],assigned_business_ids:payload.assigned_business_ids||[]} : {}),
     custom_permissions: payload.custom_permissions || { grant:[], revoke:[] },
     // Which venues this person may manage. Scoped roles only: for an owner or a
     // platform role the picker is hidden, and sending [] would strip their access.
@@ -403,8 +407,9 @@ async function persistAdminUser(payload) {
   }
   if (payload.password) body.password = payload.password
 
-  const selfEdit = editing.value && String(editing.value.id) === String(currentUser.value?.id)
-  const changes = selfEdit ? { name: body.name, email: body.email, phone: body.phone } : body
+  // Only contact fields are editable for self and the last active owner.
+  if (editing.value && !['active', 'inactive'].includes(body.status) && body.status === editing.value.status) delete body.status
+  const changes = adminAccessWarning.value ? { name: body.name, email: body.email, phone: body.phone } : body
   const res = editing.value
     ? await apiFetch(`/admin/users/${editing.value.id}`, { method: 'PUT', body: changes })
     : await apiFetch('/admin/users', { method: 'POST', body })
@@ -423,7 +428,7 @@ async function saveAdmin() {
   if (saving.value) return
   if (editing.value && (
     String(adminForm.value.owner_user_id || '') !== String(editing.value.owner_user_id || '') ||
-    ((editing.value.business_id || editing.value.owner_user_id) && PLATFORM_ROLES.includes(adminForm.value.role))
+    ((editing.value.business_id || editing.value.owner_user_id) && isPlatformRole(adminForm.value.role))
   )) {
     formError.value='Business ownership and account moves require a reviewed assignment. Open the destination business and choose Assign platform account.'
     return
@@ -468,7 +473,7 @@ async function saveAdmin() {
     return
   }
   const isOwner    = adminForm.value.role === 'provider_admin'
-  const isInternal = PLATFORM_ROLES.includes(adminForm.value.role)
+  const isInternal = isPlatformRole(adminForm.value.role)
   if (isOwner && !editing.value && !adminForm.value.username.trim()) {
     formError.value = 'Company Login Username is required.'
     return
@@ -500,14 +505,14 @@ async function saveAdmin() {
     phone: isOwner ? adminForm.value.phone : (adminForm.value.phone || null),
     business_name: isOwner ? (adminForm.value.business_name || adminForm.value.full_name).trim() : null,
     business_types: isOwner ? normalizeBusinessTypes(adminForm.value.business_types) : null,
-    // The venues ticked in the Access Scope picker. saveAdmin() builds this object
-    // field by field, so anything not named here never reaches the request — which
-    // is why a selection of two venues still submitted an empty list.
+    // Empty arrays grant access to every record within the remaining scope.
     assigned_location_ids: [...(adminForm.value.assigned_location_ids || [])],
+    assigned_listing_ids: [...(adminForm.value.assigned_listing_ids || [])],
+    assigned_program_ids: [...(adminForm.value.assigned_program_ids || [])],
     custom_permissions: adminForm.value.custom_permissions || { grant:[], revoke:[] },
   }
   if (resolvedUsername !== undefined) payload.username = resolvedUsername
-  if (PLATFORM_ROLES.includes(adminForm.value.role)) {
+  if (isInternal) {
     payload.platform_scope_all=adminForm.value.platform_scope_all
     payload.assigned_city_ids=[...(adminForm.value.assigned_city_ids||[])]
     payload.assigned_business_ids=[...(adminForm.value.assigned_business_ids||[])]
@@ -791,7 +796,7 @@ watch(() => currentUser.value?.id, () => load())
 
 const platformTeam = computed(() =>
   allUsers.value.filter(u => {
-    const isPlatformMember = PLATFORM_ROLES.includes(u.role) || u.role === 'country_admin' ||
+    const isPlatformMember = isPlatformRole(u.role) ||
       (isProviderScopedRole(u.role) && !u.owner_user_id)
     return isPlatformMember && !u.business_id && !u.owner_user_id
   })
@@ -1156,7 +1161,7 @@ function avatarColor(id) {
       <BusinessSupportDialog v-if="supportBusiness && isSuperAdmin" :business="supportBusiness" @close="supportBusiness=null" />
       <BusinessAssignment v-if="assignmentBusiness" :business="assignmentBusiness" @close="assignmentBusiness=null" @assigned="assignmentSaved"/>
       <!-- Admin modal -->
-      <PlatformAccessEditor v-if="showModal && PLATFORM_ROLES.includes(adminForm.role) && !adminForm.owner_user_id && !editing?.business_id" :model-value="adminForm" @update:model-value="adminForm=$event;markDirty()" :editing="editing" :roles="inviteRoles" :countries="countries" :cities="cities" :businesses="businesses" :locations="editorLocations" :actor-caps="effectiveCaps(actorRole,currentUser?.custom_permissions)" :warning="adminAccessWarning" :error="formError" :saving="saving" @close="requestCloseTeamModal" @save="saveAdmin"/>
+      <PlatformAccessEditor :scoped-actor="scopedActor" v-if="showModal && isPlatformRole(adminForm.role) && !adminForm.owner_user_id && !editing?.business_id" :model-value="adminForm" @update:model-value="adminForm=$event;markDirty()" :editing="editing" :roles="inviteRoles" :countries="countries" :cities="cities" :businesses="businesses" :locations="editorLocations" :actor-caps="effectiveCaps(actorRole,currentUser?.custom_permissions)" :warning="adminAccessWarning" :error="formError" :saving="saving" @close="requestCloseTeamModal" @save="saveAdmin"/>
       <ProviderAccessEditor v-else-if="showModal && editing && (PROVIDER_ROLES.includes(adminForm.role)||editing.business_id)" :model-value="adminForm" @update:model-value="adminForm=$event;markDirty()" :editing="editing" :roles="inviteRoles" :locations="editorLocations" :listings="editorListings" :programs="editorPrograms" :actor-caps="effectiveCaps(actorRole,currentUser?.custom_permissions)" :business-name="editing.business_name||businesses.find(b=>String(b.id)===String(editing.business_id))?.name||'Business team'" :warning="adminAccessWarning" :error="formError" :saving="saving" :loading="providerOptionsLoading||!providerOptionsReady" @retry="loadProviderOptions(editing)" @close="requestCloseTeamModal" @save="saveAdmin"/>
       <div v-else-if="showModal" class="modal-backdrop" @click.self="requestCloseTeamModal">
         <div class="modal team-dialog" v-dialog="requestCloseTeamModal" @input="markDirty" @change="markDirty">
