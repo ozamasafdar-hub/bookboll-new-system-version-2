@@ -3,6 +3,7 @@ namespace App\Services;
 
 use App\Models\Venue;
 use App\Support\AccessScope;
+use App\Support\GoogleMapsLink;
 use App\Support\HourPeriods;
 use App\Support\QatarMarketGeo;
 use Nnjeim\World\Models\City;
@@ -10,6 +11,7 @@ use Exception;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 
 class VenueService
 {
@@ -75,7 +77,9 @@ class VenueService
         $formData = $request->validate([
             'name'                  => ['required', 'string', 'max:255'],
             'status'                => ['required', 'in:active,inactive'],
-            'maps_url'              => ['required', 'url'],
+            'maps_url'              => ['nullable', 'url', 'max:2048'],
+            'latitude'              => 'nullable|numeric|between:-90,90',
+            'longitude'             => 'nullable|numeric|between:-180,180',
             'country_id'            => ['required', 'integer', 'exists:countries,id'],
             'state_id'              => ['nullable', 'integer', 'exists:states,id'],
             'city_id'               => ['required', 'integer', 'exists:cities,id'],
@@ -91,6 +95,7 @@ class VenueService
 
         $this->locationService->validateVenueLocation($formData);
         \App\Support\PlatformScope::assertVenueDestination($request->user(),$formData);
+        $formData = $this->withVenueDirections($formData);
 
         $schedules = $formData['schedule'];
         unset($formData['schedule']);
@@ -146,7 +151,9 @@ class VenueService
         $formData = $request->validate([
             'name'                  => ['required', 'string', 'max:255'],
             'status'                => ['required', 'in:active,inactive'],
-            'maps_url'              => ['required', 'url'],
+            'maps_url'              => ['nullable', 'url', 'max:2048'],
+            'latitude'              => 'nullable|numeric|between:-90,90',
+            'longitude'             => 'nullable|numeric|between:-180,180',
             'country_id'            => ['required', 'integer', 'exists:countries,id'],
             'state_id'              => ['nullable', 'integer', 'exists:states,id'],
             'city_id'               => ['required', 'integer', 'exists:cities,id'],
@@ -162,6 +169,7 @@ class VenueService
 
         $this->locationService->validateVenueLocation($formData);
         \App\Support\PlatformScope::assertVenueDestination($request->user(),$formData,$venue);
+        $formData = $this->withVenueDirections($formData, $venue);
 
         $schedules = $formData['schedule'];
         unset($formData['schedule']);
@@ -571,9 +579,7 @@ class VenueService
     {
         $validated = $this->validateDashboardVenue($request);
         \App\Support\PlatformScope::assertVenueDestination($request->user(),$validated);
-        if ($validated instanceof \Illuminate\Http\JsonResponse) {
-            return $validated;
-        }
+        $validated = $this->withVenueDirections($validated);
 
         DB::beginTransaction();
         try {
@@ -646,9 +652,7 @@ class VenueService
 
         $validated = $this->validateDashboardVenue($request, false);
         \App\Support\PlatformScope::assertVenueDestination($request->user(),$validated,$venue);
-        if ($validated instanceof \Illuminate\Http\JsonResponse) {
-            return $validated;
-        }
+        $validated = $this->withVenueDirections($validated, $venue);
 
         DB::beginTransaction();
         try {
@@ -675,6 +679,14 @@ class VenueService
             // Every existing-venue business change must use the reviewed cutover,
             // including superadmin edits. A normal details save cannot bypass it.
             unset($attrs['owner_user_id']);
+
+            // Venue editors now use listing photos. Leave historical covers intact.
+            if (! array_key_exists('photos', $validated)) {
+                unset($attrs['photos']);
+                if (! array_key_exists('photo_url', $validated)) {
+                    unset($attrs['photo_url']);
+                }
+            }
 
             $venue->update($attrs);
             if (array_key_exists('hours', $validated)) {
@@ -904,6 +916,46 @@ class VenueService
         $result = \App\Support\GoogleMapsLink::resolve($url);
 
         return sendSuccess('Maps link resolved', $result, 200, false);
+    }
+
+    /** Require a usable pin for new venues and whenever directions or the city change. */
+    private function withVenueDirections(array $data, ?Venue $existing = null): array
+    {
+        $hasLat = isset($data['latitude']);
+        $hasLng = isset($data['longitude']);
+        $url = trim($data['google_maps_url'] ?? $data['maps_url'] ?? '');
+        $moved = $existing && ((int) $existing->city_id !== (int) $data['city_id']
+            || (isset($data['country_id']) && (int) $existing->country_id !== (int) $data['country_id']));
+        if ($existing && ! $moved && ! array_intersect_key($data, array_flip(['latitude', 'longitude', 'maps_url', 'google_maps_url']))) {
+            // Unrelated legacy edits can omit the map fields, preserving the saved pin.
+            return $data;
+        }
+
+        // The client resolves short links via resolveMapsLink before submitting.
+        // Coordinate-bearing links can be read here without making network calls.
+        if (! $hasLat && ! $hasLng && GoogleMapsLink::isAllowedUrl($url)) {
+            $linked = GoogleMapsLink::coordinatesFromUrl($url);
+            if ($linked) {
+                [$data['latitude'], $data['longitude']] = $linked;
+            }
+        }
+        if (! isset($data['latitude'], $data['longitude'])) {
+            throw ValidationException::withMessages([
+                'latitude' => 'Choose a point on the map, use your location or locate a Google Maps link.',
+            ]);
+        }
+
+        $lat = round((float) $data['latitude'], 7);
+        $lng = round((float) $data['longitude'], 7);
+        if ($lat == 0.0 && $lng == 0.0) {
+            throw ValidationException::withMessages(['latitude' => 'Choose a valid venue location.']);
+        }
+
+        // Keep the link within maps_url's 255 characters and in sync with the saved pin.
+        unset($data['google_maps_url']);
+        $data['maps_url'] = sprintf('https://www.google.com/maps/search/?api=1&query=%.7F,%.7F', $lat, $lng);
+
+        return $data;
     }
 
     protected function normalizeDashboardVenueAttrs(array $validated): array

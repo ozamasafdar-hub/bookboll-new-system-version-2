@@ -152,10 +152,20 @@ class GoogleMapsLink
     {
         $decoded = rawurldecode($url);
         $num = '(-?\d{1,3}(?:\.\d+)?)';
+        // A route's starting point and viewport centre are not venue coordinates.
+        if (preg_match('~/dir/|[?&](?:origin|destination|saddr|daddr)=~i', $decoded)) {
+            $pair = $num . '\s*,\s*' . $num;
+            if (preg_match('~[?&](?:destination|daddr)=' . $pair . '(?:[&#\s]|$)~i', $decoded, $m)
+                || preg_match('~/dir/[^/?]*/' . $pair . '(?=/(?:@|data=|\?|$)|[?#]|$)~i', $decoded, $m)) {
+                return self::valid((float) $m[1], (float) $m[2])
+                    ? [round((float) $m[1], 7), round((float) $m[2], 7)] : null;
+            }
+            return null;
+        }
         $patterns = [
             '/!3d' . $num . '!4d' . $num . '/',
-            '/[?&](?:q|query|ll|center|destination|daddr|saddr|sll)=' . $num . '\s*,\s*' . $num . '(?:[&\s]|$)/i',
-            '/\/(?:place|search|dir)\/' . $num . '\s*,\s*' . $num . '(?:[\/?]|$)/i',
+            '/[?&](?:q|query|ll|center)=' . $num . '\s*,\s*' . $num . '(?:[&\s]|$)/i',
+            '/\/(?:place|search)\/' . $num . '\s*,\s*' . $num . '(?:[\/?]|$)/i',
         ];
         foreach ($patterns as $pattern) {
             if (preg_match($pattern, $decoded, $m) && self::valid((float) $m[1], (float) $m[2])) {

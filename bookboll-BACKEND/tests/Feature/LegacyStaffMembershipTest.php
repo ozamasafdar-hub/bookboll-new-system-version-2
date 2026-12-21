@@ -361,6 +361,7 @@ it('links a venue created by a member of an ownerless business to that business'
 
     $res = $this->actingAs($manager)->postJson('/api/admin/venues/dashboard', [
         'name' => 'New Hall', 'status' => 'active', 'country_id' => $country->id, 'city_id' => $city->id,
+        'latitude' => 25.28, 'longitude' => 51.53,
     ]);
     $res->assertOk();
 

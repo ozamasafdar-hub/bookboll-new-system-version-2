@@ -114,11 +114,63 @@ it('accepts the edges of the range', function () {
         ->and((float) $this->venue->longitude)->toBe(180.0);
 });
 
-it('still allows a venue with no pin at all', function () {
-    putVenue(['latitude' => null, 'longitude' => null])->assertOk();
+it('rejects clearing, incomplete or unusable directions without overwriting the pin', function (array $changes) {
+    putVenue($changes)->assertUnprocessable()->assertJsonValidationErrors('latitude');
 
     $this->venue->refresh();
-    expect($this->venue->latitude)->toBeNull()->and($this->venue->longitude)->toBeNull();
+    expect((float) $this->venue->latitude)->toBe(31.479916)
+        ->and((float) $this->venue->longitude)->toBe(74.3266296);
+})->with([
+    'no location' => [['latitude' => null, 'longitude' => null]],
+    'incomplete pair' => [['latitude' => 31.5]],
+    'placeholder' => [['latitude' => 0, 'longitude' => 0]],
+    'unresolved link' => [['google_maps_url' => 'https://maps.app.goo.gl/invalid']],
+    'foreign URL' => [['maps_url' => 'https://example.test/?q=31.5,74.3']],
+]);
+
+it('prefers the new pin over an old pasted link and supports an equator location', function () {
+    putVenue(['latitude' => 0, 'longitude' => 37.5, 'google_maps_url' => $this->venue->maps_url])
+        ->assertOk()->assertJsonPath('data.location.google_maps_url', 'https://www.google.com/maps/search/?api=1&query=0.0000000,37.5000000');
+});
+
+it('extracts a pin from a long Google Maps link and stores compact directions', function () {
+    putVenue(['google_maps_url' => 'https://www.google.com/maps/search/?api=1&query=31.5%2C74.3&extra='.str_repeat('a', 300)])
+        ->assertOk()->assertJsonPath('data.location.latitude', 31.5)
+        ->assertJsonPath('data.location.longitude', 74.3)
+        ->assertJsonPath('data.location.google_maps_url', 'https://www.google.com/maps/search/?api=1&query=31.5000000,74.3000000');
+});
+
+it('uses a route destination and never a route start or viewport for directions', function () {
+    foreach ([
+        'https://maps.google.com/?saddr=32,72&daddr=31.5%2C74.3',
+        'https://www.google.com/maps/dir/32,72/31.5,74.3/@30,73,12z',
+    ] as $link) {
+        putVenue(['google_maps_url' => $link])->assertOk()
+            ->assertJsonPath('data.location.latitude', 31.5)
+            ->assertJsonPath('data.location.longitude', 74.3);
+    }
+
+    putVenue(['google_maps_url' => 'https://www.google.com/maps/dir/32,72/Example/@30,73,12z'])
+        ->assertUnprocessable();
+});
+
+it('requires directions when changing a venue city', function () {
+    $city = City::create([
+        'name' => 'Multan', 'country_id' => $this->country->id,
+        'country_code' => 'PAK', 'state_id' => $this->city->state_id, 'status' => 1,
+    ]);
+    putVenue(['city_id' => $city->id])->assertUnprocessable()->assertJsonValidationErrors('latitude');
+    expect($this->venue->refresh()->city_id)->toBe($this->city->id);
+});
+
+it('preserves omitted historical photos and allows unrelated edits of a legacy venue', function () {
+    $image = 'https://example.test/old-cover.jpg';
+    $this->venue->update(['latitude' => null, 'longitude' => null, 'photos' => [$image], 'photo_url' => $image]);
+    putVenue(['name' => 'New name'])->assertOk();
+    $this->venue->refresh();
+    expect($this->venue->photo_url)->toBe($image)
+        ->and($this->venue->photos)->toBe([$image])
+        ->and($this->venue->maps_url)->toBe('https://maps.google.com/?q=31.4799,74.3266');
 });
 
 it('keeps seven decimal places, the precision the form offers', function () {

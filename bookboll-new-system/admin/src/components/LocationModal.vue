@@ -2,7 +2,6 @@
 import VenueTransfer from './VenueTransfer.vue'
 import BusinessFeeManagement from './BusinessFeeManagement.vue'
 import { isBookbollVenue } from '../lib/finance.js'
-import PhotoOrderEditor from './PhotoOrderEditor.vue'
 /**
  * LocationModal.vue — the ONE shared "New / Edit Location" form.
  *
@@ -14,8 +13,6 @@ import PhotoOrderEditor from './PhotoOrderEditor.vue'
  *     addition to the "Detect my location" button.
  *   - Google Maps share-link field that can auto-drop the pin from the link.
  *   - Address is optional.
- *   - Multiple images via drag-and-drop / file picker with client-side
- *     compression, stored on our own backend, replacing the single photo-URL field.
  *
  * Props : open (Boolean), editing (location row | null)
  * Emits : close, saved(savedRow)
@@ -36,17 +33,16 @@ import { saveFormDraft, loadFormDraft, clearFormDraft, draftAgeLabel } from '../
 import { askConfirm } from '../lib/confirm.js'
 import WeeklyHours from './WeeklyHours.vue'
 import CreationSteps from './CreationSteps.vue'
-import { VENUE_STEPS, venueIssue } from '../lib/creationFlow.js'
+import { VENUE_STEPS, venueIssue, validVenuePin } from '../lib/creationFlow.js'
 import { adminBrandVars, adminBrand, adminLogoSquareStyle } from '../lib/adminBrand.js'
 import { fmtRange12 } from '../lib/slots.js'
 import { useEditorDialog } from '../lib/editorDialog.js'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import {
-  X, Globe2, Banknote, Phone, Save, ArrowLeft, MapPin, LocateFixed, Check, Clock, DollarSign, Building2,
-  Upload, Trash2, Star, TriangleAlert, Loader, Image as ImageIcon, Map as MapIcon, ChevronDown,
+  X, Globe2, Phone, Save, ArrowLeft, MapPin, LocateFixed, Check, Clock, DollarSign, Building2,
+  Map as MapIcon, Link2, ExternalLink,
 } from 'lucide-vue-next'
-import { uploadImage } from '../lib/imageUpload.js'
 
 const props = defineProps({
   guided:Boolean,
@@ -103,34 +99,49 @@ const venueStepIndex = computed(() => VENUE_STEPS.findIndex(step => step.id === 
 const venueStep = computed(() => VENUE_STEPS[venueStepIndex.value] || VENUE_STEPS[0])
 const setupTitle = computed(() => ({
   details: editingExisting.value ? 'Edit your venue location details' : 'Add your venue location details',
-  map: 'Map & photos',
+  map: 'Venue location',
   schedule: 'Opening hours',
   review: 'Review your venue',
 }[tab.value]))
-const venueStepDescription = computed(() => ({ details: 'Start with the essentials. Required fields are marked with an asterisk.', map: 'Add directions and venue photos. These are optional and can be updated later.', schedule: 'Choose when this venue is open for bookings.', review: 'Check your venue before saving. You can return to any step to make changes.' }[tab.value]))
-const hasMapPin = computed(() => form.value.latitude != null && form.value.latitude !== '' && form.value.longitude != null && form.value.longitude !== '' && !coordsInvalid.value)
+const venueStepDescription = computed(() => ({ details: 'Start with the essentials. Required fields are marked with an asterisk.', map: 'Set the pin customers will use for directions.', schedule: 'Choose when this venue is open for bookings.', review: 'Check your venue before saving. You can return to any step to make changes.' }[tab.value]))
+const hasMapPin = computed(() => validVenuePin(form.value))
 async function goVenueStep(step) {
   if (saving.value || !VENUE_STEPS.some(item => item.id === step)) return
-  if (step === 'review' && !(await validateVenue())) return
+  if (step === 'details' && locating.value) cancelLookups()
+  if (step === 'schedule' || step === 'review') {
+    if (locating.value) return
+    if (!hasMapPin.value && form.value.google_maps_url?.trim()) {
+      locationMethod.value = 'link'
+      if (!(await applyMapsLink())) {
+        if (mapsLinkStatus.value) tab.value = 'map'
+        return
+      }
+    }
+    if (!(await validateVenue())) return
+  }
+  errorMsg.value = ''
+  triedSave.value = false
   tab.value = step
   await nextTick()
   if (bodyEl.value) bodyEl.value.scrollTop = 0
   if (props.guided) bodyEl.value?.querySelector('#venue-editor-title')?.focus({ preventScroll: true })
 }
-async function validateVenue() {
-  const issue = venueIssue(form.value, coordsInvalid.value)
+async function validateVenue(detailsOnly = false) {
+  const issue = venueIssue(form.value, detailsOnly)
   if (!issue) { errorMsg.value = ''; return true }
   triedSave.value = true
   errorMsg.value = issue.message
   tab.value = issue.step
   await nextTick()
-  const field = bodyEl.value?.querySelector('.input-invalid:not(:disabled)')
+  const field = bodyEl.value?.querySelector(issue.step === 'map'
+    ? (locationMethod.value === 'link' ? '#venue-maps-link' : '#venue-choose')
+    : '.input-invalid:not(:disabled)')
   field?.scrollIntoView({ block: 'center' })
   field?.focus({ preventScroll: true })
   return false
 }
 function saveLocationDraftNow() {
-  if (saving.value || uploading.value) return
+  if (saving.value) return
   if (!saveFormDraft(locationDraftKey(), locationDraftSnapshot())) { errorMsg.value = 'The draft could not be saved in this browser. Keep this form open and try again.'; return }
   clearDirty()
   toast.success('Draft saved in this browser')
@@ -143,14 +154,6 @@ const loading = ref(false)
 const loadFailed = ref(false)
 const savedFlag = ref(false)
 const errorMsg = ref('')
-// Photo upload state. All four were dropped when image upload moved to the
-// Laravel backend, but handleFiles() and the template still use them:
-// `imgError` threw on open, and `fileInput` being undefined made
-// `fileInput && fileInput.click()` permanently falsy — the picker never opened.
-const uploading = ref(false)
-const imgError = ref('')
-const fileInput = ref(null)     // the hidden <input type="file">
-const dropActive = ref(false)   // drag-and-drop hover state
 const triedSave = ref(false)
 watch(() => [form.value.name, form.value.city_id], () => {
   if (triedSave.value && tab.value === 'details' && form.value.name?.trim() && form.value.city_id) {
@@ -174,7 +177,7 @@ const editingExisting = ref(false)
 function defaultForm() {
   return {
     owner_user_id: '', name: '', city_id: '', address: '', phone: '', description: '',
-    photo_url: '', photos: [], google_maps_url: '', status: 'active',
+    google_maps_url: '', status: 'active',
     latitude: null, longitude: null, timezone_override: null, currency_override: null,
   }
 }
@@ -234,8 +237,6 @@ const ownerLabel = computed(() => {
     || providerName(form.value.owner_user_id)
     || 'External business'
 })
-
-const canSave = computed(() => !!form.value.name && !!form.value.city_id && !coordsInvalid.value)
 
 /** Track which country_ids already have cities fetched (lazy load). */
 const citiesLoadedFor = new Set()
@@ -311,12 +312,6 @@ async function ensureCities(countryId) {
   citiesLoadedFor.add(cid)
 }
 
-function normalizePhotos(row) {
-  if (Array.isArray(row?.photos) && row.photos.length) return [...row.photos]
-  if (row?.photo_url) return [row.photo_url]
-  return []
-}
-
 /** Normalize dashboard hours (flat rows or periods shape) → WeeklyHours UI shape. */
 function normalizeHoursFromApi(raw) {
   if (!Array.isArray(raw) || !raw.length) return defaultHours()
@@ -353,7 +348,7 @@ const currencyChoices = computed(() => {
 })
 async function onCountryChange() {
   form.value.city_id = ''
-  mapRequested.value = false
+  clearPin()
   await ensureCities(selectedCountryId.value)
 }
 
@@ -362,20 +357,17 @@ watch(() => props.open, async (v) => {
   // This modal can open ON TOP of the listing editor ("Edit location schedule"),
   // so it gets its own dirty scope: closing it must not wipe the outer form's
   // unsaved-changes state.
-  if (!v) { destroyMap(); popDirtyScope(); return }
+  if (!v) { cancelLookups(); destroyMap(); popDirtyScope(); return }
   loading.value = true
   loadFailed.value = false
   try {
   pushDirtyScope()
   errorMsg.value = ''
   triedSave.value = false
-  geoStatus.value = 'idle'
-  mapsLinkStatus.value = ''
-  lastResolvedLink = ''
+  cancelLookups()
+  locationMethod.value = ''
   pinPlace.value = null
   typedAddress.value = false
-  imgError.value = ''
-  mapRequested.value = false
   tab.value = props.initialStep==='schedule'?'schedule':'details'
   transferOpen.value=false
   feeSettingsOpen.value=false
@@ -393,10 +385,10 @@ watch(() => props.open, async (v) => {
       form.value = {
         ...defaultForm(),
         ...loc,
-        photos: normalizePhotos(loc),
         owner_user_id: loc.owner_user_id || '',
         city_id: loc.city_id != null ? String(loc.city_id) : '',
       }
+      typedAddress.value = !!loc.address
       hours.value = normalizeHoursFromApi(res.data?.hours)
       connectedListings.value = res.data?.listings || []
       selectedCountryId.value = loc.country_id != null ? String(loc.country_id) : ''
@@ -449,6 +441,7 @@ async function offerLocationDraft() {
   if (resume) {
     typedAddress.value = !!d.data.typedAddress
     if (d.data.form) form.value = { ...form.value, ...d.data.form }
+    if (!editingExisting.value) form.value.currency_override = null
     if (Array.isArray(d.data.hours)) hours.value = d.data.hours
     if (d.data.selectedCountryId !== undefined) selectedCountryId.value = d.data.selectedCountryId
     markDirty()   // restored draft is still unsaved — keep the guard armed
@@ -459,15 +452,14 @@ async function offerLocationDraft() {
 
 // Center the view on the city without saving a pin for the provider.
 const typedAddress = ref(false)
-// Some installations have city names only. Offer pin controls immediately, but
-// don't take over the screen with a world map until the provider requests it.
-const mapRequested = ref(false)
+// A city centre sets the initial view. Only the provider can set the pin.
+const locationMethod = ref('')
 const cityCenter = computed(() => {
   const city = cities.value.find(c => String(c.id) === String(form.value.city_id))
   const lat = parseFloat(city?.latitude), lng = parseFloat(city?.longitude)
   return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? [lat, lng] : null
 })
-const showMap = computed(() => !props.guided || mapRequested.value || hasMapPin.value || !!cityCenter.value)
+const showMap = computed(() => locationMethod.value === 'map' || hasMapPin.value)
 function centerVenueMap() {
   if (hasMapPin.value) {
     mapInst.setView([Number(form.value.latitude), Number(form.value.longitude)], 14)
@@ -497,51 +489,68 @@ function pinIcon() {
 }
 function addMarker(lat, lng) {
   markerInst = L.marker([lat, lng], { draggable: true, icon: pinIcon() }).addTo(mapInst)
-  markerInst.on('dragend', () => { const p = markerInst.getLatLng(); setPoint(p.lat, p.lng, true) })
+  markerInst.on('dragend', () => chooseMapPoint(markerInst.getLatLng()))
 }
-function setPoint(lat, lng, reverse = false) {
-  mapRequested.value = true
-  markDirty()   // map clicks/drags fire no input event, so mark explicitly
-  form.value.latitude = parseFloat(Number(lat).toFixed(7))
-  form.value.longitude = parseFloat(Number(lng).toFixed(7))
-  if (!mapInst) return
-  if (!markerInst) addMarker(lat, lng)
-  else markerInst.setLatLng([lat, lng])
-  if (reverse) reverseGeocode(lat, lng)
+// Ignore late location, short-link and address lookups when the user changes methods.
+let locationRevision = 0
+const locating = computed(() => geoStatus.value === 'detecting' || mapsLinkStatus.value === 'resolving')
+const directionsUrl = computed(() => hasMapPin.value
+  ? 'https://www.google.com/maps/search/?api=1&query=' + Number(form.value.latitude) + ',' + Number(form.value.longitude)
+  : '')
+function cancelLookups() {
+  locationRevision++
+  geoStatus.value = 'idle'
+  mapsLinkStatus.value = ''
 }
-/* ── Typing the coordinates in by hand ────────────────────────────────────────
-   The pin is the easy path, but it is not always the available one: a provider
-   may have the figures from a survey, a GPS reading or a colleague, and dropping
-   a pin accurately enough to matter (a court inside a school compound) is fiddly.
-   These two inputs bind to the SAME form fields the map writes, so the map and
-   the boxes stay in step both ways without a watcher — clicking the map fills the
-   numbers in, and committing a number moves the pin. */
-function inRange(v, max) {
-  const n = Number(v)
-  return Number.isFinite(n) && Math.abs(n) <= max
+function clearPin(keepLink = false) {
+  cancelLookups()
+  markerInst?.remove()
+  markerInst = null
+  pinPlace.value = null
+  form.value.latitude = form.value.longitude = null
+  if (!typedAddress.value) form.value.address = ''
+  if (!keepLink) {
+    form.value.google_maps_url = ''
+    locationMethod.value = ''
+  }
+  markDirty()
 }
-const coordsInvalid = computed(() => {
-  const blank = (v) => v === null || v === undefined || v === ''
-  const la = form.value.latitude, ln = form.value.longitude
-  if (blank(la) && blank(ln)) return false          // no pin yet is allowed
-  if (blank(la) !== blank(ln)) return true          // half a coordinate is not
-  return !inRange(la, 90) || !inRange(ln, 180)
-})
-/** Commit a typed value: move the pin to it. */
-function applyTypedCoords() {
-  if (coordsInvalid.value) return
-  if (!hasMapPin.value) {
-    markerInst?.remove()
-    markerInst = null
+function selectMethod(method) {
+  cancelLookups()
+  if (method !== 'link' && !hasMapPin.value) form.value.google_maps_url = ''
+  locationMethod.value = method
+  errorMsg.value = ''
+  if (method === 'link') nextTick(() => bodyEl.value?.querySelector('#venue-maps-link')?.focus())
+  if (method === 'geo') detectGeoLocation()
+  if (method === 'map') nextTick(() => mapEl.value?.focus({ preventScroll: true }))
+}
+function setPoint(lat, lng, reverse = false, fromLink = false) {
+  const latitude = Number(Number(lat).toFixed(7))
+  const longitude = Number(Number(lng).toFixed(7))
+  if (!validVenuePin({ latitude, longitude })) {
+    clearPin()
+    errorMsg.value = 'Choose a valid point on the map.'
     return
   }
-  const lat = Number(form.value.latitude)
-  const lng = Number(form.value.longitude)
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return
-  // No reverse geocode: someone who typed an exact coordinate did not ask for
-  // their address field to be rewritten underneath them.
-  setPoint(lat, lng)
-  if (mapInst) mapInst.setView([lat, lng], Math.max(mapInst.getZoom() || 0, 15))
+  cancelLookups()
+  if (!fromLink) form.value.google_maps_url = ''
+  if (!typedAddress.value) form.value.address = ''
+  pinPlace.value = null
+  errorMsg.value = ''
+  triedSave.value = false
+  form.value.latitude = latitude
+  form.value.longitude = longitude
+  markDirty()
+  if (mapInst) {
+    if (!markerInst) addMarker(latitude, longitude)
+    else markerInst.setLatLng([latitude, longitude])
+  }
+  if (reverse) reverseGeocode(latitude, longitude, locationRevision)
+}
+function chooseMapPoint(point) {
+  locationMethod.value = 'map'
+  const { lat, lng } = point.wrap()
+  setPoint(lat, lng, true)
 }
 
 function initMap() {
@@ -557,19 +566,20 @@ function initMap() {
     attribution: '&copy; OpenStreetMap contributors',
   }).addTo(mapInst)
   if (hasPoint) addMarker(lat, lng)
-  mapInst.on('click', (e) => setPoint(e.latlng.lat, e.latlng.lng, true))
+  mapInst.on('click', e => chooseMapPoint(e.latlng))
   setTimeout(() => mapInst && mapInst.invalidateSize(), 250)
 }
 function destroyMap() {
   if (mapInst) { mapInst.remove(); mapInst = null; markerInst = null }
 }
 onBeforeUnmount(() => {
+  cancelLookups()
   destroyMap()
   if (props.open) popDirtyScope()
 })
 
 // ── Reverse geocode (OpenStreetMap Nominatim) → auto-fill country/city/address ──
-const geoStatus = ref('idle')   // idle | detecting | done | error
+const geoStatus = ref('idle')   // idle | detecting | error
 /* Where the pin actually landed, so the form can say so next to the country/city
    pickers. A provider based in one country adding a venue in another used to
    get silent "UAE" venues: the pin was right but the city (and so the country
@@ -584,23 +594,24 @@ const pinMismatch = computed(() => {
   if (!form.value.city_id) return `The pin is in ${p.cityName ? p.cityName + ', ' : ''}${p.countryName}. Pick the city so the venue is listed in the right place.`
   return ''
 })
-async function reverseGeocode(lat, lng) {
+async function reverseGeocode(lat, lng, revision) {
   try {
     const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=14&addressdetails=1`, {
       headers: { 'Accept-Language': 'en' },
     })
     const data = await res.json()
-    if (!props.open || Math.abs(form.value.latitude-lat) > 1e-6 || Math.abs(form.value.longitude-lng) > 1e-6) return
+    if (!props.open || revision !== locationRevision) return
     const addr = data.address || {}
     const iso = (addr.country_code || '').toUpperCase()
     const matchedCountry = countries.value.find(c => c.iso_code === iso)
     const cityCandidates = [addr.city, addr.town, addr.municipality, addr.village, addr.city_district, addr.county, addr.state_district, addr.state, addr.region]
       .map(v => String(v || '').trim()).filter(Boolean)
     let matchedCity = null
-    if (matchedCountry && !(props.guided && form.value.city_id)) {
+    if (matchedCountry && !form.value.city_id) {
       const countryChanged = String(selectedCountryId.value || '') !== String(matchedCountry.id)
       selectedCountryId.value = String(matchedCountry.id)
       await ensureCities(matchedCountry.id)
+      if (revision !== locationRevision || form.value.city_id) return
       const inCountry = cities.value.filter(c => String(c.country_id) === String(matchedCountry.id))
       // A city kept from the previous country would silently file the venue there.
       if (countryChanged) {
@@ -637,15 +648,16 @@ async function reverseGeocode(lat, lng) {
 
 function detectGeoLocation() {
   if (!navigator.geolocation) { geoStatus.value = 'error'; return }
+  const revision = ++locationRevision
   geoStatus.value = 'detecting'
   navigator.geolocation.getCurrentPosition(
     (pos) => {
-      geoStatus.value = 'done'
+      if (revision !== locationRevision) return
       const { latitude, longitude } = pos.coords
       setPoint(latitude, longitude, true)
       if (mapInst) mapInst.setView([latitude, longitude], 15)
     },
-    () => { geoStatus.value = 'error' },
+    () => { if (revision === locationRevision) geoStatus.value = 'error' },
     { timeout: 10000 }
   )
 }
@@ -653,16 +665,18 @@ function detectGeoLocation() {
 // ── Google Maps share-link → coordinates ──
 // '' | 'resolving' | 'ok' | 'approx' | 'nocoords' | 'notmaps' | 'error'
 const mapsLinkStatus = ref('')
-let lastResolvedLink = ''   // blur + "Locate" click both fire; resolve a link once
 const NUM = '(-?\\d{1,3}(?:\\.\\d+)?)'
 /** Coordinates that are right there in the URL — no network needed. */
 function coordsFromMapsUrl(url) {
   let decoded = url
   try { decoded = decodeURIComponent(url) } catch { /* keep raw */ }
+  // Leave routes and place links to the shared resolver. Their first
+  // coordinate can be a starting point or just the viewport centre.
+  if (/\/dir\/|[?&](?:origin|destination|saddr|daddr)=|°/i.test(decoded)) return null
   const tries = [
     new RegExp(`!3d${NUM}!4d${NUM}`),
-    new RegExp(`[?&](?:q|query|ll|center|destination|daddr|saddr|sll)=${NUM}\\s*,\\s*${NUM}(?:[&\\s]|$)`, 'i'),
-    new RegExp(`/(?:place|search|dir)/${NUM}\\s*,\\s*${NUM}(?:[/?]|$)`, 'i'),
+    new RegExp(`[?&](?:q|query|ll|center)=${NUM}\\s*,\\s*${NUM}(?:[&\\s]|$)`, 'i'),
+    new RegExp(`/(?:place|search)/${NUM}\\s*,\\s*${NUM}(?:[/?]|$)`, 'i'),
     new RegExp(`@${NUM},${NUM}`),
   ]
   for (const re of tries) {
@@ -675,73 +689,55 @@ function coordsFromMapsUrl(url) {
 }
 function looksLikeMapsLink(url) {
   try {
-    const host = new URL(url).hostname.toLowerCase()
-    return /(^|\.)(maps\.app\.goo\.gl|goo\.gl|g\.co)$/.test(host) || /(^|\.)google\.[a-z.]+$/.test(host)
+    const { protocol, hostname, pathname, username, password, port } = new URL(url)
+    if (!/^https?:$/.test(protocol) || username || password || port) return false
+    if (hostname === 'maps.app.goo.gl') return pathname.length > 1
+    if (hostname === 'goo.gl') return pathname.startsWith('/maps/')
+    if (hostname === 'g.co') return pathname.startsWith('/kgs/') || pathname.startsWith('/maps/')
+    return /^(?:(?:www|maps)\.)?google\.(?:com|[a-z]{2}|(?:com|co)\.[a-z]{2})$/.test(hostname) &&
+      (hostname.startsWith('maps.') || /^\/maps(?:\/|$)/.test(pathname))
   } catch { return false }
 }
-function placePin(lat, lng) {
-  setPoint(lat, lng, true)
-  if (mapInst) mapInst.setView([lat, lng], 16)
-}
-async function applyMapsLink(force = false) {
+async function applyMapsLink() {
   const url = (form.value.google_maps_url || '').trim()
-  if (!url) { mapsLinkStatus.value = ''; lastResolvedLink = ''; return }
-  if (!force && url === lastResolvedLink) return
-  lastResolvedLink = url
+  if (!url || locating.value) return
+  errorMsg.value = ''
+  clearPin(true)
+  const revision = locationRevision
   if (!looksLikeMapsLink(url)) { mapsLinkStatus.value = 'notmaps'; return }
-
   const direct = coordsFromMapsUrl(url)
-  if (direct) { placePin(direct.lat, direct.lng); mapsLinkStatus.value = 'ok'; return }
-
-  // Short share links (maps.app.goo.gl/…) only redirect to the long URL that
-  // holds the coordinates; the server follows that redirect for us.
-  mapsLinkStatus.value = 'resolving'
-  const res = await resolveMapsLink(url)
-  if (url !== (form.value.google_maps_url || '').trim()) return   // they pasted another link meanwhile
-  if (!res.success) { mapsLinkStatus.value = 'error'; return }
-  const d = res.data || {}
-  if (d.latitude != null && d.longitude != null) {
-    placePin(Number(d.latitude), Number(d.longitude))
-    mapsLinkStatus.value = d.source === 'geocoded' ? 'approx' : 'ok'
-  } else {
-    mapsLinkStatus.value = 'nocoords'
-  }
-}
-
-async function handleFiles(files) {
-  imgError.value = ''
-  const list = Array.from(files).filter(f => f.type.startsWith('image/'))
-  if (!list.length) { imgError.value = 'Please choose image files.'; return }
-  uploading.value = true
-  try {
-    for (const f of list) {
-      const { url, error } = await uploadImage(f, 'venues')
-      if (error) { imgError.value = error; break }
-      if (url) form.value.photos.push(url)
+  let point = direct && { latitude: direct.lat, longitude: direct.lng }
+  if (!point) {
+    mapsLinkStatus.value = 'resolving'
+    try {
+      const res = await resolveMapsLink(url)
+      if (revision !== locationRevision) return
+      if (!res.success) { mapsLinkStatus.value = 'error'; return }
+      point = res.data
+    } catch {
+      if (revision === locationRevision) mapsLinkStatus.value = 'error'
+      return
     }
-  } finally {
-    uploading.value = false
   }
+  if (!point || !validVenuePin(point)) { mapsLinkStatus.value = 'nocoords'; return }
+  setPoint(point.latitude, point.longitude, true, true)
+  if (!hasMapPin.value) return
+  mapInst?.setView([point.latitude, point.longitude], 16)
+  mapsLinkStatus.value = point.source === 'geocoded' ? 'approx' : 'ok'
+  return true
 }
-function onFileChange(e) { if (e.target.files?.length) handleFiles(e.target.files); if (fileInput.value) fileInput.value.value = '' }
-function onDrop(e) { dropActive.value = false; if (e.dataTransfer?.files?.length) handleFiles(e.dataTransfer.files) }
-function removePhoto(i) { form.value.photos.splice(i, 1) }
-function makePrimary(i) { if (i === 0) return; const [p] = form.value.photos.splice(i, 1); form.value.photos.unshift(p) }
 
 // ── Save ──
 // Continue only moves between steps; the final action performs the write.
 async function saveAndContinue() {
-  if (saving.value || uploading.value) return
-  if (tab.value === 'details' && !(await validateVenue())) return
-  if (tab.value === 'map' && coordsInvalid.value) { await validateVenue(); return }
-  errorMsg.value = ''
-  triedSave.value = false
+  if (saving.value || locating.value) return
+  if (tab.value === 'details' && !(await validateVenue(true))) return
   await goVenueStep(VENUE_STEPS[Math.min(venueStepIndex.value + 1, VENUE_STEPS.length - 1)].id)
 }
 async function save(andClose = true) {
-  if (saving.value || uploading.value || loading.value || loadFailed.value) return
+  if (saving.value || locating.value || loading.value || loadFailed.value) return
   if (editingExisting.value && (String(form.value.owner_user_id || '') !== String(originalOwnership.value.owner_user_id || '') || String(form.value.business_id || '') !== String(originalOwnership.value.business_id || ''))) { errorMsg.value='Use the reviewed venue transfer process to change business ownership.'; tab.value='details'; return }
-  if (venueIssue(form.value, coordsInvalid.value)) { await validateVenue(); return }
+  if (venueIssue(form.value)) { await validateVenue(); return }
   triedSave.value = false
   saving.value = true
   errorMsg.value = ''
@@ -760,14 +756,11 @@ async function save(andClose = true) {
       address: form.value.address || '',
       phone: form.value.phone || '',
       description: form.value.description || '',
-      google_maps_url: form.value.google_maps_url || null,   // nullable
-      photos: form.value.photos || [],
-      photo_url: form.value.photos?.[0] || '',   // keep legacy single field mirrored
       status: form.value.status || 'active',
-      latitude: form.value.latitude === '' || form.value.latitude == null ? null : Number(form.value.latitude),
-      longitude: form.value.longitude === '' || form.value.longitude == null ? null : Number(form.value.longitude),
+      latitude: Number(form.value.latitude),
+      longitude: Number(form.value.longitude),
       timezone_override: form.value.timezone_override || null,
-      currency_override: form.value.currency_override || null,
+      currency_override: editingExisting.value ? form.value.currency_override || null : null,
       hours: hours.value,
     }
     const res = editingId.value
@@ -928,7 +921,7 @@ async function applyScheduleToSelected() {
               <label for="venue-city" class="form-label">City <span style="color:var(--danger-ink)">*</span></label>
               <div class="venue-input">
               <MapPin v-if="guided" :size="18" aria-hidden="true" />
-              <select id="venue-city" required :aria-invalid="triedSave && !form.city_id" v-model="form.city_id" :class="{ 'input-invalid': triedSave && !form.city_id }" :disabled="!selectedCountryId || !!loadingCities || !!cityError">
+              <select id="venue-city" required :aria-invalid="triedSave && !form.city_id" v-model="form.city_id" @change="clearPin()" :class="{ 'input-invalid': triedSave && !form.city_id }" :disabled="!selectedCountryId || !!loadingCities || !!cityError">
                 <option value="">{{ loadingCities ? 'Loading cities…' : selectedCountryId ? 'Select city' : 'Select country first' }}</option>
                 <option v-for="c in citiesForCountry" :key="c.id" :value="c.id">{{ c.name }}</option>
               </select>
@@ -945,18 +938,7 @@ async function applyScheduleToSelected() {
           </p>
 
           <!-- Inherited geo preview -->
-          <div v-if="guided" class="form-group">
-            <label for="venue-currency" class="form-label">Venue currency</label>
-            <div class="venue-input">
-              <Banknote :size="18" aria-hidden="true" />
-              <select id="venue-currency" v-model="form.currency_override" :disabled="!selectedCountryId">
-                <option :value="null">{{ resolvedGeo.defaultCurrency ? resolvedGeo.defaultCurrency + ' (default)' : 'Country default' }}</option>
-                <option v-for="c in currencyChoices" :key="c.code" :value="c.code">{{ c.code }} — {{ c.name }}</option>
-              </select>
-            </div>
-            <span v-if="resolvedGeo.timezone" class="form-hint">{{ resolvedGeo.timezone }}</span>
-          </div>
-          <div v-else-if="resolvedGeo.timezone || resolvedGeo.currency" class="geo-inherited-preview">
+          <div v-if="!guided && (resolvedGeo.timezone || resolvedGeo.currency)" class="geo-inherited-preview">
             <div class="geo-inherited-title">{{ resolvedGeo.timezone ? 'Currency & time zone' : 'Venue currency' }}</div>
             <div class="geo-inherited-pills">
               <span v-if="resolvedGeo.timezone" class="geo-pill"><Clock :size="11" />{{ resolvedGeo.timezone }}</span>
@@ -966,7 +948,7 @@ async function applyScheduleToSelected() {
             <!-- Currency is the only override that changes anything (listing/program prices).
                  The old free-text timezone override drove nothing, so it's gone — timezone
                  simply follows the city/country shown above. -->
-            <details style="margin-top:10px;">
+            <details v-if="editingExisting" style="margin-top:10px;">
               <summary style="font-size:12px; color:var(--text-muted); cursor:pointer;">Charge prices in a different currency</summary>
               <div class="form-row" style="margin-top:10px;">
                 <div class="form-group">
@@ -982,7 +964,7 @@ async function applyScheduleToSelected() {
           </div>
 
           <!-- Phone (address is derived from the map pin) -->
-          <div class="form-group" :style="!guided && {marginTop:'14px'}">
+          <div class="form-group venue-wide" :style="!guided && {marginTop:'14px'}">
             <label for="venue-phone" class="form-label">Phone <span class="opt-tag">optional</span></label>
             <div class="venue-input">
               <Phone v-if="guided" :size="17" aria-hidden="true" />
@@ -999,119 +981,55 @@ async function applyScheduleToSelected() {
 
           </div>
           <div v-show="tab === 'map'" class="cf-form-card venue-directions">
-          <div v-if="guided" class="form-group">
-            <label class="form-label" for="venue-address">Street address <span class="opt-tag">optional</span></label>
-            <input id="venue-address" v-model="form.address" maxlength="255" autocomplete="street-address" placeholder="Street, building and entrance" @input="typedAddress = true" />
-          </div>
-          <!-- Map picker -->
-          <div class="form-group" style="margin-top:14px;">
-            <label v-if="!guided" class="form-label"><MapIcon :size="13" style="vertical-align:-2px;" /> Pin the location on the map</label>
-            <div class="map-toolbar" :class="{ 'map-actions': !showMap }">
-              <span v-if="showMap" class="map-hint">Tap the map or drag the pin to your venue.</span>
-              <button v-else type="button" class="btn btn-secondary btn-sm" @click="mapRequested = true">
-                <MapIcon :size="16" aria-hidden="true" /> Choose on map
+            <div class="venue-methods" role="group" aria-label="Choose a venue location" :aria-describedby="!hasMapPin && !locationMethod ? 'venue-directions-hint' : undefined">
+              <button id="venue-choose" type="button" :aria-pressed="locationMethod === 'map'" @click="selectMethod('map')">
+                <MapIcon aria-hidden="true" :size="21" />Choose on map
               </button>
-              <button class="btn btn-secondary btn-sm" :disabled="geoStatus === 'detecting'" @click="detectGeoLocation">
-                <LocateFixed :size="13" />
-                {{ geoStatus === 'detecting' ? 'Detecting…' : 'Use my location' }}
+              <button type="button" :aria-pressed="locationMethod === 'geo'" :disabled="geoStatus === 'detecting'" @click="selectMethod('geo')">
+                <LocateFixed aria-hidden="true" :size="21" />{{ geoStatus === 'detecting' ? 'Locating…' : 'Use my location' }}
+              </button>
+              <button type="button" :aria-pressed="locationMethod === 'link'" @click="selectMethod('link')">
+                <Link2 aria-hidden="true" :size="21" />Google Maps link
               </button>
             </div>
-            <div v-show="showMap" ref="mapEl" class="bb-map"></div>
-            <div v-if="geoStatus === 'error'" class="geo-error" style="margin-top:6px;">Location access denied or unavailable — pin it manually on the map.</div>
-
-            <!-- Editable coordinates, bound to the same fields the map writes: drag
-                 the pin and these fill in; type a value and the pin moves. -->
-            <details class="manual-coordinates" :open="coordsInvalid">
-            <summary>Enter coordinates manually</summary>
-            <div class="coord-row">
-              <div class="coord-field">
-                <label for="venue-latitude" class="form-label">Latitude</label>
-                <input
-                  id="venue-latitude"
-                  v-model="form.latitude"
-                  type="number" step="any" min="-90" max="90" inputmode="decimal"
-                  placeholder="−90 to 90"
-                  :class="{ 'input-invalid': coordsInvalid }"
-                  @change="applyTypedCoords" @keyup.enter="applyTypedCoords"
-                />
+            <p id="venue-directions-hint" class="location-hint" v-if="!hasMapPin && !locationMethod">Set a pin so customers can find your venue.</p>
+            <div v-if="locationMethod === 'link'" class="maps-link-row">
+              <input id="venue-maps-link" type="url" aria-label="Google Maps link" v-model="form.google_maps_url" maxlength="2048"
+                placeholder="Paste a Google Maps link" @input="clearPin(true); errorMsg = ''" @keydown.enter.prevent="applyMapsLink()" />
+              <button type="button" class="btn btn-secondary" @click="applyMapsLink" :disabled="!form.google_maps_url?.trim() || locating">
+                {{ locating ? 'Locating…' : 'Locate' }}
+              </button>
+            </div>
+            <div v-if="geoStatus === 'error'" role="alert" class="geo-error">Location unavailable. Allow location access or choose another method.</div>
+            <div v-if="mapsLinkStatus === 'notmaps'" role="alert" class="geo-error">Paste a valid Google Maps link.</div>
+            <div v-if="['error','nocoords'].includes(mapsLinkStatus)" role="alert" class="geo-error">We couldn’t find this location. Try another link or choose a point on the map.</div>
+            <div v-show="showMap" class="venue-map">
+              <div ref="mapEl" class="bb-map" aria-label="Venue map" @keydown.enter.self.prevent="mapInst && chooseMapPoint(mapInst.getCenter())"></div>
+              <div v-if="hasMapPin" class="venue-pin">
+                <a :href="directionsUrl" target="_blank" rel="noopener noreferrer"><Check :size="16" aria-hidden="true" />View pin in Google Maps <ExternalLink :size="13" aria-hidden="true" /></a>
+                <button type="button" @click="clearPin()">Clear pin</button>
               </div>
-              <div class="coord-field">
-                <label for="venue-longitude" class="form-label">Longitude</label>
-                <input
-                  id="venue-longitude"
-                  v-model="form.longitude"
-                  type="number" step="any" min="-180" max="180" inputmode="decimal"
-                  placeholder="−180 to 180"
-                  :class="{ 'input-invalid': coordsInvalid }"
-                  @change="applyTypedCoords" @keyup.enter="applyTypedCoords"
-                />
-              </div>
+              <p v-else class="location-hint">Tap the venue entrance or press Enter to pin the centre.</p>
             </div>
-            </details>
-            <div v-if="coordsInvalid" class="geo-error" style="margin-top:6px;">
-              Latitude must be between −90 and 90, longitude between −180 and 180 — and both are needed, not one.
+            <p v-if="mapsLinkStatus === 'approx' || pinMismatch" class="location-hint venue-warning">{{ pinMismatch || 'This location is approximate. Drag the pin to the entrance.' }}</p>
+            <div class="form-group venue-address">
+              <label class="form-label" for="venue-address">Street address <span class="opt-tag">optional</span></label>
+              <input id="venue-address" v-model="form.address" maxlength="255" autocomplete="street-address" placeholder="Street, building and entrance" @input="typedAddress = true" />
             </div>
-            <div v-else-if="hasMapPin" class="geo-success" style="margin-top:6px;">
-              <Check :size="13" />Map pin added<template v-if="pinPlace?.countryIso"> · {{ pinPlace.cityName ? pinPlace.cityName + ', ' : '' }}{{ pinPlace.countryName }}</template>
-            </div>
-            <div v-if="pinMismatch" class="form-hint" style="margin-top:6px;color:var(--warning-ink);">{{ pinMismatch }}</div>
-          </div>
-
-          <!-- Google Maps link -->
-          <div class="form-group" style="margin-top:14px;">
-            <label for="venue-maps-link" class="form-label">Google Maps link <span class="opt-tag">optional</span></label>
-            <div class="maps-link-row">
-              <input id="venue-maps-link" type="url" v-model="form.google_maps_url" placeholder="Paste a Google Maps link…" @blur="applyMapsLink()" @keyup.enter.prevent="applyMapsLink(true)" />
-              <button type="button" class="btn btn-secondary btn-sm" @click="applyMapsLink(true)" :disabled="!form.google_maps_url || mapsLinkStatus === 'resolving'">{{ mapsLinkStatus === 'resolving' ? 'Locating…' : 'Locate' }}</button>
-            </div>
-            <div v-if="mapsLinkStatus === 'resolving'" class="form-hint">Reading the location from the link…</div>
-            <div v-else-if="mapsLinkStatus === 'ok'" class="form-hint" style="color:var(--positive-ink);">Pin moved to the link's location.</div>
-            <div v-else-if="mapsLinkStatus === 'approx'" class="form-hint" style="color:var(--warning-ink);">Check the approximate pin on the map.</div>
-            <div v-else-if="mapsLinkStatus === 'nocoords'" class="form-hint" style="color:var(--warning-ink);">No pin found in the link. Choose the location on the map.</div>
-            <div v-else-if="mapsLinkStatus === 'notmaps'" class="form-hint" style="color:var(--warning-ink);">This doesn't look like a Google Maps link. Open the place in Google Maps, tap Share and paste the link here.</div>
-            <div v-else-if="mapsLinkStatus === 'error'" class="form-hint" style="color:var(--warning-ink);">Couldn’t read the link. Try Locate again or choose the location on the map.</div>
-            <div v-else-if="!guided" class="form-hint">Customers use this link for directions. Without a link, we use your map pin.</div>
-          </div>
-
-          <!-- Images -->
-          <div class="form-group" style="margin-top:14px;">
-            <label class="form-label"><ImageIcon v-if="!guided" :size="13" style="vertical-align:-2px;" /> Photos <span class="opt-tag">optional</span></label>
-            <div
-              class="img-dropzone" role="button" tabindex="0" aria-label="Upload venue photos" @keydown.enter.prevent="!uploading && fileInput?.click()" @keydown.space.prevent="!uploading && fileInput?.click()"
-              :class="{ active: dropActive }"
-              @dragover.prevent="dropActive = true"
-              @dragleave.prevent="dropActive = false"
-              @drop.prevent="onDrop"
-              @click="!uploading && fileInput?.click()"
-            >
-              <input ref="fileInput" type="file" accept="image/*" multiple style="display:none" @change="onFileChange" />
-              <template v-if="uploading">
-                <Loader :size="20" class="spin" /><span>Uploading &amp; compressing…</span>
-              </template>
-              <template v-else>
-                <Upload :size="20" /><strong>Choose photos</strong>
-                <span class="img-sub">The first photo is your cover. You can change it later.</span>
-              </template>
-            </div>
-            <div v-if="imgError" class="geo-error" style="margin-top:6px;">{{ imgError }}</div>
-            <PhotoOrderEditor :model-value="form.photos" @update:model-value="photos => { form.photos = photos; form.photo_url = photos[0] || ''; markDirty() }" />
-          </div>
-
-
           </div>
           <div v-if="tab === 'schedule'" class="cf-form-card">
-            <div class="cf-note"><Clock :size="17" /><span v-if="guided">New listings start with these hours. You can adjust each listing later.</span><span v-else><template v-if="!editingExisting">New venues start open 24 hours every day. Adjust the hours below. </template>New listings copy these hours and can have a shorter schedule.</span></div>
-            <WeeklyHours v-model="hours" :show-inherit="false" />
+            <WeeklyHours venue v-model="hours" :show-inherit="false" />
           </div>
           <div v-if="tab === 'review'" class="venue-review">
-            <div class="cf-summary"><img v-if="form.photos[0]" :src="form.photos[0]" alt="Venue cover" /><div><h3>{{ form.name || 'Your venue' }}</h3><p>{{ resolvedGeo.cityName }}, {{ resolvedGeo.countryName }}</p></div></div>
+            <div class="cf-summary"><div><h3>{{ form.name || 'Your venue' }}</h3><p>{{ resolvedGeo.cityName }}, {{ resolvedGeo.countryName }}</p></div></div>
             <div class="cf-review">
               <section class="cf-review-card"><div class="cf-review-head"><h3>Venue details</h3><button @click="goVenueStep('details')">Edit details</button></div>
                 <dl><dt>Currency</dt><dd>{{ resolvedGeo.currency || 'Country default' }}</dd><dt>Time zone</dt><dd>{{ resolvedGeo.timezone || 'City default' }}</dd><dt>Phone</dt><dd>{{ form.phone || 'Not added' }}</dd></dl>
                 <p v-if="form.description" class="cf-review-text" style="margin-top:14px">{{ form.description }}</p>
               </section>
-              <section class="cf-review-card"><div class="cf-review-head"><h3>Map &amp; photos</h3><button @click="goVenueStep('map')">Edit map &amp; photos</button></div>
-                <dl><dt>Map pin</dt><dd>{{ hasMapPin ? 'Added' : 'Not added' }}</dd><dt>Address</dt><dd>{{ form.address || 'Not added' }}</dd><dt>Photos</dt><dd>{{ form.photos.length }} added</dd></dl>
+              <section class="cf-review-card"><div class="cf-review-head"><h3>Venue location</h3><button @click="goVenueStep('map')">Edit location</button></div>
+                <dl><dt>Directions</dt><dd><a :href="directionsUrl" target="_blank" rel="noopener noreferrer">Open in Google Maps <ExternalLink :size="13" /></a></dd>
+                  <template v-if="form.address"><dt>Address</dt><dd>{{ form.address }}</dd></template></dl>
               </section>
               <section class="cf-review-card"><div class="cf-review-head"><h3>Opening hours</h3><button @click="goVenueStep('schedule')">Edit hours</button></div>
                 <dl><template v-for="day in hours" :key="day.day_of_week"><dt>{{ venueDayNames[day.day_of_week] }}</dt><dd>{{ day.is_open ? day.periods.map(p => p.open_time === p.close_time ? 'Open 24 hours' : fmtRange12(p.open_time, p.close_time)).join(', ') : 'Closed' }}</dd></template></dl>
@@ -1124,10 +1042,10 @@ async function applyScheduleToSelected() {
       <div v-show="!loading && !loadFailed" class="cf-footer">
         <p v-if="errorMsg" class="cf-footer-error" role="alert">{{ errorMsg }}</p>
         <span v-if="!guided" class="cf-footer-note">{{ saving ? 'Saving your venue…' : 'Changes are saved only when you finish. Drafts stay in this browser.' }}</span>
-        <button class="btn btn-secondary venue-draft" :title="guided ? 'Save a draft on this device and exit' : undefined" :disabled="saving || uploading" @click="saveLocationDraftNow"><Save v-if="guided" :size="16" aria-hidden="true" />{{ guided ? 'Save draft' : 'Save draft & exit' }}</button>
+        <button class="btn btn-secondary venue-draft" :title="guided ? 'Save a draft on this device and exit' : undefined" :disabled="saving" @click="saveLocationDraftNow"><Save v-if="guided" :size="16" aria-hidden="true" />{{ guided ? 'Save draft' : 'Save draft & exit' }}</button>
         <button v-if="tab !== 'details'" class="btn btn-secondary" :disabled="saving" @click="goVenueStep(VENUE_STEPS[venueStepIndex - 1].id)"><ArrowLeft v-if="guided" :size="16" aria-hidden="true" />Back</button>
-        <button v-if="tab !== 'review'" class="btn btn-primary" :disabled="saving || uploading" @click="saveAndContinue">{{ tab === 'schedule' ? 'Review venue' : 'Continue' }}</button>
-        <button v-else class="btn btn-primary" :disabled="saving || uploading" @click="save()">{{ saving ? 'Saving…' : (editingExisting ? 'Save changes' : 'Create venue') }}</button>
+        <button v-if="tab !== 'review'" class="btn btn-primary" :disabled="saving || locating" @click="saveAndContinue">{{ tab === 'schedule' ? 'Review venue' : 'Continue' }}</button>
+        <button v-else class="btn btn-primary" :disabled="saving || locating" @click="save()">{{ saving ? 'Saving…' : (editingExisting ? 'Save changes' : 'Create venue') }}</button>
       </div>
       </div>
     </div>
@@ -1199,22 +1117,40 @@ async function applyScheduleToSelected() {
 
 .opt-tag { font-size:10px; font-weight:600; color:var(--text-muted); background:var(--bg-subtle, #f1f5f9); padding:1px 6px; border-radius:6px; margin-left:4px; text-transform:uppercase; letter-spacing:.03em; }
 
-.map-toolbar { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; }
-.map-hint { font-size:12px; color:var(--text-muted); }
-.bb-map { height:240px; width:100%; border-radius:10px; border:1px solid var(--border); overflow:hidden; z-index:0; }
-
-.manual-coordinates { margin-top: 10px; padding: 4px 0; }
-.manual-coordinates summary { min-height: 44px; align-content: center; font-size: 13px; color: var(--primary-ink); cursor: pointer; }
-.coord-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 12px; margin-top: 10px; }
-.maps-link-row input { min-width: 0; }
-.apply-list { overscroll-behavior: contain; }
-.coord-field { display: flex; flex-direction: column; gap: 5px; }
-@media (max-width: 600px) { .coord-row { grid-template-columns: 1fr; } }
-.maps-link-row { display:flex; gap:8px; }
-.maps-link-row input { flex:1; }
-
+.venue-methods { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px }
+.venue-methods button {
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:9px;
+  min-height:92px; border:1px solid var(--venue-line,var(--border)); border-radius:13px; padding:12px 8px;
+  font:inherit; font-size:14px; font-weight:600; line-height:1.3; color:var(--text); background:var(--surface); cursor:pointer;
+}
+.venue-methods button svg { color:var(--primary-ink) }
+.venue-methods button:nth-child(2) svg { color:var(--positive-ink) }
+.venue-methods button:hover, .venue-methods button[aria-pressed=true] {
+  border-color:var(--primary-ink); background:var(--primary-soft, color-mix(in srgb,var(--primary) 9%,transparent)); color:var(--primary-ink);
+}
+.venue-methods button:disabled { opacity:.65; cursor:progress }
+.venue-map, .venue-address, .maps-link-row, .venue-directions .geo-error { margin-top:18px }
+.venue-map { border-radius:13px; overflow:hidden; border:1px solid var(--border) }
+.bb-map { height:clamp(200px,30dvh,320px); width:100%; z-index:0; cursor:crosshair }
+.bb-map:focus-visible { outline:2px solid var(--primary-ink); outline-offset:-3px }
+.location-hint { color:var(--text-muted); font-size:13px; margin:12px 0 0; line-height:1.45 }
+.venue-map .location-hint { margin:0; padding:12px 14px }
+.venue-warning { color:var(--warning-ink) }
+.venue-pin, .venue-pin a, .venue-directions .maps-link-row { display:flex; align-items:center; gap:8px }
+.venue-pin { padding-inline:14px; justify-content:space-between; font-size:13px; font-weight:600 }
+.venue-pin a, .venue-pin button { color:var(--primary-ink); min-height:44px }
+.venue-pin button { font:inherit; color:var(--text-muted); background:transparent; border:0; padding:0; cursor:pointer }
+.venue-pin button:hover { color:var(--danger-ink) }
+.maps-link-row input { min-width:0; flex:1 }
+.maps-link-row button { min-height:46px }
+.apply-list { overscroll-behavior:contain }
+@media (max-width:540px) {
+  .venue-methods { gap:7px }
+  .venue-methods button { font-size:13px; padding:15px 5px 9px; justify-content:flex-start; text-wrap:balance }
+  .venue-pin { font-size:12px; padding-inline:9px }
+  .venue-pin a { gap:4px }
+}
 .geo-error { display:flex; align-items:center; gap:6px; font-size:12.5px; color:var(--danger-ink, #dc2626); background:var(--danger-bg, #fef2f2); border:1px solid var(--danger-border, #fecaca); border-radius:8px; padding:7px 10px; }
-.geo-success { display:flex; align-items:center; gap:6px; font-size:12.5px; color:var(--positive-ink, #059669); font-weight:600; }
 
 .geo-inherited-preview { margin-top:14px; background:var(--bg-subtle, #f8fafc); border:1px solid var(--border); border-radius:10px; padding:12px 14px; }
 .geo-inherited-title { font-size:12px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:.03em; margin-bottom:8px; }
@@ -1222,35 +1158,11 @@ async function applyScheduleToSelected() {
 .geo-pill { display:inline-flex; align-items:center; gap:4px; font-size:12px; font-weight:600; background:var(--surface, #ffffff); border:1px solid var(--border); border-radius:20px; padding:3px 10px; color:var(--text); }
 .geo-pill-muted { color:var(--text-muted); font-weight:500; }
 
-.img-dropzone { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; padding:22px; border:1.5px dashed var(--border); border-radius:10px; color:var(--text-muted); font-size:13px; cursor:pointer; text-align:center; transition:.15s; }
-.img-dropzone:hover, .img-dropzone.active { border-color:var(--primary, #0891b2); background:rgba(8,145,178,.04); color:var(--primary-ink, #0891b2); }
-.img-sub { font-size:11px; opacity:.8; }
-.spin { animation:spin 1s linear infinite; }
-@keyframes spin { to { transform:rotate(360deg); } }
-
-.img-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(110px, 1fr)); gap:10px; margin-top:12px; }
-.img-cell { position:relative; aspect-ratio:4/3; border-radius:9px; overflow:hidden; border:1px solid var(--border); }
-.img-cell.primary { border-color:var(--primary, #0891b2); box-shadow:0 0 0 2px rgba(8,145,178,.2); }
-.img-cell img { width:100%; height:100%; object-fit:cover; display:block; }
-.primary-badge { position:absolute; top:6px; left:6px; display:inline-flex; align-items:center; gap:3px; font-size:10px; font-weight:700; background:var(--primary, #0891b2); color:#fff; padding:2px 7px; border-radius:20px; }
-.img-cell-actions { position:absolute; top:6px; right:6px; display:flex; gap:4px; opacity:0; transition:.15s; }
-.img-cell:hover .img-cell-actions { opacity:1; }
-.img-mini-btn { display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; border-radius:7px; border:none; background:rgba(15,23,42,.78); color:#fff; cursor:pointer; }
-.img-mini-btn:hover { background:rgba(15,23,42,.95); }
-.img-mini-btn.danger:hover { background:#dc2626; }
-
 .assigned-chip { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--text-muted); background:var(--bg-subtle, #f1f5f9); padding:6px 12px; border-radius:8px; }
 .form-hint { font-size:12px; color:var(--text-muted); margin-top:5px; }
 
 /* ── Phone (≤600px) — 360px-wide fixes, desktop untouched ── */
 @media (max-width: 600px) {
-  /* Map toolbar: hint + "Use my location" no longer share one crushed row */
-  .map-toolbar { flex-wrap: wrap; align-items: flex-start; gap: 6px; }
-
-  /* Photo tile actions: no hover on touch — always visible + 36px touch targets */
-  .img-cell-actions { opacity: 1; }
-  .img-mini-btn { width: 36px; height: 36px; }
-
   /* Section footer: stack full-width buttons, primary on top (sheet convention) */
   .lm-foot-btns { flex-direction: column-reverse; }
   .lm-foot-btns .btn { width: 100%; justify-content: center; min-height: 44px; }
@@ -1259,8 +1171,6 @@ async function applyScheduleToSelected() {
   .apply-actions { flex-direction: column-reverse; }
   .apply-actions .btn { width: 100%; min-height: 44px; }
 
-  /* Maps-link row: let the URL input shrink cleanly at 344px */
-  .maps-link-row input { min-width: 0; }
 }
 </style>
 

@@ -13,8 +13,6 @@ import { computed, ref, watch, nextTick, onBeforeUnmount } from 'vue'
 import {
   upgradeModal, PREMIUM_FEATURES, PREMIUM_YEARLY_TOTAL, usePremium,
 } from '../lib/premium.js'
-import BookingFeeComparison from './BookingFeeComparison.vue'
-import { apiFetch } from '../lib/api.js'
 import { validatePromo } from '../lib/promocodes.js'
 import { Crown, Check, X, Sparkles, Loader, Tag, ArrowRight, Gift, ShieldCheck, CreditCard, Lock } from 'lucide-vue-next'
 
@@ -28,22 +26,15 @@ const FREE_FEATURES = [
   'Free branded booking website',
   'Venue marketplace listings',
   'Court, venue & activity bookings',
+  'Memberships & attendance',
   'Deposits & optional Stripe payouts',
   'One calendar + team accounts',
 ]
 
-const feeData = ref(null), feeLoading = ref(false), feeError = ref(''), feeVenue = ref('')
-let feeRequest = 0
-async function loadFees() {
-  const request = ++feeRequest
-  feeLoading.value = true; feeError.value = ''; feeData.value = null
-  try {
-    const response = await apiFetch('/admin/plan/booking-fees')
-    if (!response.success) throw new Error(response.message || 'Could not load current rates.')
-    if (request === feeRequest) feeData.value = response.data
-  } catch (error) { if (request === feeRequest) feeError.value = error.message || 'Could not load current rates.' }
-  finally { if (request === feeRequest) feeLoading.value = false }
-}
+const planBenefits = computed(() => [
+  ...PREMIUM_FEATURES.filter(f => f.key === highlight.value),
+  ...PREMIUM_FEATURES.filter(f => f.key !== highlight.value),
+])
 const step = ref('gate')            // 'gate' | 'plans' | 'checkout'
 const dialog = ref(null)
 let returnFocus = null, previousOverflow = ''
@@ -57,10 +48,10 @@ watch(open, async o => {
     returnFocus = document.activeElement
     previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    step.value = 'gate'; clearPromo(); feeVenue.value = ''; loadFees()
+    step.value = 'gate'; clearPromo()
     await nextTick()
     dialog.value?.querySelector('.ug-x')?.focus()
-  } else { ++feeRequest; feeData.value = null; releaseDialog() }
+  } else { releaseDialog() }
 })
 watch(step, async () => { await nextTick(); dialog.value?.querySelector('.ug-title, .ug-co-plan')?.focus({ preventScroll: true }) })
 onBeforeUnmount(() => { if (open.value) releaseDialog() })
@@ -112,13 +103,11 @@ function close() { clearPromo(); step.value = 'gate'; upgradeModal.value = { ope
       <template v-if="step === 'gate'">
         <div class="ug-ic"><Crown :size="26" /></div>
         <h3 class="ug-title" tabindex="-1">{{ highlight ? 'Premium feature' : 'Grow with Premium' }}</h3>
-        <p v-if="highlight" class="ug-sub"><b>{{ featureLabel }}</b> is part of Bookboll Premium — unlock it and the full business toolkit.</p>
-        <p v-else class="ug-sub">Compare your venue’s website fees and unlock more business tools with Premium.</p>
-        <BookingFeeComparison v-model="feeVenue" :data="feeData" :loading="feeLoading" :error="feeError" @retry="loadFees" />
+        <p v-if="highlight" class="ug-sub"><b>{{ featureLabel }}</b> is included in Bookboll Premium.</p>
+        <p v-else class="ug-sub">Unlock more tools for your business with Premium.</p>
         <ul class="ug-gate-feats">
-          <li v-for="ft in PREMIUM_FEATURES.slice(0, 4)" :key="ft.key" :class="{ hot: ft.key === highlight }">
+          <li v-for="ft in planBenefits.slice(0, 4)" :key="ft.key" :class="{ hot: ft.key === highlight }">
             <span class="ug-feat-ic"><Check :size="12" /></span>{{ ft.label }}
-            <span v-if="ft.key === highlight" class="ug-feat-tag">this one</span>
           </li>
         </ul>
         <p class="ug-sub"><strong>US${{ PREMIUM_YEARLY_TOTAL }}/year.</strong> Billed annually, starting when you subscribe.</p>
@@ -133,17 +122,14 @@ function close() { clearPromo(); step.value = 'gate'; upgradeModal.value = { ope
         <h3 class="ug-title" tabindex="-1">Choose your plan</h3>
         <p class="ug-sub">Keep the core tools on Free, or subscribe to Premium for a year.</p>
 
-        <BookingFeeComparison v-model="feeVenue" :data="feeData" :loading="feeLoading" :error="feeError" @retry="loadFees" />
-        <p class="ug-fee-note">Membership listings, member plans and attendance are included free on both plans.</p>
         <div class="ug-plans">
           <!-- Free -->
           <div class="ug-plan">
             <div class="ug-plan-name">Free</div>
             <div class="ug-plan-price"><b>$0</b><span>forever</span></div>
             <div class="ug-plan-tag current">Your current plan</div>
-            <p class="ug-fee-note">Your website uses the same rate on both plans. No upgrade needed.</p>
             <ul class="ug-plan-list">
-              <li v-for="f in FREE_FEATURES.slice(0, 5)" :key="f"><Check :size="13" /> {{ f }}</li>
+              <li v-for="f in FREE_FEATURES" :key="f"><Check :size="13" /> {{ f }}</li>
             </ul>
             <button class="ug-plan-btn ghost" @click="close">Stay on Free</button>
           </div>
@@ -155,9 +141,8 @@ function close() { clearPromo(); step.value = 'gate'; upgradeModal.value = { ope
             <div class="ug-plan-tag">Billed once a year</div>
             <ul class="ug-plan-list">
               <li class="everything">Everything in Free, plus:</li>
-              <li v-for="ft in PREMIUM_FEATURES.slice(0, 6)" :key="ft.key"><Check :size="13" /> {{ ft.label }}</li>
+              <li v-for="ft in planBenefits.slice(0, 6)" :key="ft.key"><Check :size="13" /> {{ ft.label }}</li>
             </ul>
-            <p class="ug-fee-note">Booking fees are the same on Free and Premium. Upgrade for the extra features below.</p>
             <button class="ug-plan-btn" @click="step = 'checkout'"><Sparkles :size="14" /> Choose Premium</button>
           </div>
         </div>
@@ -182,7 +167,6 @@ function close() { clearPromo(); step.value = 'gate'; upgradeModal.value = { ope
             </div>
 
 
-            <BookingFeeComparison v-model="feeVenue" :data="feeData" :loading="feeLoading" :error="feeError" @retry="loadFees" />
             <div class="ug-co-inc-h"><ShieldCheck :size="15" /> What's included</div>
             <div class="ug-co-grid">
               <div v-for="ft in PREMIUM_FEATURES" :key="ft.key" class="ug-co-inc" :class="{ hot: ft.key === highlight }">
@@ -212,7 +196,7 @@ function close() { clearPromo(); step.value = 'gate'; upgradeModal.value = { ope
               <div class="ug-trial-row"><span>Annual plan</span><b>US${{ billed.toLocaleString() }}</b></div>
               <div v-if="promo" class="ug-trial-row"><span>Promo discount</span><b>−US${{ promo.discount }}</b></div>
               <div class="ug-trial-due"><span>Due at checkout</span><b>US${{ finalBilled.toLocaleString() }}</b></div>
-              <p class="ug-trial-note">Renews annually at US${{ PREMIUM_YEARLY_TOTAL }} unless cancelled. No free trial. Booking commissions apply separately. Confirm the final amount at checkout.</p>
+              <p class="ug-trial-note">Renews annually at US${{ PREMIUM_YEARLY_TOTAL }} unless cancelled. No free trial. Confirm the final amount at checkout.</p>
             </div>
 
             <button class="ug-btn ug-co-cta" :disabled="upgrading || isPremium" @click="doSubscribe">
@@ -240,14 +224,12 @@ function close() { clearPromo(); step.value = 'gate'; upgradeModal.value = { ope
 .ug-title { font-size: 21px; font-weight: 900; color: var(--text, #0f172a); margin: 0 0 6px; }
 .ug-sub { font-size: 13.5px; color: var(--text-muted, #64748b); line-height: 1.5; margin: 0 0 16px; }
 
-.ug-fee-note { color: var(--text-secondary); background: var(--bg); border-radius: 9px; padding: 12px; font-size: 12px; line-height: 1.6; text-align: start; margin: 12px 0; }
 
 /* Gate feature mini-list */
 .ug-gate-feats { list-style: none; margin: 0 0 14px; padding: 0; display: flex; flex-direction: column; gap: 7px; text-align: start; }
 .ug-gate-feats li { display: flex; align-items: center; gap: 9px; font-size: 13.5px; font-weight: 700; color: var(--text-secondary, #334155); padding: 9px 12px; border: 1px solid var(--border, #f1f5f9); border-radius: 10px; }
 .ug-gate-feats li.hot { border-color: var(--primary-border, #99f6e4); background: var(--primary-soft, #f0fdfa); }
 .ug-feat-ic { width: 19px; height: 19px; border-radius: 50%; background: var(--primary-soft, #f0fdfa); color: var(--primary-ink, #0f766e); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.ug-feat-tag { margin-inline-start: auto; font-size: 10px; font-weight: 800; text-transform: uppercase; color: var(--primary-ink, #0f766e); background: var(--primary-soft, #ccfbf1); border-radius: 999px; padding: 2px 8px; }
 .ug-trial-chip { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 800; color: var(--primary-ink, #0f766e); background: var(--primary-soft, #f0fdfa); border: 1px solid var(--primary-border, #99f6e4); border-radius: 999px; padding: 7px 14px; margin: 0 auto 16px; }
 
 /* Buttons */

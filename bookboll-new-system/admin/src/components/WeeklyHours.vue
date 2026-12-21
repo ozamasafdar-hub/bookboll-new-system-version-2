@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { Copy, X as XIcon, Sun, Plus as PlusIcon, Pencil, TriangleAlert as AlertTriangle, CalendarClock, CalendarPlus } from 'lucide-vue-next'
+import { ChevronDown, Grid2X2, List, Copy, X as XIcon, Sun, Plus as PlusIcon, Pencil, TriangleAlert as AlertTriangle, CalendarClock, CalendarPlus } from 'lucide-vue-next'
 import { fmt12, fmtRange12 } from '../lib/slots'
 import { markDirty } from '../lib/unsavedGuard.js'
 import { askConfirm } from '../lib/confirm.js'
@@ -9,6 +9,7 @@ const props = defineProps({
   modelValue: { type: Array, required: true },
   parentHours: { type: Array, default: () => [] },
   guided: Boolean,
+  venue: Boolean,
   showInherit: { type: Boolean, default: false },
   slotDuration: { type: Number, default: 30 },
 })
@@ -98,6 +99,65 @@ function effectiveRow(dayIndex) {
   return rows.value.find(x => x.day_of_week === dayIndex) || null
 }
 
+// The venue editor starts with a compact readout of the entire week.
+// Expanding a day is navigation only. All edits use the same period model as the grid.
+const expandedDay = ref(null)
+const openDays = computed(() => rows.value.filter(row => row.is_open).length)
+const weekSummary = computed(() => {
+  if (!openDays.value) return 'Closed all week'
+  if (openDays.value === 7) return 'Open every day'
+  return `Open ${openDays.value} ${openDays.value === 1 ? 'day' : 'days'} a week`
+})
+function fullDay(row) {
+  return row.is_open && row.periods.length === 1 &&
+    minutesOf(row.periods[0].open_time) === 0 && endMin(row.periods[0].close_time) === 1440
+}
+
+function venueTimes(row, index, closing) {
+  const periods = row.periods
+  const current = periods[index]
+  const previous = periods[index - 1]
+  const next = periods[index + 1]
+  // End-of-day midnight is the last option. Preserve non-quarter-hour imports.
+  const value = closing ? current.close_time : current.open_time
+  const minute = closing ? endMin : minutesOf
+  const lower = closing ? minutesOf(current.open_time) : previous ? endMin(previous.close_time) : -1
+  const upper = closing ? next ? minutesOf(next.open_time) : 1441 : endMin(current.close_time)
+  const times = TIMES.filter(t => minute(t) > lower && minute(t) < upper)
+  if (!times.includes(value)) times.push(value)
+  return times.sort((a,b) => minute(a) - minute(b))
+}
+
+// If the day already ends at midnight, split a long shift to make room
+// for a break instead of appending a zero-length or overlapping period.
+function nextRange(row) {
+  const periods = row.periods
+  const lastEnd = endMin(periods.at(-1).close_time)
+  const start = Math.ceil(lastEnd / 15) * 15 + 15
+  if (start < 1440) {
+    return { index:periods.length, start, end:Math.min(start + 60, 1440) }
+  }
+  const index = periods.findLastIndex(p => endMin(p.close_time) - minutesOf(p.open_time) >= 60)
+  if (index < 0) return null
+  const p = periods[index]
+  const mid = Math.floor((minutesOf(p.open_time) + endMin(p.close_time)) / 30) * 15
+  return { index, start:mid, end:mid + 15 }
+}
+function addVenueRange(row) {
+  const range = nextRange(row)
+  if (!range) return
+  updateDay(row.day_of_week, day => {
+    const { index, start, end } = range
+    const target = day.periods[index]
+    if (target) {
+      day.periods.splice(index, 1, { ...target, close_time:toStr(start) }, { ...target, open_time:toStr(end) })
+    } else {
+      day.periods.push({ open_time:toStr(start), close_time:toEndStr(end) })
+    }
+    return day
+  })
+}
+
 // ── mutations ─────────────────────────────────────────────────────────────────
 function updateDay(dayIndex, fn) {
   // Grid cells and the 24h/Clone/Clear buttons mutate via clicks — no native
@@ -110,6 +170,7 @@ function updateDay(dayIndex, fn) {
 }
 
 function toggleOpen(dayIndex, checked) {
+  if (props.venue) expandedDay.value = checked ? dayIndex : null
   updateDay(dayIndex, r => ({
     ...r,
     is_open: checked,
@@ -245,7 +306,7 @@ function dayTimesSummary(row) {
 </script>
 
 <template>
-  <div class="wh-shell">
+  <div class="wh-shell" :class="{ 'wh-venue': venue }">
     <!-- Warn when this listing's location has no schedule yet -->
     <div v-if="showInherit && !parentHasSchedule" class="wh-no-parent">
       <AlertTriangle :size="15" />
@@ -255,13 +316,79 @@ function dayTimesSummary(row) {
       </div>
     </div>
 
-    <div class="view-toggle">
+    <div v-if="venue" class="vh-toolbar">
+      <span class="vh-count" role="status"><CalendarClock :size="17" aria-hidden="true" />{{ weekSummary }}</span>
+      <div class="vh-views" role="group" aria-label="Schedule view">
+        <button type="button" :aria-pressed="view === 'hours'" @click="view = 'hours'">
+          <List :size="16" aria-hidden="true" />By day
+        </button>
+        <button type="button" :aria-pressed="view === 'grid'" @click="view = 'grid'">
+          <Grid2X2 :size="15" aria-hidden="true" />Time grid
+        </button>
+      </div>
+    </div>
+    <div v-else class="view-toggle">
       <button type="button" class="vt-btn" :class="{ active: view === 'hours' }" @click="view = 'hours'">Hours</button>
       <button type="button" class="vt-btn" :class="{ active: view === 'grid' }"  @click="view = 'grid'">Slots Grid</button>
     </div>
 
     <!-- ═══════════════════════════════  HOURS VIEW  ════════════════════════════ -->
-    <div v-if="view === 'hours'" class="hours-list">
+    <div v-if="venue && view === 'hours'" class="vh-week">
+      <div v-for="row in rows" :key="row.day_of_week" class="vh-day"
+        :class="{ expanded: row.is_open && expandedDay === row.day_of_week }">
+        <div class="vh-top">
+          <button type="button" class="vh-switch" role="switch" :aria-checked="!!row.is_open"
+            :aria-label="`${DAY_LABELS[row.day_of_week]} open`"
+            @click="toggleOpen(row.day_of_week, !row.is_open)">
+            <span aria-hidden="true"></span>
+          </button>
+          <button type="button" class="vh-summary" :disabled="!row.is_open"
+            :aria-expanded="row.is_open ? expandedDay === row.day_of_week : undefined"
+            :aria-label="row.is_open ? `Edit ${DAY_LABELS[row.day_of_week]} hours` : undefined"
+            :aria-description="fullDay(row) ? 'Open 24 hours' : dayTimesSummary(row)"
+            @click="expandedDay = expandedDay === row.day_of_week ? null : row.day_of_week">
+            <span class="vh-name">{{ DAY_LABELS[row.day_of_week] }}</span>
+            <span v-if="!row.is_open" class="vh-closed">Closed</span>
+            <span v-else-if="fullDay(row)" class="vh-full">Open 24 hours</span>
+            <span v-else class="vh-times">
+              <span v-for="(period, i) in row.periods" :key="i">{{ fmtRange12(period.open_time, period.close_time) }}</span>
+            </span>
+            <ChevronDown v-if="row.is_open" :size="17" aria-hidden="true" />
+          </button>
+        </div>
+        <div v-if="row.is_open && expandedDay === row.day_of_week" class="vh-edit">
+          <div v-for="(period, index) in row.periods" :key="index" class="vh-period">
+            <label>Opens
+              <select :aria-label="`${DAY_LABELS[row.day_of_week]} opening time ${index + 1}`" :value="period.open_time"
+                @change="updatePeriod(row.day_of_week, index, 'open_time', $event.target.value)">
+                <option v-for="value in venueTimes(row,index,false)" :key="value" :value="value">{{ fmt12(value) }}</option>
+              </select>
+            </label>
+            <label>Closes
+              <select :aria-label="`${DAY_LABELS[row.day_of_week]} closing time ${index + 1}`" :value="period.close_time"
+                @change="updatePeriod(row.day_of_week, index, 'close_time', $event.target.value)">
+                <option v-for="value in venueTimes(row,index,true)" :key="value" :value="value">{{ endMin(value) === 1440 ? 'Midnight' : fmt12(value) }}</option>
+              </select>
+            </label>
+            <button v-if="row.periods.length > 1" type="button" class="vh-remove"
+              :aria-label="`Remove ${DAY_LABELS[row.day_of_week]} time range ${index + 1}`"
+              @click="removePeriod(row.day_of_week, index)"><XIcon :size="16" /></button>
+          </div>
+          <div class="vh-actions">
+            <button v-if="nextRange(row)" type="button" class="vh-add" @click="addVenueRange(row)">
+              <PlusIcon :size="16" aria-hidden="true" />{{ nextRange(row).index === row.periods.length ? 'Add hours' : 'Add a break' }}
+            </button>
+            <button v-if="!fullDay(row)" type="button" class="vh-all-day" @click="setTwentyFour(row.day_of_week)">
+              <Sun :size="16" aria-hidden="true" />Open 24 hours
+            </button>
+            <button type="button" class="vh-copy" :aria-label="`Copy ${DAY_LABELS[row.day_of_week]} to all days`" @click="clone(row.day_of_week)">
+              <Copy :size="16" aria-hidden="true" />Copy to all
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div v-else-if="view === 'hours'" class="hours-list">
       <div v-for="r in rows" :key="r.day_of_week" class="hour-row" :class="{ closed: !effectiveRow(r.day_of_week)?.is_open }">
 
         <!-- Row head -->
@@ -586,4 +713,96 @@ function dayTimesSummary(row) {
 .wh-modal { max-height: calc(100dvh - 32px); overflow-y: auto; }
 .wh-modal-x { min-width: 44px; min-height: 44px; }
 .slot-cell:focus-visible { outline: 3px solid var(--text); outline-offset: -3px; }
+
+/* Compact venue week. A single row opens in place for more detailed changes. */
+.vh-toolbar, .vh-views, .vh-views button, .vh-count, .vh-top, .vh-actions, .vh-actions button {
+  display:flex; align-items:center; gap:8px;
+}
+.vh-toolbar { justify-content:space-between; flex-wrap:wrap }
+.vh-count { color:var(--text-secondary); font-size:14px; font-weight:550 }
+.vh-count svg { color:var(--primary-ink) }
+.vh-views { background:var(--bg-subtle); border-radius:12px; padding:4px; gap:2px }
+.vh-views button {
+  min-height:36px; padding:0 14px; border-radius:9px; color:var(--text-muted);
+  font-size:13px; font-weight:600; justify-content:center;
+}
+.vh-views button[aria-pressed=true] { background:var(--surface); color:var(--primary-ink); box-shadow:var(--shadow-sm) }
+.vh-week { border:1px solid var(--border); border-radius:16px }
+.vh-day:first-child { border-start-start-radius:15px; border-start-end-radius:15px }
+.vh-day:last-child { border-end-start-radius:15px; border-end-end-radius:15px }
+.vh-day + .vh-day { border-block-start:1px solid var(--border) }
+.vh-day.expanded { background:var(--bg-subtle) }
+.vh-top { gap:10px; padding-inline:14px 20px }
+.vh-switch { width:44px; height:48px; padding:0; flex:none; display:grid; place-items:center }
+.vh-switch span {
+  width:36px; height:22px; padding:3px; border-radius:16px; display:flex;
+  background:var(--text-light); align-items:center;
+}
+.vh-switch span::before { content:""; width:16px; height:16px; border-radius:50%; background:#fff; box-shadow:0 1px 2px #10234030 }
+.vh-switch[aria-checked=true] span { background:var(--primary); justify-content:flex-end }
+.vh-summary {
+  flex:1; min-width:0; padding-block:9px; min-height:60px; display:grid; align-items:center;
+  grid-template-columns:auto minmax(0,1fr) 17px; gap:14px; font-size:14px; text-align:end;
+  color:var(--text-secondary); font-variant-numeric:tabular-nums;
+}
+.vh-summary:disabled { opacity:1; cursor:default }
+.vh-name { color:var(--text); font-weight:600; text-align:start }
+.vh-full { color:var(--positive-ink); font-weight:550 }
+.vh-closed { color:var(--text-muted) }
+.vh-times { display:grid; gap:4px }
+.vh-summary svg { color:var(--text-muted) }
+.vh-summary[aria-expanded=true] svg { transform:rotate(180deg); color:var(--primary-ink) }
+.vh-summary:enabled:hover .vh-name, .vh-summary[aria-expanded=true] .vh-name { color:var(--primary-ink) }
+.vh-edit { display:grid; gap:12px; padding:0 20px 14px 68px }
+.vh-period { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) auto; align-items:end; gap:12px }
+.vh-period label { display:grid; gap:6px; min-width:0; color:var(--text-secondary); font-size:13px; font-weight:550 }
+.vh-period select {
+  width:100%; min-width:0; height:44px; padding-inline:12px; border-radius:10px;
+  background-color:var(--surface); color:var(--text); font-size:15px; font-weight:400;
+  border:1px solid var(--border-strong); cursor:pointer;
+}
+.vh-remove { display:grid; place-items:center; width:40px; height:44px; color:var(--danger-ink); border-radius:9px }
+.vh-remove:hover { background:var(--danger-bg) }
+.vh-actions { flex-wrap:wrap; gap:4px 16px }
+.vh-actions button { color:var(--primary-ink); font-size:13px; min-height:36px; font-weight:600; gap:6px }
+.vh-actions button:hover { text-decoration:underline }
+.vh-copy { margin-inline-start:auto }
+.wh-venue :is(button,select):focus-visible { outline:2px solid var(--primary-ink); outline-offset:2px }
+.wh-venue .slot-cell:focus-visible { outline-color:var(--text); outline-offset:-3px }
+.wh-venue .grid-step-bar, .wh-venue .grid-mobile-hint { position:sticky; inset-inline-start:0; flex-wrap:wrap }
+.wh-venue .grid-step-toggle button { min-height:36px }
+.wh-venue .day-actions { opacity:1 }
+.wh-venue .day-actions button { width:32px; height:32px }
+.wh-venue .switch input:focus-visible + .slider { outline:2px solid var(--primary-ink); outline-offset:3px }
+.wh-venue .time-label { position:sticky; inset-inline-start:0; background:var(--surface) }
+@container (max-width:560px) {
+  .vh-top { padding-inline:9px 14px; gap:7px }
+  .vh-edit { padding-inline:14px }
+  .vh-period { gap:8px }
+  .vh-period select { font-size:16px; padding-inline:8px }
+  .vh-summary { gap:8px }
+  .vh-actions { gap:2px 12px }
+  .vh-actions button { min-height:44px }
+  .vh-views button { min-height:40px; padding-inline:10px }
+  .vh-count { font-size:13px }
+}
+@container (max-width:405px) {
+  .vh-count { display:none }
+  .vh-views { width:100% }
+  .vh-views button { flex:1; min-height:40px }
+  .vh-summary { min-height:59px; font-size:13px }
+  .vh-name { font-size:14px }
+  .vh-top { padding-inline:8px 12px; gap:6px }
+  .vh-times { grid-column:1 / 3; text-align:start; font-size:13px }
+  .vh-summary:has(.vh-times) svg { grid-column:3; grid-row:1 / 3; align-self:center }
+  .vh-summary:has(.vh-times) { gap:4px 8px }
+  .vh-copy { margin-inline-start:0 }
+}
+@container (max-width:345px) {
+  .vh-period { gap:6px }
+  .vh-period select { padding-inline:4px; font-size:14px }
+  .vh-top { gap:3px }
+  .vh-edit { padding-inline:9px }
+  .vh-remove { width:34px }
+}
 </style>

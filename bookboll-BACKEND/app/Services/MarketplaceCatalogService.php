@@ -19,6 +19,7 @@ use App\Models\Venue;
 use App\Support\CatalogCache;
 use App\Support\QatarMarketGeo;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Nnjeim\World\Models\City;
 use Nnjeim\World\Models\Country;
@@ -241,13 +242,14 @@ class MarketplaceCatalogService
             ->get()
             ->groupBy('venue_id');
 
-        $cards = $venues->map(function (Venue $venue) use ($listings, $scope) {
+        $covers = $this->venueGalleries($venues, $listings, $scope);
+        $cards = $venues->map(function (Venue $venue) use ($listings, $scope, $covers) {
             $courts = $listings->get($venue->id) ?? collect();
             if (! $scope['whiteLabel'] && $courts->isEmpty()) {
                 return null;
             }
 
-            return $this->venueCard($venue, $courts);
+            return $this->venueCard($venue, $courts, $covers[$venue->id][0] ?? '');
         })->filter()->values()->all();
 
         return ['venues' => $cards];
@@ -282,10 +284,10 @@ class MarketplaceCatalogService
             ->get()
             ->groupBy('venue_id');
 
-        $locations = $venues->map(function (Venue $venue) use ($listings) {
+        $covers = $this->venueGalleries($venues, $listings, $scope);
+        $locations = $venues->map(function (Venue $venue) use ($listings, $covers) {
             $courts = $listings->get($venue->id) ?? collect();
-            $photos = $this->photos($venue);                        // what a court may borrow
-            $cardPhotos = $this->venuePhotos($venue, $courts);      // what the venue shows
+            $photos = $this->photos($venue);
             $prices = $courts->map(fn (Listing $l) => $this->startingPrice($l))
                 ->filter(fn ($p) => $p !== null && $p > 0);
             $sports = $courts->map(fn (Listing $l) => $this->sportName($l))->filter()->unique()->values();
@@ -293,7 +295,7 @@ class MarketplaceCatalogService
             return [
                 'id'         => $venue->id,
                 'name'       => $venue->name,
-                'photo'      => $cardPhotos[0] ?? '',
+                'photo'      => $covers[$venue->id][0] ?? '',
                 'address'    => $venue->address ?: '',
                 'cityName'   => $venue->city?->name ?: '',
                 'mapsUrl'    => $this->mapsUrl($venue),
@@ -344,12 +346,10 @@ class MarketplaceCatalogService
             ->orderBy('name')
             ->get();
 
-        // Two different questions. $photos is what a court may BORROW when it has no
-        // photo of its own, and must stay the venue's alone — borrowing from the
-        // venue's photo pool would show one court a different court's picture.
-        // $gallery is what the venue itself shows, which may come from the courts.
+        // A listing without a cover may borrow only the original venue image.
+        // Never lend it a different listing’s photo from the venue gallery.
         $photos = $this->photos($venue);
-        $gallery = $this->venuePhotos($venue, $listings);
+        $gallery = $this->venueGalleries(collect([$venue]), collect([$venue->id => $listings]), $scope, true)[$venue->id];
         $decorated = $listings->map(function (Listing $listing) use ($venue, $photos) {
             $courtPhotos = $this->photos($listing);
             $start = $this->startingPrice($listing);
@@ -363,7 +363,7 @@ class MarketplaceCatalogService
 
         return sendSuccess('Venue fetched successfully', [
             'facility' => [
-                'location' => $this->locationPayload($venue),
+                'location' => array_merge($this->locationPayload($venue), ['photos' => $gallery]),
                 'photo'    => $gallery[0] ?? '',
                 'photos'   => $gallery,
                 'mapsUrl'  => $this->mapsUrl($venue),
@@ -946,17 +946,16 @@ class MarketplaceCatalogService
         ];
     }
 
-    protected function venueCard(Venue $venue, $courts): array
+    protected function venueCard(Venue $venue, $courts, string $cover): array
     {
         $prices = $courts->map(fn (Listing $l) => $this->startingPrice($l))->filter(fn ($p) => $p !== null && $p > 0);
         $sports = $courts->map(fn (Listing $l) => $this->sportName($l))->filter()->unique()->values();
         $categories = $courts->map(fn (Listing $l) => $l->category ?: 'sports')->unique()->values();
-        $photos = $this->venuePhotos($venue, $courts);
 
         return [
             'id'         => $venue->id,
             'name'       => $venue->name,
-            'photo'      => $this->variants()->url($photos[0] ?? ''),
+            'photo'      => $this->variants()->url($cover),
             'price'      => $prices->isNotEmpty() ? $prices->min() : null,
             'currency'   => $this->venueCurrency($venue),
             'sportsText' => $sports->implode(' · '),
@@ -1150,39 +1149,71 @@ class MarketplaceCatalogService
     }
 
     /**
-     * The photos to show for a VENUE, falling back to the photos of the courts
-     * inside it.
+     * Public booking photos come first, followed by memberships on this same
+     * storefront. Only fetch memberships for cards without a cover, or when
+     * building the full gallery for a venue. Legacy venue photos are a fallback.
      *
-     * Most venue rows carry no photos of their own: providers upload against the
-     * court or pitch they are listing, not against the address. The venue card then
-     * had nothing to show and rendered its monogram instead — on the /facilities
-     * page that is the DEFAULT view, so a city of fully photographed courts looked
-     * like a wall of initials.
-     *
-     * This is the same fallback a listing already makes in the other direction
-     * (listingCard: own photo, else the venue's), just completing the pair.
-     *
-     * @param  iterable<Listing>|null  $courts
-     * @return array<int, string>
+     * @return array<int, list<string>>
      */
-    protected function venuePhotos(Venue $venue, $courts = null): array
+    protected function venueGalleries(Collection $venues, Collection $courtsByVenue, array $scope, bool $full = false): array
     {
-        $own = $this->photos($venue);
-
-        if ($own || ! $courts) {
-            return $own;
-        }
-
-        // Keyed to de-duplicate — several courts in one venue are often photographed
-        // together and share a shot — while keeping the courts' own order.
-        $borrowed = [];
-        foreach ($courts as $court) {
-            foreach ($this->photos($court) as $photo) {
-                $borrowed[$photo] = true;
+        $galleries = [];
+        $needsPrograms = [];
+        foreach ($venues as $venue) {
+            $courts = $courtsByVenue->get($venue->id, collect());
+            $photos = [];
+            foreach ($courts->sortBy('sort_order') as $court) {
+                if (! $court->show_on_customer) {
+                    continue;
+                }
+                foreach ($this->photos($court) as $photo) {
+                    $photos[$photo] = true;
+                    if (! $full) {
+                        break 2;
+                    }
+                }
+            }
+            $galleries[$venue->id] = $photos;
+            if ($full || (! $photos && ($scope['whiteLabel'] || $courts->isNotEmpty()))) {
+                $needsPrograms[$venue->id] = $venue;
             }
         }
 
-        return array_keys($borrowed);
+        $owner = $scope['whiteLabel'] ? $scope['ownerId'] : null;
+        if ($needsPrograms && (! $scope['whiteLabel'] || $owner)) {
+            $programs = ClassProgram::whereIn('venue_id', array_keys($needsPrograms))
+                ->where('status', 'active')
+                ->where($scope['whiteLabel'] ? 'show_on_provider_site' : 'show_on_marketplace', true)
+                ->where(fn ($q) => $q->whereNotNull('photo_url')->orWhereNotNull('images'))
+                ->orderBy('sort_order')->orderBy('name')->orderBy('id')->get();
+            foreach ($programs as $program) {
+                $id = $program->venue_id;
+                if (! $full && $galleries[$id]) {
+                    continue;
+                }
+                $program->setRelation('venue', $needsPrograms[$id]);
+                if (! MembershipListingPolicy::visible($program, $owner === null ? null : (string) $owner)) {
+                    continue;
+                }
+
+                foreach ([$program->photo_url, ...(is_array($program->images) ? $program->images : [])] as $image) {
+                    $url = is_array($image) ? ($image['url'] ?? null) : $image;
+                    if (! is_string($url) || trim($url) === '') {
+                        continue;
+                    }
+                    $galleries[$id][$this->publicUrl(trim($url))] = true;
+                    if (! $full) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        foreach ($venues as $venue) {
+            $galleries[$venue->id] = array_keys($galleries[$venue->id]) ?: $this->photos($venue);
+        }
+
+        return $galleries;
     }
 
     protected ?ImageVariantService $variants = null;

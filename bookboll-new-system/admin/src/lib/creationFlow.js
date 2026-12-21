@@ -8,7 +8,7 @@ export const LISTING_STEPS = [
 ]
 export const VENUE_STEPS = [
   { id: 'details', label: 'Venue details', hint: 'Name, city & introduction' },
-  { id: 'map', label: 'Map & photos', hint: 'Help customers find you' },
+  { id: 'map', label: 'Venue location', hint: 'Help customers find you' },
   { id: 'schedule', label: 'Opening hours', hint: 'Weekly operating schedule' },
   { id: 'review', label: 'Review', hint: 'Check before you save' },
 ]
@@ -42,8 +42,14 @@ export function listingStepIssue(step, { form, hours = [], hoursOutOfBounds = []
   if (step === 'payments' && paymentError) return { section: 'placement', message: paymentError }
   return null
 }
-export function venueIssue(form, coordsInvalid = false) {
+export function validVenuePin({ latitude, longitude }) {
+  const coordinate = (value, limit) => (typeof value === 'number' || typeof value === 'string') &&
+    filled(value) && Math.abs(Number(value)) <= limit
+  return coordinate(latitude, 90) && coordinate(longitude, 180) &&
+    (Number(latitude) !== 0 || Number(longitude) !== 0)
+}
+export function venueIssue(form, detailsOnly = false) {
   if (!filled(form.name) || !filled(form.city_id)) return { step: 'details', message: 'Add a venue name and select its city.' }
-  if (coordsInvalid) return { step: 'map', message: 'Enter a valid latitude and longitude, or clear both coordinates.' }
+  if (!detailsOnly && !validVenuePin(form)) return { step: 'map', message: 'Choose a point on the map, use your location or add a Google Maps link.' }
   return null
 }

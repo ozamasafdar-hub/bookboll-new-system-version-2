@@ -23,7 +23,7 @@ for (const node of parseJs(compiled, { sourceType: 'module' }).program.body.slic
   }
 }
 const component = new Function('imports', compiled)
-function venue(t, guided = false) {
+function venue(t, guided = false, resolveMapsLink = async () => ({ success: false })) {
   const noop = () => {}
   const scope = vue.effectScope()
   t.after(() => scope.stop())
@@ -35,6 +35,7 @@ function venue(t, guided = false) {
     '../lib/creationFlow.js': flow,
     '../lib/finance.js': finance,
     '../lib/venues.js': {
+      resolveMapsLink,
       createVenue: async payload => { writes.push(JSON.parse(JSON.stringify(payload))); return write(payload) },
       updateVenue: async (id,payload) => { writes.push({ id, ...JSON.parse(JSON.stringify(payload)) }); return write(payload) },
       firstError: res => res.message,
@@ -54,8 +55,11 @@ test('venue price overrides keep the country default separate and save the selec
   state.selectedCountryId.value = '1'
   state.form.value.name = 'Indoor courts'
   state.form.value.city_id = '2'
+  state.setPoint(25.28, 51.53)
   assert.equal(state.resolvedGeo.value.currency, 'QAR')
   assert.ok(!state.currencyChoices.value.some(item => item.code === 'QAR'))
+  state.editingExisting.value = true
+  state.editingId.value = 21
   state.form.value.currency_override = 'USD'
   assert.equal(state.resolvedGeo.value.defaultCurrency, 'QAR')
   assert.equal(state.resolvedGeo.value.currency, 'USD')
@@ -64,7 +68,7 @@ test('venue price overrides keep the country default separate and save the selec
   assert.equal(writes[0].currency_override, 'USD')
 })
 
-test('guided venue maps wait for a usable city centre, pin or explicit request', t => {
+test('city selection centres the venue picker without supplying a pin', t => {
   const { state } = venue(t, true)
   state.form.value.city_id = '2'
   state.cities.value = [{ id:'2', name:'Doha' }]
@@ -72,15 +76,18 @@ test('guided venue maps wait for a usable city centre, pin or explicit request',
   state.cities.value[0].latitude = '25.28'
   state.cities.value[0].longitude = '51.53'
   assert.deepEqual(state.cityCenter.value, [25.28, 51.53])
-  assert.equal(state.showMap.value, true)
+  assert.equal(state.showMap.value, false)
+  assert.equal(state.hasMapPin.value, false)
   state.cities.value = []
   state.form.value.latitude = 0
   state.form.value.longitude = 0
+  assert.equal(state.hasMapPin.value, false)
+  state.form.value.longitude = 12
   assert.equal(state.showMap.value, true)
   state.form.value.latitude = state.form.value.longitude = null
-  state.mapRequested.value = true
+  state.selectMethod('map')
   assert.equal(state.showMap.value, true)
-  assert.equal(venue(t).state.showMap.value, true)
+  assert.equal(venue(t).state.showMap.value, false)
 })
 
 test('a blank venue name keeps the owner on the location form', async t => {
@@ -101,8 +108,7 @@ test('venue Continue moves through all steps without creating a record', async t
   state.form.value.name = 'Test venue'
   state.form.value.city_id = '1'
   state.form.value.latitude = 0
-  state.form.value.longitude = 0
-  state.form.value.photos = ['cover.jpg']
+  state.form.value.longitude = 12.4
   for (const step of ['map','schedule','review']) {
     await state.saveAndContinue()
     assert.equal(state.tab.value, step)
@@ -112,19 +118,23 @@ test('venue Continue moves through all steps without creating a record', async t
   await state.save()
   assert.equal(writes.length, 1)
   assert.equal(writes[0].latitude, 0)
-  assert.equal(writes[0].longitude, 0)
-  assert.deepEqual(writes[0].photos, ['cover.jpg'])
+  assert.equal(writes[0].longitude, 12.4)
+  assert.equal('photos' in writes[0], false)
   assert.equal(writes[0].hours.length, 7)
   assert.equal(events[0][0], 'saved')
 })
 
-test('venue saves preserve the chosen gallery order and mirror the first image as cover', async t => {
+test('editing a venue leaves legacy images untouched and has no upload control', async t => {
   const { state, writes } = venue(t)
-  state.form.value.name = 'Gallery venue'; state.form.value.city_id = 1
-  state.form.value.photos = movePhoto(['original','middle','last'],2,0)
+  state.editingExisting.value = true
+  state.editingId.value = 22
+  Object.assign(state.form.value, { name:'Gallery venue', city_id:1, photos:['original'], photo_url:'original' })
+  state.setPoint(25.28, 51.53)
   await state.save()
-  assert.deepEqual(writes[0].photos,['last','original','middle'])
-  assert.equal(writes[0].photo_url,'last')
+  assert.equal(writes[0].id, 22)
+  assert.equal('photos' in writes[0], false)
+  assert.equal('photo_url' in writes[0], false)
+  assert.doesNotMatch(venueSource, /PhotoOrderEditor|type="file"/)
 })
 
 test('reordering non-cover listing photos remains a content change for approval', () => {
@@ -145,7 +155,7 @@ test('venue validation sends users to the step needing attention', async t => {
   state.form.value.longitude = 12
   await state.save()
   assert.equal(state.tab.value, 'map')
-  assert.match(state.errorMsg.value, /latitude/)
+  assert.match(state.errorMsg.value, /Google Maps/)
   assert.equal(writes.length, 0)
 })
 
@@ -169,6 +179,7 @@ test('generic venue save cannot bypass the reviewed business transfer',async t=>
 test('existing venue detail updates omit ownership fields',async t=>{
   const {state:s,writes,drafts}=venue(t)
   s.form.value.name='Existing venue';s.form.value.city_id=1;s.editingExisting.value=true;s.editingId.value=1
+  s.setPoint(25.28, 51.53)
   await s.save()
   assert.equal(writes.length,1);assert.equal('owner_user_id' in writes[0],false)
 })
@@ -186,22 +197,65 @@ test('venue clears a corrected map error when continuing to opening hours', asyn
   state.form.value.latitude = ''
   state.form.value.longitude = ''
   await state.saveAndContinue()
+  assert.equal(state.tab.value, 'map')
+  state.setPoint(25, 50)
+  await state.saveAndContinue()
   assert.equal(state.tab.value, 'schedule')
   assert.equal(state.errorMsg.value, '')
   assert.equal(writes.length, 0)
 })
 
-test('clearing optional map coordinates does not replace them with zero', t => {
-  const { state } = venue(t)
-  state.form.value.latitude = ''
-  state.form.value.longitude = ''
-  state.applyTypedCoords()
-  assert.equal(state.form.value.latitude, '')
-  assert.equal(state.form.value.longitude, '')
-  assert.equal(state.hasMapPin.value, false)
-  state.form.value.latitude = 0
-  state.form.value.longitude = 0
-  assert.equal(state.hasMapPin.value, true)
+test('both editors require a real point even when navigating directly or saving', async t => {
+  for (const guided of [true, false]) {
+    const { state, writes } = venue(t, guided)
+    Object.assign(state.form.value, { name:'Test', city_id:2, address:'Gate 1' })
+    for (const [latitude, longitude] of [[null,null], ['', ''], [0,0], [5,null], [' ',1], [false,3], [91,1], [2,-181]]) {
+      Object.assign(state.form.value, { latitude, longitude })
+      await state.goVenueStep('schedule')
+      assert.equal(state.tab.value,'map')
+      await state.goVenueStep('review')
+      assert.equal(state.tab.value,'map')
+      await state.save()
+    }
+    assert.equal(writes.length,0)
+  }
+})
+
+test('guided venue uses country currency and saves the moved pin without an outdated link', async t => {
+  const { state, writes } = venue(t, true)
+  Object.assign(state.form.value, { name:'Test', city_id:2, currency_override:'USD' })
+  for (const url of ['invalid', 'https://google.invalid.com/maps?q=25,51', 'https://www.google.com/maps?q=0,0']) {
+    state.form.value.google_maps_url = url
+    await state.goVenueStep('schedule')
+    assert.equal(state.tab.value,'map')
+  }
+  assert.equal(state.coordsFromMapsUrl('https://www.google.com/maps/dir/30,50/25.28,51.53/@29,49,12z'), null)
+  state.form.value.google_maps_url = 'https://www.google.com/maps/search/?api=1&query=25.28%2C51.53'
+  await state.saveAndContinue()
+  assert.equal(state.tab.value,'schedule')
+  assert.equal(state.form.value.latitude,25.28)
+  assert.equal(state.form.value.longitude,51.53)
+  state.setPoint(26,53)
+  assert.equal(state.form.value.google_maps_url,'')
+  await state.save()
+  assert.equal(writes[0].currency_override,null)
+  assert.equal(writes[0].latitude,26)
+  assert.equal(writes[0].longitude,53)
+  assert.ok(!writes[0].google_maps_url)
+})
+
+test('a slow Google Maps response cannot overwrite a newer pin', async t => {
+  let finish
+  const { state } = venue(t, true, () => new Promise(resolve => { finish = resolve }))
+  state.form.value.google_maps_url = 'https://maps.app.goo.gl/test'
+  const pending = state.applyMapsLink()
+  assert.equal(state.locating.value,true)
+  state.setPoint(26,53)
+  finish({success:true, data:{latitude:1,longitude:2}})
+  await pending
+  assert.equal(state.form.value.latitude,26)
+  assert.equal(state.form.value.longitude,53)
+  assert.equal(state.locating.value,false)
 })
 
 test('close guard preserves unsaved changes when draft storage fails', async t => {
@@ -223,6 +277,7 @@ test('venue final save blocks duplicate clicks and preserves state on API failur
   const { state, writes, events, setWriter } = venue(t)
   state.form.value.name = 'Venue'
   state.form.value.city_id = 1
+  state.setPoint(25, 50)
   let finish
   setWriter(() => new Promise(resolve => { finish = resolve }))
   const first = state.save()

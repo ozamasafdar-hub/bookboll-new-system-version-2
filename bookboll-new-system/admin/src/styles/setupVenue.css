@@ -90,15 +90,6 @@ html.adm-dark .bb-drawer-backdrop.ps-venue {
 .ps-venue .cf-form-card .input-invalid { border-color:var(--danger-ink) }
 .ps-venue .cf-form-card .input-invalid:focus { outline-color:var(--danger-ink) }
 .ps-venue .venue-details .form-hint { display:block; margin:5px 0 0; color:var(--text-muted) }
-.ps-venue .venue-directions .map-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
-.ps-venue .map-actions .btn {
-  display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:44px;
-  background:var(--primary-soft); color:var(--primary-ink); border:none; border-radius:10px;
-}
-.ps-venue .map-actions .btn:hover { box-shadow:inset 0 0 0 1px var(--primary-ink) }
-.ps-venue .venue-directions .manual-coordinates { margin-top:12px }
-.ps-venue .venue-directions .img-dropzone { border-color:var(--venue-line); background:var(--bg) }
-.ps-venue .img-dropzone strong, .ps-venue .img-dropzone > svg { color:var(--primary-ink) }
 .ps-venue .venue-review .cf-summary { background:var(--primary-soft); border:none }
 .ps-venue .venue-review .cf-review-card { border-radius:14px }
 .ps-venue .venue-review .cf-review-card dd { overflow-wrap:anywhere }
@@ -141,8 +132,6 @@ html.adm-dark .bb-drawer-backdrop.ps-venue {
   .ps-venue .venue-scene { width:55%; bottom:0; inset-inline-end:-6% }
   .ps-venue .venue-details, .ps-venue .venue-details .form-row { grid-template-columns:minmax(0,1fr); gap:13px }
   .ps-venue .cf-form-card, .ps-venue .venue-review { padding-block:20px }
-  .ps-venue .venue-directions .map-actions { gap:8px }
-  .ps-venue .map-actions .btn { font-size:13px; gap:5px; padding-inline:6px; white-space:normal }
   .ps-venue .cf-footer { gap:8px; display:flex; flex-wrap:wrap }
   .ps-venue .cf-footer button.btn { padding-inline:12px; font-size:13px; gap:6px }
   .ps-venue .cf-footer .btn.venue-draft { padding-inline:0 }
@@ -151,7 +140,6 @@ html.adm-dark .bb-drawer-backdrop.ps-venue {
 }
 @media (max-width:380px) {
   .bb-drawer-backdrop.ps-venue { --venue-space:16px }
-  .ps-venue .map-actions .btn { font-size:12px }
   .ps-venue .ps-mark small, .ps-venue .cf-footer button.btn-secondary svg { display:none }
   .ps-venue .venue-heading h1 { font-size:21px }
   .ps-venue .cf-footer button.btn { padding-inline:9px }
