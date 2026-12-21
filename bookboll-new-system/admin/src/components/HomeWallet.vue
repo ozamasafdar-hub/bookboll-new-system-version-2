@@ -16,6 +16,8 @@ const destination = computed(() => {
   return { path: '/payment-setup', endpoint: '/admin/business-wallets/home', label: 'Open wallet' }
 })
 
+// Let the currency code wrap before a large amount on narrow screens.
+const displayMoney = minor => walletMoney(minor).replace(/\u00a0/g, ' ')
 const summary = ref(null)
 const state = ref('hidden')
 const requestDate = computed(() => {
@@ -92,14 +94,14 @@ watch([currentUser, destination], ([, target], _, onCleanup) => {
         <div v-if="state === 'error'" class="unavailable" role="status">Wallet balance unavailable</div>
         <div v-else class="amount">
           <span>Available for payout</span>
-          <strong v-if="summary" dir="ltr" translate="no">{{ walletMoney(summary.available_minor) }}</strong>
+          <strong v-if="summary" dir="ltr" translate="no">{{ displayMoney(summary.available_minor) }}</strong>
           <i v-else aria-hidden="true"/>
         </div>
       </div>
       <template v-if="state !== 'error'">
         <div class="processing">
           <span><Clock3 :size="16" aria-hidden="true"/>Under process</span>
-          <strong v-if="summary" dir="ltr" translate="no">{{ walletMoney(summary.under_process_minor) }}</strong>
+          <strong v-if="summary" dir="ltr" translate="no">{{ displayMoney(summary.under_process_minor) }}</strong>
           <i v-else aria-hidden="true"/>
         </div>
         <div class="schedule">
@@ -161,7 +163,8 @@ watch([currentUser, destination], ([, target], _, onCleanup) => {
 @container (max-width:485px) {
   .payout { padding:16px; gap:14px 0; font-size:12px; border-radius:14px; }
   .available { padding:0; gap:10px; }
-  .amount strong { font-size:23px; }
+  .amount strong { font-size:clamp(18px,6.5cqi,23px); }
+  .processing strong { font-size:clamp(14px,5cqi,17px); }
   .payout span { gap:5px; }
   .payout .open { grid-area:auto/1/auto/-1; justify-self:stretch; min-height:44px; font-size:13px; }
   .schedule,.processing { padding-block-start:13px; }
