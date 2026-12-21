@@ -95,8 +95,7 @@ async function setPublished(on) {
   publishing.value = false
   if (!res.success) { toast.error(res.message || 'Could not update.'); return }
   f.brand_enabled = on
-  // Keep the in-memory user cache in sync so the dashboard-wide publish
-  // banner reacts immediately (it reads allUsers, not this form).
+  // Keep the dashboard's website links in sync with this explicit change.
   const cached = allUsers.value.find(u => u.id === ownerId.value)
   if (cached) cached.brand_enabled = on
   toast.success(on ? `🎉 Your site is LIVE at ${liveHost.value}` : 'Site unpublished — only you can see it via preview.')
@@ -462,7 +461,6 @@ async function save() {
   // NOTE: brand_subdomain is deliberately NOT in the patch — the web address is locked
   // to the business username (set at signup / by ensureProviderSubdomain).
   const patch = {
-    brand_enabled: f.brand_enabled,
     brand_name: f.brand_name?.trim() || null,
     brand_tagline: f.brand_tagline?.trim() || null,
     brand_logo_url: f.brand_logo_url || null,

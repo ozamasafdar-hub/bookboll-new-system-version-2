@@ -31,6 +31,22 @@ export function setupListings(refs,programs) {
     .filter(row=>venues.has(row.venue))
 }
 
+// Retain the original create-draft keys. Editing at the same venue must
+// never offer to resume or clear a different listing's draft.
+export function setupBookingDraftKey(ownerId, userId, venueId, listingId) {
+  const key = `setup_listing_${ownerId}_${userId}_${venueId}`
+  return listingId ? `${key}_edit_${listingId}` : key
+}
+
+export function setupBookingForEdit(detail, listingId, venueId) {
+  const row = detail?.data?.listing
+  if (!detail?.success || !row?.id || !row.location_id ||
+      String(row.id) !== String(listingId) || String(row.location_id) !== String(venueId)) {
+    throw new Error('Could not open this listing at the selected venue. Go back and refresh your listings.')
+  }
+  return row
+}
+
 export function setupAvailability(venue,cities = []) {
   const city = cities.find(c=>String(c.id)===String(venue?.city_id))
   return { booking: city?.module_listings !== false, membership: city?.module_classes !== false }

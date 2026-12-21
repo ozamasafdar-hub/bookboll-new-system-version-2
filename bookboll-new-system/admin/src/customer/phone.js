@@ -96,6 +96,39 @@ const DIALS_DESC = [...new Set(COUNTRY_DIALS.map(c => c.dial))].sort((a, b) => b
 // Alphabetical list for the picker dropdown.
 export const DIAL_OPTIONS = [...COUNTRY_DIALS].sort((a, b) => a.name.localeCompare(b.name))
 
+// Venue geography includes territories outside the original storefront markets.
+// Keep the wider list opt-in so existing account pickers keep their defaults
+// for shared calling codes. Source: google/libphonenumber PhoneNumberMetadata.xml.
+const otherDials = {
+  AC: '+247', AD: '+376', AG: '+1', AI: '+1', AL: '+355', AM: '+374', AO: '+244', AS: '+1',
+  AW: '+297', AX: '+358', AZ: '+994', BA: '+387', BB: '+1', BF: '+226', BG: '+359', BI: '+257',
+  BJ: '+229', BL: '+590', BM: '+1', BN: '+673', BO: '+591', BQ: '+599', BS: '+1', BT: '+975',
+  BW: '+267', BY: '+375', BZ: '+501', CC: '+61', CD: '+243', CF: '+236', CG: '+242', CI: '+225',
+  CK: '+682', CM: '+237', CR: '+506', CU: '+53', CV: '+238', CW: '+599', CX: '+61', CY: '+357',
+  DJ: '+253', DM: '+1', DO: '+1', EC: '+593', EE: '+372', EH: '+212', ER: '+291', FJ: '+679',
+  FK: '+500', FM: '+691', FO: '+298', GA: '+241', GD: '+1', GE: '+995', GF: '+594', GG: '+44',
+  GI: '+350', GL: '+299', GM: '+220', GN: '+224', GP: '+590', GQ: '+240', GT: '+502', GU: '+1',
+  GW: '+245', GY: '+592', HN: '+504', HR: '+385', HT: '+509', IM: '+44', IO: '+246', IS: '+354',
+  JE: '+44', JM: '+1', KG: '+996', KH: '+855', KI: '+686', KM: '+269', KN: '+1', KP: '+850',
+  KY: '+1', KZ: '+7', LA: '+856', LC: '+1', LI: '+423', LR: '+231', LS: '+266', LT: '+370',
+  LU: '+352', LV: '+371', MC: '+377', MD: '+373', ME: '+382', MF: '+590', MG: '+261', MH: '+692',
+  MK: '+389', ML: '+223', MM: '+95', MN: '+976', MO: '+853', MP: '+1', MQ: '+596', MR: '+222',
+  MS: '+1', MT: '+356', MU: '+230', MV: '+960', MW: '+265', MZ: '+258', NA: '+264', NC: '+687',
+  NE: '+227', NF: '+672', NI: '+505', NR: '+674', NU: '+683', PA: '+507', PF: '+689', PG: '+675',
+  PM: '+508', PR: '+1', PW: '+680', PY: '+595', RE: '+262', RS: '+381', RW: '+250', SB: '+677',
+  SC: '+248', SH: '+290', SI: '+386', SJ: '+47', SK: '+421', SL: '+232', SM: '+378', SN: '+221',
+  SO: '+252', SR: '+597', SS: '+211', ST: '+239', SV: '+503', SX: '+1', SZ: '+268', TA: '+290',
+  TC: '+1', TD: '+235', TG: '+228', TJ: '+992', TK: '+690', TL: '+670', TM: '+993', TO: '+676',
+  TT: '+1', TV: '+688', UY: '+598', UZ: '+998', VA: '+39', VC: '+1', VE: '+58', VG: '+1',
+  VI: '+1', VU: '+678', WF: '+681', WS: '+685', XK: '+383', YT: '+262', ZM: '+260', ZW: '+263',
+}
+export function internationalDialOptions() {
+  const names = new Intl.DisplayNames(['en'], { type: 'region' })
+  return DIAL_OPTIONS.concat(Object.entries(otherDials).map(([iso, dial]) => ({
+    iso, dial, name: names.of(iso),
+  }))).sort((a, b) => a.name.localeCompare(b.name))
+}
+
 export function dialForIso(iso) { return byIso[(iso || '').toUpperCase()]?.dial || '' }
 export function isoForDial(dial) { return DIAL_OPTIONS.find(c => c.dial === dial)?.iso || '' }
 

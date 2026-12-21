@@ -155,7 +155,7 @@ async function submit() {
             <div class="ps-slug ps-with-icon"><Globe :size="18" aria-hidden="true"/><input id="signup-username" :value="username" @input="editAddress" required maxlength="30" placeholder="city-padel-club" autocomplete="off" autocapitalize="none" spellcheck="false" :aria-invalid="invalid('username') || status==='taken'" aria-describedby="address-info"/><span>.bookboll.com</span></div>
             <div id="address-info" aria-live="polite" class="ps-caption">
               <small v-if="invalid('username') || status==='taken'" class="ps-error">{{ issues.username }}</small>
-              <small v-else>This address is permanent.</small>
+              <small v-else>Your site goes live at this permanent address when you sign up.</small>
               <small v-if="status==='ok'" class="ps-ok"><Check :size="14"/> Available</small>
               <small v-if="status==='checking'">Checking…</small>
             </div>

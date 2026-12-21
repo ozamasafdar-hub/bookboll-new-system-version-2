@@ -1,11 +1,11 @@
 <script setup>
-import { X } from 'lucide-vue-next'
+import { ArrowLeft } from 'lucide-vue-next'
 import { adminBrand, adminLogoSquareStyle } from '../lib/adminBrand.js'
 import BrandMark from './BrandMark.vue'
 import SetupThemeToggle from './SetupThemeToggle.vue'
 import '../styles/setupListing.css'
 
-defineProps({ busy: Boolean, closeLabel: { type: String, required: true } })
+defineProps({ busy: Boolean })
 defineEmits(['close'])
 </script>
 
@@ -16,8 +16,8 @@ defineEmits(['close'])
       Bookboll <small>for Business</small>
     </div>
     <SetupThemeToggle />
-    <button type="button" class="bb-drawer-close" :aria-label="closeLabel" :disabled="busy" @click="$emit('close')">
-      <X :size="18" aria-hidden="true" />
+    <button type="button" class="sl-return" :disabled="busy" @click="$emit('close')">
+      <ArrowLeft :size="17" aria-hidden="true" /> Back to listings
     </button>
   </header>
 </template>

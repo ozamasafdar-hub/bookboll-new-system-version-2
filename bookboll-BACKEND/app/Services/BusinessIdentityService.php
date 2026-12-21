@@ -115,7 +115,8 @@ class BusinessIdentityService
                 'username'        => $slug,
                 'brand_subdomain' => $slug,
                 'brand_name'      => trim($data['business_name']),
-                'brand_enabled'   => (bool) ($data['publish_website'] ?? false),
+                'brand_enabled'   => ($data['status'] ?? null) !== Business::STATUS_SUSPENDED
+                    && ($data['publish_website'] ?? true),
                 'plan'            => 'free',
                 'business_types'  => $data['business_types'] ?? [],
                 'country_id'      => $data['country_id'] ?? null,

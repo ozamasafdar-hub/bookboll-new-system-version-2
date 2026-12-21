@@ -44,6 +44,11 @@ it('lets a pending provider accept the terms, add a venue and both listing types
     ])->assertCreated()->json('data');
     $owner = $signup['user']['id'];
     $business = $signup['business']['id'];
+    expect($signup['business']['brand_enabled'])->toBeTrue()
+        ->and($signup['business']['status'])->toBe(Business::STATUS_PENDING);
+    $storefront = '/api/marketplace/brand?slug=city-club';
+    $this->getJson($storefront)->assertOk()->assertJsonPath('data.brand.businessId', (string) $business)
+        ->assertJsonPath('data.brand.name', 'City Club')->assertJsonPath('data.brand.enabled', true);
     $this->withToken($signup['token']);
     $this->getJson('/api/me')->assertOk()->assertJsonPath('data.user.id', $owner);
     $this->getJson('/api/admin/reference-data')->assertStatus(428)->assertJsonPath('code', 'policy_required');
@@ -108,9 +113,18 @@ it('lets a pending provider accept the terms, add a venue and both listing types
         'brand_logo_url' => 'https://example.test/logo.png',
     ])->assertOk();
     $this->getJson('/api/admin/site-settings')->assertOk()->assertJsonPath('data.mode', 'provider')
+        ->assertJsonPath('data.settings.brand_enabled', true)
         ->assertJsonPath('data.settings.brand_tagline', 'Come and play')
         ->assertJsonPath('data.settings.brand_primary', '#2463EB')
         ->assertJsonPath('data.settings.brand_logo_url', 'https://example.test/logo.png');
     $saved = Business::findOrFail($business);
     expect($saved->status)->toBe(Business::STATUS_PENDING)->and($saved->wallet_bank_profile)->toBeNull();
+
+    // Neither content editor should undo an explicit unpublish.
+    $this->putJson('/api/admin/site-settings', ['brand_enabled' => false])->assertOk();
+    $this->putJson('/api/admin/site-settings', ['brand_tagline' => 'Updated'])->assertOk();
+    $this->putJson('/api/business/brand', ['brand_name' => 'Updated Club'])->assertOk();
+    $this->withoutToken()->getJson($storefront)->assertOk()->assertJsonPath('data.brand', null);
+    $this->getJson($storefront.'&preview=1')->assertOk()->assertJsonPath('data.brand.name', 'Updated Club')
+        ->assertJsonPath('data.brand.enabled', false);
 });

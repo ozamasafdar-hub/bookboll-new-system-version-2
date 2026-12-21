@@ -6,6 +6,8 @@ import { parse as parseJs } from '@babel/parser'
 import * as vue from 'vue'
 import * as flow from '../src/lib/creationFlow.js'
 import * as finance from '../src/lib/finance.js'
+import * as phone from '../src/customer/phone.js'
+import * as businessPhone from '../src/lib/businessPhone.js'
 import { movePhoto } from '../src/lib/photoOrder.js'
 import { contentChanged } from '../src/lib/approvalState.js'
 import { markDirty, formDirty, clearDirty, registerDraftSaver, confirmDiscardIfDirty } from '../src/lib/unsavedGuard.js'
@@ -34,6 +36,8 @@ function venue(t, guided = false, resolveMapsLink = async () => ({ success: fals
     vue: { ...vue, onBeforeUnmount: noop },
     '../lib/creationFlow.js': flow,
     '../lib/finance.js': finance,
+    '../customer/phone.js': phone,
+    '../lib/businessPhone.js': businessPhone,
     '../lib/venues.js': {
       resolveMapsLink,
       createVenue: async payload => { writes.push(JSON.parse(JSON.stringify(payload))); return write(payload) },
@@ -48,6 +52,68 @@ function venue(t, guided = false, resolveMapsLink = async () => ({ success: fals
   const state = scope.run(() => component(imports).setup({open:false, editing:null, guided}, { expose: noop, emit: (...args) => events.push(args) }))
   return { state, writes, events, drafts, setWriter: fn => write = fn, failDraft: () => draftWorks = false }
 }
+
+test('venue calling code follows the country until overridden and saves a single international number', async t => {
+  const { state, writes } = venue(t, true)
+  state.countries.value = [{ id: '1', iso_code: 'qa' }, { id: '2', iso_code: 'AL' }, { id: '3', iso_code: 'CA' }]
+  state.selectedCountryId.value = '1'
+  assert.equal(state.phoneDial.value, '+974')
+  assert.equal(state.form.value.phone, '')
+  state.phoneNumber.value = '5550 0123'
+  state.updatePhone()
+  assert.equal(state.form.value.phone, '+97455500123')
+  state.selectedCountryId.value = '2'
+  await vue.nextTick()
+  assert.equal(state.phoneDial.value, '+355')
+  assert.equal(state.form.value.phone, '+35555500123')
+  state.selectedCountryId.value = '3'
+  assert.equal(state.selectedDialCountry.value.iso, 'CA')
+  state.changeDial('+971')
+  state.selectedCountryId.value = '1'
+  await vue.nextTick()
+  assert.equal(state.phoneDial.value, '+971')
+  state.form.value.name = 'Main venue'
+  state.form.value.city_id = '1'
+  state.setPoint(25.28, 51.53)
+  await state.save()
+  assert.equal(writes[0].phone, '+97155500123')
+  state.readPhone(writes[0].phone)
+  assert.equal(state.phoneNumber.value, '55500123')
+  assert.equal(state.phoneDial.value, '+971')
+})
+
+test('pasting an international number replaces the code, clearing it leaves no orphan prefix', t => {
+  const { state } = venue(t, true)
+  state.countries.value = [{ id: '2', name: 'Albania' }]
+  state.selectedCountryId.value = '2'
+  assert.equal(state.phoneDial.value, '+355')
+  state.phoneNumber.value = '00974 5550 0123'
+  state.updatePhone()
+  state.splitPastedPhone()
+  assert.equal(state.phoneNumber.value, '55500123')
+  assert.equal(state.phoneDial.value, '+974')
+  assert.equal(state.form.value.phone, '+97455500123')
+  state.phoneNumber.value = ''
+  state.updatePhone()
+  state.changeDial('+1')
+  assert.equal(state.form.value.phone, '')
+})
+
+test('saving unrelated dashboard venue details leaves old local numbers untouched', async t => {
+  const { state, writes } = venue(t)
+  state.editingExisting.value = true
+  state.editingId.value = 21
+  state.countries.value = [{ id: '1', iso_code: 'QA' }]
+  state.selectedCountryId.value = '1'
+  state.form.value.phone = '5550 0123 ext 2'
+  state.readPhone(state.form.value.phone)
+  state.form.value.name = 'Indoor courts'
+  state.form.value.city_id = '2'
+  state.setPoint(25.28, 51.53)
+  await vue.nextTick()
+  await state.save()
+  assert.equal(writes[0].phone, '5550 0123 ext 2')
+})
 
 test('venue price overrides keep the country default separate and save the selected currency', async t => {
   const { state, writes } = venue(t)

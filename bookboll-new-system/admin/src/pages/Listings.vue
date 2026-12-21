@@ -43,13 +43,13 @@ import BusinessFeeManagement from '../components/BusinessFeeManagement.vue'
 import { depositError, listingPaymentPayload, listingPaymentSettings, paymentExample } from '../lib/listingPayments.js'
 import SetupListingBar from '../components/SetupListingBar.vue'
 import SetupListingScene from '../components/SetupListingScene.vue'
-import { setupAvailability } from '../lib/providerSetup.js'
+import { setupAvailability, setupBookingDraftKey, setupBookingForEdit } from '../lib/providerSetup.js'
 import { LISTING_STEPS, listingStepFor, listingStepIssue } from '../lib/creationFlow.js'
 import { adminBrandVars } from '../lib/adminBrand.js'
 import { useEditorDialog } from '../lib/editorDialog.js'
 const router = useRouter()
 const route = useRoute()
-const props = defineProps({ guided: Boolean, setupVenueId: [String, Number] })
+const props = defineProps({ guided: Boolean, setupListingId: [String, Number], setupVenueId: [String, Number] })
 const emit = defineEmits(['setup-saved', 'setup-close'])
 const membershipTab = computed(() => !props.guided && route.query.type === 'membership')
 const membershipCount = ref(null)
@@ -109,7 +109,7 @@ async function requestExitEditor() {
 // via the footer button or the leave-confirm's "Save draft" choice; offered
 // back the next time the same form (new, or this listing's edit) opens.
 function listingDraftKey() {
-  if (props.guided) return `setup_listing_${currentOwnerUserId.value}_${currentUser.value?.id}_${form.value.location_id}`
+  if (props.guided) return setupBookingDraftKey(currentOwnerUserId.value, currentUser.value?.id, form.value.location_id, editing.value?.id)
   return editing.value?.id ? `listing_${editing.value.id}` : 'listing_new'
 }
 function listingDraftSnapshot() {
@@ -568,7 +568,15 @@ async function openSetupBooking() {
     listError.value = 'This venue is unavailable. Go back and choose another venue.'
     return
   }
-  await loadListingEditor(() => openNewListingForm(venue.id, () => !setupExited))
+  if (!props.setupListingId) return loadListingEditor(() => openNewListingForm(venue.id, () => !setupExited))
+  await loadListingEditor(async () => {
+    // A reference row lacks pricing, hours and payment terms. Fetch by ID
+    // so editing also works for listings outside the dashboard's first page.
+    const detail = await fetchListingDashboard(props.setupListingId)
+    if (setupExited) return
+    const listing = setupBookingForEdit(detail, props.setupListingId, venue.id)
+    await openEditListingForm(listing, detail)
+  })
 }
 function loadBookingTab() {
   if (props.guided) return openSetupBooking()
@@ -1175,7 +1183,7 @@ async function openNewListingForm(presetLocationId, stillOpen = () => true) {
   view.value = 'editor'
 }
 
-async function openEditListingForm(l) {
+async function openEditListingForm(l, loadedDashboard) {
   listingStep.value = 'details'
   closePricingReminder()
   editing.value = l
@@ -1210,7 +1218,9 @@ async function openEditListingForm(l) {
   syncSlotModeFromForm()
   await loadLocationHours(l.location_id)
 
-  const dash = await fetchListingDashboard(l.id)
+  if (setupExited) return
+  const dash = loadedDashboard || await fetchListingDashboard(l.id)
+  if (setupExited) return
   if (dash.success && dash.data) {
     const det = dash.data.listing
     if (det) {
@@ -1302,6 +1312,7 @@ async function openEditListingForm(l) {
   listingSaveError.value = ''
   clearDirty()
   await offerListingDraft()
+  if (setupExited) return
   registerDraftSaver(() => saveFormDraft(listingDraftKey(), listingDraftSnapshot()))
   view.value = 'editor'
 }
@@ -2710,7 +2721,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
     <teleport to="body">
     <div v-if="view === 'editor'" class="bb-drawer-backdrop" :class="{ 'setup-booking sl-editor': guided }" style="z-index:3000" @click.self="!guided && requestExitEditor()">
     <div ref="listingDialogEl" class="bb-drawer lf-drawer creation-drawer" :style="adminBrandVars" role="dialog" aria-modal="true" aria-labelledby="listing-editor-title" @keydown="listingEditorKeydown" @keydown.esc.stop="requestExitEditor" @input="markDirty" @change="markDirty">
-      <SetupListingBar v-if="guided" close-label="Close listing editor" :busy="listingSaving || imageUploading" @close="requestExitEditor" />
+      <SetupListingBar v-if="guided" :busy="listingSaving || imageUploading" @close="requestExitEditor" />
       <div v-else class="bb-drawer-header">
         <div>
           <div id="listing-editor-title" class="bb-drawer-title">{{ editingExisting ? 'Edit listing' : 'Create a listing' }}</div>
@@ -2724,7 +2735,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
       <div ref="listingBodyEl" class="bb-drawer-body">
       <h1 v-if="guided" id="listing-editor-title" class="sl-heading" :class="{ 'sl-intro': listingStep === 'details' }" tabindex="-1">
         <template v-if="listingStep === 'details'">
-          <span>Add your booking listing</span><SetupListingScene />
+          <span>{{ editingExisting ? 'Edit your booking listing' : 'Add your booking listing' }}</span><SetupListingScene />
         </template>
         <template v-else>
           <component :is="({ availability:Clock, pricing:DollarSign, extras:Tags, payments:Wallet, review:ListChecks })[listingStep]" class="sl-icon" :size="22" aria-hidden="true" />
@@ -2785,7 +2796,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
               <div class="form-group"><label for="listing-venue" class="form-label">Venue / location <span class="req">*</span><InfoTip v-if="!guided" text="Which of your venues this listing belongs to. It inherits that location's opening hours, address and currency." /></label>
                 <PickerSelect input-id="listing-venue" aria-label="Venue / location" v-model="form.location_id"
                   :options="listingFormLocations.map(lo => ({ value: lo.id, label: lo.name }))"
-                  searchable placeholder="Choose a venue" :create-label="canManageListings ? 'Create a new venue / location' : ''"
+                  searchable placeholder="Choose a venue" :create-label="canManageListings ? (guided ? 'Add venue/location' : 'Create a new venue / location') : ''"
                   @update:model-value="onLocationSelectChange"
                   @create="locInitialStep='details'; locFromListingForm=true; locEditing=null; locModal=true">
                   <template v-if="guided" #icon><MapPinIcon :size="18" aria-hidden="true" /></template>
@@ -2896,7 +2907,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
 
         <!-- WEEKLY SCHEDULE -->
         <section v-show="listingStep === 'availability'" class="section-card" >
-          <div class="section-head">
+          <div v-if="!guided" class="section-head">
             <span class="tick" :class="{ done: scheduleComplete }"><Check :size="12" /></span>
             <div class="section-title">
               <div>Weekly schedule</div>
@@ -2904,7 +2915,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
             </div>
           </div>
           <div class="section-body">
-            <p class="muted" style="margin: 0 0 12px;"><template v-if="guided">Choose booking times within your venue’s opening hours.</template><template v-else>These hours start from your venue’s schedule. Adjust them for this listing, keeping each day within the venue’s opening hours.</template></p>
+            <p class="muted" style="margin: 0 0 12px;"><template v-if="guided">Set booking times within venue hours.</template><template v-else>These hours start from your venue’s schedule. Adjust them for this listing, keeping each day within the venue’s opening hours.</template></p>
             <div v-if="listingHoursOutOfBounds.length" class="oob-warning">
               <AlertTriangle :size="14" />
               <div>
@@ -3340,7 +3351,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
     <BusinessFeeManagement v-if="feeVenue && isSuperAdmin" :venue="feeVenue" @close="feeVenue=null" @saved="refreshVenueFees" />
     <!-- LOCATION MODAL -->
     <!-- Shared location form (new / edit) -->
-    <LocationModal :guided="guided" :venue-countries="countries" :open="locModal" :editing="locEditing" :initial-step="locInitialStep" @close="locModal=false; locFromListingForm=false" @saved="onLocationSaved" @fees-updated="refreshVenueFees" />
+    <LocationModal return-label="Back to listing" :guided="guided" :venue-countries="countries" :open="locModal" :editing="locEditing" :initial-step="locInitialStep" @close="locModal=false; locFromListingForm=false" @saved="onLocationSaved" @fees-updated="refreshVenueFees" />
 
     <!-- MARKETPLACE-OFF CONFIRM (icon-led) -->
     <div v-if="mktConfirm" class="modal-backdrop" style="z-index:3600" @click.self="keepOnMarketplace">

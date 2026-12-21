@@ -12,7 +12,6 @@ import { User, Menu, X, ChevronRight, ChevronDown, LogOut, Moon, Sun } from 'luc
 import { visibleNavigation, isCurrentItem } from './lib/navGroups.js'
 import DashboardNav from './components/DashboardNav.vue'
 import { useCurrentUser } from './lib/currentUser.js'
-import PublishNag from './components/PublishNag.vue'
 import AppDownloadCard from './components/AppDownloadCard.vue'
 import { appPromptContext, insideInstalledApp } from './lib/mobileApps.js'
 import { adminTheme, toggleAdminTheme, setSetupMode } from './lib/adminTheme.js'
@@ -329,7 +328,6 @@ const initials = computed(() => {
         </div>
       </header>
       <main class="content">
-        <PublishNag v-if="!isSiteEditor && route.path !== '/admin'" />
         <router-view :key="route.path.startsWith('/team') ? route.path : undefined" />
         <AppDownloadCard v-if="showFloatingHelp" ref="appDownloadCard" :visit-key="route.path" :account-id="currentUser?.id" audience="admin" :context="appContext" :blocked="sidebarOpen || accountOpen" />
       </main>

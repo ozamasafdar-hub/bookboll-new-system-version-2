@@ -23,11 +23,21 @@ html.adm-dark .sl-editor { --sl-tint:#1b3555; --sl-line:#435571; --sl-ink:#adc3e
 }
 .sl-editor .ps-mark { margin-inline-end:auto }
 .sl-editor .ps-mark small { font-size:14px; font-weight:450; color:var(--text-secondary) }
-.sl-editor .sl-bar .bb-drawer-close {
-  width:40px; height:40px; border:1px solid var(--border); border-radius:50%;
-  color:var(--text-secondary); background:transparent;
+.sl-editor .sl-return {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px; padding:0 13px; min-height:40px;
+  font:inherit; font-size:14px; font-weight:600; color:var(--primary-ink); border-radius:10px;
+  border:1px solid var(--border); background:var(--surface); cursor:pointer;
 }
-.sl-editor .sl-bar .bb-drawer-close:hover { background:var(--primary-soft); color:var(--primary-ink) }
+.sl-editor .sl-return:enabled:hover { background:var(--primary-soft); border-color:var(--primary-ink) }
+.sl-editor .sl-return:disabled { opacity:.6; cursor:wait }
+[dir="rtl"] .sl-return svg { transform:scaleX(-1) }
+@media (max-width:500px) {
+  .sl-editor .sl-bar .ps-mark small { display:none }
+  .sl-editor .sl-bar .sl-return { padding-inline:9px; font-size:13px; min-height:42px }
+}
+@media (max-width:370px) {
+  .sl-editor .sl-bar .ps-mark { font-size:0; gap:0 }
+}
 .sl-editor :is(.me-dialog,.creation-drawer) > .sl-frame {
   display:flex; flex-direction:column; min-height:0; margin-block:auto;
   width:min(744px,100% - 48px); background:var(--surface);

@@ -81,8 +81,7 @@ export function mapLaravelUserToAdmin(user, roles = [], scope = null, overrides 
     // The site's own state, carried on the business row GET /me already returns.
     // Without these the shell can only ever offer a PREVIEW link: anything deciding
     // whether to hand out the real `<slug>.bookboll.com` address reads brand_enabled,
-    // and an undefined flag reads as "not published". PublishNag depends on the same
-    // field, deliberately distinguishing false from absent.
+    // and an undefined flag reads as "not published".
     brand_enabled: typeof business?.brand_enabled === 'boolean' ? business.brand_enabled : undefined,
     brand_subdomain: business?.brand_subdomain || null,
     brand_custom_domain: business?.brand_custom_domain || null,

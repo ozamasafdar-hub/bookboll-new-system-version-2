@@ -71,6 +71,7 @@ it('creates a business with no owner and invents no user to hold it', function (
         ->postJson('/api/admin/businesses', createPayload())
         ->assertOk()
         ->assertJsonPath('data.contract_version', 1)
+        ->assertJsonPath('data.business.brand_enabled', true)
         ->assertJsonPath('data.business.owner_user_id', null);
 
     $id = $res->json('data.business.id');
@@ -81,6 +82,12 @@ it('creates a business with no owner and invents no user to hold it', function (
         ->and($business->isOwnerless())->toBeTrue()
         // No placeholder account was minted to stand in for an owner.
         ->and(User::count())->toBe($before);
+});
+
+it('keeps a suspended business unpublished at creation', function () {
+    $this->actingAs(actorWithRole('super_admin'))
+        ->postJson('/api/admin/businesses', createPayload(['status' => Business::STATUS_SUSPENDED]))
+        ->assertOk()->assertJsonPath('data.business.brand_enabled', false);
 });
 
 it('keeps two ownerless businesses apart, each with its own id', function () {
@@ -101,8 +108,9 @@ it('returns the original business when a create is retried', function () {
         ->assertOk()->json('data.business.id');
 
     // A lost response, retried with the same key, must not make a second one.
+    Business::findOrFail($first)->update(['brand_enabled' => false]);
     $second = $this->actingAs($actor)->postJson('/api/admin/businesses', $payload)
-        ->assertOk()->json('data.business.id');
+        ->assertOk()->assertJsonPath('data.business.brand_enabled', false)->json('data.business.id');
 
     expect($second)->toBe($first)
         ->and(Business::count())->toBe(1);

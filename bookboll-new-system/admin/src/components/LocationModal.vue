@@ -25,6 +25,8 @@ import SetupVenueScene from './SetupVenueScene.vue'
 import BrandMark from './BrandMark.vue'
 import SetupThemeToggle from './SetupThemeToggle.vue'
 import { apiFetch } from '../lib/api.js'
+import { internationalDialOptions } from '../customer/phone.js'
+import { normalizeBusinessPhone } from '../lib/businessPhone.js'
 import { fetchGeographyCountries, fetchGeographyCities } from '../lib/geography.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { useToast } from '../lib/toast.js'
@@ -41,11 +43,12 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import {
   X, Globe2, Phone, Save, ArrowLeft, MapPin, LocateFixed, Check, Clock, DollarSign, Building2,
-  Map as MapIcon, Link2, ExternalLink,
+  Map as MapIcon, Link2, ExternalLink, ChevronDown,
 } from 'lucide-vue-next'
 
 const props = defineProps({
   guided:Boolean,
+  returnLabel: { type: String, default: 'Back to listings' },
   venueCountries: Array,
   open: { type: Boolean, default: false },
   initialStep: {type:String,default:'details'},
@@ -198,7 +201,45 @@ const citiesForCountry = computed(() =>
 // Providers can now operate in MULTIPLE countries — each country needs its own
 // wallet for full online payments (see My Wallet). The country picker is always
 // available; we just default a provider to their home country.
-const selectedCountryName = computed(() => countries.value.find(c => String(c.id) === String(selectedCountryId.value))?.name || '')
+const selectedCountry = computed(() => countries.value.find(c => String(c.id) === String(selectedCountryId.value)))
+const selectedCountryName = computed(() => selectedCountry.value?.name || '')
+
+// A dial code alone never becomes a phone number. Keep the original string on
+// untouched edits, including older local numbers and numbers with extensions.
+const dialOptions = internationalDialOptions()
+const phoneCountry = computed(() => {
+  const iso = selectedCountry.value?.iso_code?.toUpperCase()
+  return dialOptions.find(c => iso ? c.iso === iso : c.name === selectedCountryName.value)
+})
+const countryDial = computed(() => phoneCountry.value?.dial || '')
+const manualDial = ref(null)
+const phoneDial = computed(() => manualDial.value ?? countryDial.value)
+const selectedDialCountry = computed(() => phoneDial.value === countryDial.value ? phoneCountry.value : dialOptions.find(c => c.dial === phoneDial.value))
+const phoneNumber = ref('')
+function readPhone(value) {
+  const phone = normalizeBusinessPhone(value)
+  const match = dialOptions.find(c => phone.startsWith(c.dial))
+  manualDial.value = match?.dial ?? null
+  phoneNumber.value = match ? phone.slice(match.dial.length) : (value || '')
+}
+function updatePhone() {
+  const national = phoneNumber.value.trim()
+  if (/^(?:\+|00)/.test(national)) {
+    form.value.phone = normalizeBusinessPhone(national)
+    return
+  }
+  form.value.phone = national ? normalizeBusinessPhone(phoneDial.value + national) : ''
+}
+function splitPastedPhone() {
+  if (/^(?:\+|00)/.test(phoneNumber.value.trim())) readPhone(form.value.phone)
+}
+function changeDial(value) {
+  manualDial.value = value === countryDial.value ? null : value
+  updatePhone()
+}
+watch(countryDial, () => {
+  if (!loading.value && !editingExisting.value && manualDial.value === null && phoneNumber.value) updatePhone()
+})
 
 const resolvedGeo = computed(() => {
   const city = cities.value.find(c => String(c.id) === String(form.value.city_id))
@@ -415,6 +456,7 @@ watch(() => props.open, async (v) => {
   // Local draft: offer an unfinished snapshot back, then arm the guard's
   // "Save draft" choice for this modal's own dirty scope.
   await offerLocationDraft()
+  readPhone(form.value.phone)
   if (selectedCountryId.value) await ensureCities(selectedCountryId.value)
   registerDraftSaver(() => saveFormDraft(locationDraftKey(), locationDraftSnapshot()))
   await nextTick()
@@ -907,7 +949,7 @@ async function applyScheduleToSelected() {
 
           <!-- Venue name -->
           <div class="form-group venue-wide">
-            <label for="venue-name" class="form-label">Venue name <span style="color:var(--danger-ink)">*</span></label>
+            <label for="venue-name" class="form-label">Location/venue name <span style="color:var(--danger-ink)">*</span></label>
             <div class="venue-input">
               <Building2 v-if="guided" :size="18" aria-hidden="true" />
               <input id="venue-name" v-model="form.name" maxlength="255" required :aria-invalid="triedSave && !form.name?.trim()" :class="{ 'input-invalid': triedSave && !form.name?.trim() }" placeholder="e.g. Marina Sports Complex" />
@@ -975,9 +1017,17 @@ async function applyScheduleToSelected() {
           <!-- Phone (address is derived from the map pin) -->
           <div class="form-group venue-wide" :style="!guided && {marginTop:'14px'}">
             <label for="venue-phone" class="form-label">Phone <span class="opt-tag">optional</span></label>
-            <div class="venue-input">
-              <Phone v-if="guided" :size="17" aria-hidden="true" />
-              <input id="venue-phone" v-model="form.phone" type="tel" maxlength="40" placeholder="Business contact number" />
+            <div class="venue-phone" dir="ltr">
+              <div class="venue-dial">
+                <Phone :size="16" aria-hidden="true" />
+                <span aria-hidden="true">{{ phoneDial || 'Code' }}</span>
+                <ChevronDown :size="15" aria-hidden="true" />
+                <select id="venue-phone-code" aria-label="Country calling code" autocomplete="tel-country-code" @change="changeDial($event.target.value)">
+                  <option value="" disabled :selected="!phoneDial">Country code</option>
+                  <option v-for="c in dialOptions" :key="c.iso" :value="c.dial" :selected="c.iso === selectedDialCountry?.iso">{{ c.name }} ({{ c.dial }})</option>
+                </select>
+              </div>
+              <input id="venue-phone" v-model="phoneNumber" type="tel" autocomplete="tel-national" maxlength="36" placeholder="Phone number" @input="updatePhone" @change="splitPastedPhone" />
             </div>
           </div>
 
@@ -1053,6 +1103,7 @@ async function applyScheduleToSelected() {
         <span v-if="!guided" class="cf-footer-note">{{ saving ? 'Saving your venue…' : 'Changes are saved only when you finish. Drafts stay in this browser.' }}</span>
         <button class="btn btn-secondary venue-draft" :title="guided ? 'Save a draft on this device and exit' : undefined" :disabled="saving" @click="saveLocationDraftNow"><Save v-if="guided" :size="16" aria-hidden="true" />{{ guided ? 'Save draft' : 'Save draft & exit' }}</button>
         <button v-if="tab !== 'details'" class="btn btn-secondary" :disabled="saving" @click="goVenueStep(VENUE_STEPS[venueStepIndex - 1].id)"><ArrowLeft v-if="guided" :size="16" aria-hidden="true" />Back</button>
+        <button v-else-if="guided" type="button" class="btn btn-secondary venue-return" :disabled="saving" @click="close"><ArrowLeft :size="16" aria-hidden="true" />{{ returnLabel }}</button>
         <button v-if="tab !== 'review'" class="btn btn-primary" :disabled="saving || locating" @click="saveAndContinue">{{ tab === 'schedule' ? 'Review venue' : 'Continue' }}</button>
         <button v-else class="btn btn-primary" :disabled="saving || locating" @click="save()">{{ saving ? 'Saving…' : (editingExisting ? 'Save changes' : 'Create venue') }}</button>
       </div>
@@ -1086,6 +1137,16 @@ async function applyScheduleToSelected() {
 </template>
 
 <style scoped>
+.venue-phone { display:grid; grid-template-columns:auto minmax(0,1fr); gap:10px; }
+.venue-phone input { min-width:0; width:100%; }
+.venue-dial {
+  position:relative; display:flex; gap:8px; align-items:center; justify-content:space-between;
+  padding:0 12px; min-width:105px; border:1px solid var(--venue-line,var(--border));
+  background:var(--surface); border-radius:9px; color:var(--text); font-variant-numeric:tabular-nums;
+}
+.venue-dial svg { color:var(--venue-ink,var(--text-secondary)); }
+.venue-dial select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.venue-dial:focus-within { outline:2px solid var(--primary-ink); outline-offset:-1px; }
 /* Apply-schedule-to-listings modal */
 .apply-modal { max-width: 460px; width: 100%; padding: 24px; text-align: center; }
 .apply-icon { width: 54px; height: 54px; border-radius: 14px; background: var(--primary-soft, #f0fdfa); color: var(--primary-ink); display: inline-flex; align-items: center; justify-content: center; margin-bottom: 14px; }

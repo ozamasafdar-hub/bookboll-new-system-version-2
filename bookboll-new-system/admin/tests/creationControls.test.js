@@ -193,3 +193,62 @@ test('copying hours requires confirmation and creates independent day periods', 
   props.modelValue[0].periods[0].open_time = '11:00'
   assert.equal(props.modelValue[1].periods[0].open_time, '10:00')
 })
+
+const period = (open_time, close_time) => ({ open_time, close_time })
+const day = (day_of_week, ...periods) => ({ day_of_week, is_open: !!periods.length, periods })
+
+test('multiple breaks create distinct time ranges and preserve midnight in both editors', t => {
+  const monday = day(1, period('00:00', '00:00'))
+  for (const showInherit of [false, true]) {
+    const { state, props } = setup(t, 'WeeklyHours', { modelValue:[monday], parentHours:[monday], showInherit })
+    const current = () => props.modelValue[0]
+    assert.equal(state.nextRange(current()), null)
+    state.addBreak(current())
+    state.addBreak(current())
+    assert.deepEqual(current().periods, [
+      period('00:00', '06:00'), period('06:15', '12:00'), period('12:15', '00:00'),
+    ])
+    assert.equal(state.breakLabel(current(), 2), '15 min break')
+    assert.equal(state.venueTimes(current(), 1, false).includes('06:00'), false)
+    assert.equal(state.venueTimes(current(), 1, true).includes('12:15'), false)
+    assert.equal(state.venueTimes(current(), 2, true).at(-1), '00:00')
+    state.showGrid()
+    assert.equal(state.gridStep.value, 15)
+    assert.equal(state.slotIsOpen(1, '12:00'), false)
+    state.toggleSlot(1, '12:00')
+    assert.deepEqual(current().periods, [period('00:00', '06:00'), period('06:15', '00:00')])
+  }
+})
+
+test('booking availability respects venue breaks, closed days and partial grid cells', async t => {
+  const monday = day(1, period('07:00', '12:15'), period('14:00', '19:00'))
+  const tuesday = day(2, period('09:00', '17:00'))
+  const { state, props, events } = setup(t, 'WeeklyHours', {
+    modelValue:[], parentHours:[monday, tuesday, day(3)], showInherit:true,
+  }, { '../lib/confirm.js': { askConfirm: async () => true } })
+  state.toggleOpen(3, true)
+  state.toggleSlot(1, '12:00')
+  assert.equal(events.length, 0)
+  state.toggleOpen(1, true)
+  assert.deepEqual(props.modelValue[0], monday)
+  assert.equal(state.venueTimes(monday, 0, true).at(-1), '12:15')
+  assert.equal(state.venueTimes(monday, 1, false)[0], '14:00')
+  assert.equal(state.nextRange(monday), null)
+  state.removePeriod(1, 1)
+  state.addVenueRange(props.modelValue[0])
+  assert.deepEqual(props.modelValue[0].periods[1], period('14:00', '15:00'))
+  state.useAllHours(1)
+  await state.clone(1)
+  assert.deepEqual(props.modelValue[1], day(2, period('09:00', '12:15'), period('14:00', '17:00')))
+  assert.ok(props.modelValue.slice(2).every(row => !row.is_open && !row.periods.length))
+})
+
+test('a final grid cell ends at midnight without adding duplicate late-night hours', t => {
+  const { state, props } = setup(t, 'WeeklyHours', { modelValue:[], parentHours:[], showInherit:false })
+  state.gridStep.value = 15
+  state.toggleSlot(1, '23:45')
+  assert.deepEqual(props.modelValue[0].periods, [period('23:45', '00:00')])
+  assert.equal(state.breakIndex(props.modelValue[0]), -1)
+  state.addVenueRange(props.modelValue[0])
+  assert.deepEqual(props.modelValue[0].periods, [period('00:00', '01:00'), period('23:45', '00:00')])
+})

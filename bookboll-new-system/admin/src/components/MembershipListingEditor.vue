@@ -400,7 +400,7 @@ async function save(draft) {
   <Teleport to="body">
     <div class="me-overlay" :class="{'ps-member sl-editor':guided}" @click.self="!guided && close()">
       <section v-dialog="createVenueOpen ? false : close" class="me-dialog" role="dialog" aria-modal="true" aria-labelledby="membership-editor-title">
-        <SetupListingBar v-if="guided" close-label="Close editor" :busy="busy" @close="close" />
+        <SetupListingBar v-if="guided" :busy="busy" @close="close" />
         <header v-else class="me-title"><div><h2 id="membership-editor-title">{{ form.id ? 'Edit membership listing' : 'New membership listing' }}</h2><p v-if="venue">{{ venue.name }}</p></div><button class="btn btn-secondary btn-icon" type="button" aria-label="Close editor" @click="close"><X :size="17"/></button></header>
         <div class="sl-frame">
         <div class="me-shell">
@@ -442,7 +442,7 @@ async function save(draft) {
                 </div>
               </section>
               <label><span>Membership name<span v-if="guided" class="req" aria-hidden="true"> *</span></span><span class="sl-input"><Tickets v-if="guided" :size="18" aria-hidden="true"/><input v-model.trim="form.name" required maxlength="150" placeholder="e.g. Junior tennis academy"/></span></label>
-              <div class="me-field"><span>Venue / location<span v-if="guided" class="req" aria-hidden="true"> *</span></span><PickerSelect aria-label="Venue / location" v-model="form.location_id" :options="venueOptions" searchable placeholder="Choose a venue" create-label="Create a new venue / location" @create="createVenueOpen=true"><template v-if="guided" #icon><MapPin :size="18" aria-hidden="true"/></template></PickerSelect></div>
+              <div class="me-field"><span>Venue / location<span v-if="guided" class="req" aria-hidden="true"> *</span></span><PickerSelect aria-label="Venue / location" v-model="form.location_id" :options="venueOptions" searchable placeholder="Choose a venue" :create-label="guided ? 'Add venue/location' : 'Create a new venue / location'" @create="createVenueOpen=true"><template v-if="guided" #icon><MapPin :size="18" aria-hidden="true"/></template></PickerSelect></div>
               <div class="me-field"><span>Sport or activity<span v-if="guided" class="req" aria-hidden="true"> *</span></span><PickerSelect aria-label="Sport or activity" v-model="form.sport_category" :options="sportOptions" searchable create-from-query placeholder="Search activities" create-label="Add a new activity" @create="newActivity=$event"><template v-if="guided" #icon><Search :size="18" aria-hidden="true"/></template></PickerSelect>
                 <div v-if="newActivity!==null" class="me-inline-add"><label>New activity name<input v-model.trim="newActivity" maxlength="100" @keydown.enter.prevent="addActivity"/></label><button type="button" class="btn btn-primary btn-sm" :disabled="!newActivity" @click="addActivity">Use activity</button><button type="button" class="btn btn-secondary btn-sm" @click="newActivity=null">Cancel</button></div>
               </div>
@@ -610,12 +610,15 @@ async function save(draft) {
           </form>
         </div>
         <p v-if="guided && error" ref="errorMessage" tabindex="-1" class="me-error" role="alert">{{ error }}</p>
-        <footer class="me-footer"><button class="btn btn-secondary" type="button" :disabled="busy" @click="save(true)"><Save v-if="guided" :size="16" aria-hidden="true"/>{{ guided ? 'Save draft' : 'Save draft & exit' }}</button><div><button class="btn btn-secondary" v-if="active>0" type="button" :disabled="busy" @click="go(active-1)"><ArrowLeft :size="15"/> Back</button><button type="submit" form="membership-form" class="btn btn-primary" :disabled="busy">{{ busy ? 'Saving…' : step.id==='review' ? 'Save listing' : active===steps.length-2 ? 'Review listing' : 'Continue' }}</button></div></footer>
+        <footer class="me-footer">
+          <!-- Saving an existing membership as a draft would take it offline. -->
+          <button v-if="guided && program.id && !program.is_draft" class="btn btn-secondary" type="button" :disabled="busy" @click="close">Cancel</button>
+          <button v-else class="btn btn-secondary" type="button" :disabled="busy" @click="save(true)"><Save v-if="guided" :size="16" aria-hidden="true"/>{{ guided ? 'Save draft' : 'Save draft & exit' }}</button><div><button class="btn btn-secondary" v-if="active>0" type="button" :disabled="busy" @click="go(active-1)"><ArrowLeft :size="15"/> Back</button><button type="submit" form="membership-form" class="btn btn-primary" :disabled="busy">{{ busy ? 'Saving…' : step.id==='review' ? (guided && program.id && !program.is_draft ? 'Save changes' : 'Save listing') : active===steps.length-2 ? 'Review listing' : 'Continue' }}</button></div></footer>
         </div><!-- /.sl-frame -->
       </section>
     </div>
   </Teleport>
-<Teleport to="body"><LocationModal :guided="guided" :venue-countries="countries" :open="createVenueOpen" @close="createVenueOpen=false" @saved="venueCreated" /></Teleport>
+<Teleport to="body"><LocationModal return-label="Back to listing" :guided="guided" :venue-countries="countries" :open="createVenueOpen" @close="createVenueOpen=false" @saved="venueCreated" /></Teleport>
 </template>
 <style scoped>
 .me-colours{border:0;padding:0;margin:0}.me-colours legend{font-size:13px;font-weight:600;margin-bottom:10px}.me-colours>div{display:flex;gap:9px;flex-wrap:wrap}.me-colours button,.me-custom-colour{position:relative;display:grid;place-items:center;width:32px;height:32px;border-radius:8px;border:2px solid var(--surface);background:var(--swatch);box-shadow:0 0 0 1px var(--border);color:white;cursor:pointer}.me-colours button[aria-pressed=true]{outline:2px solid var(--primary);outline-offset:2px}.me-custom-colour{color:var(--text);background:var(--surface)}.me-custom-colour input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}

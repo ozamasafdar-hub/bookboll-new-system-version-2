@@ -92,13 +92,11 @@ useSeo({
 })
 
 const YEAR = new Date().getFullYear()
-// Mirrors the REAL funnel: signup wizard (account → optional website) → dashboard
-// (location + listing/program) → payment options → live.
 const steps = [
-  { icon: UserPlus, title: 'Create your account', sub: 'Choose your business address and verify your email.' },
-  { icon: Globe, title: 'Set up your website', sub: 'Logo & colours — your address is already reserved. Skippable.', opt: true },
-  { icon: MapPin, title: 'Add your first listing', sub: 'Venue, courts or programs — in your dashboard.' },
-  { icon: Wallet, title: 'Choose payments & go live', sub: 'Set your payment options and share your link.' },
+  { icon: UserPlus, title: 'Create your account', sub: 'Choose a permanent address. Your website goes live when you sign up.' },
+  { icon: MapPin, title: 'Add your venues', sub: 'Set the map location and opening hours for each venue.' },
+  { icon: Wallet, title: 'Set up your listings', sub: 'Add bookings or memberships and choose how customers pay.' },
+  { icon: Globe, title: 'Personalise your website', sub: 'Add your logo and colours, then share your link.', opt: true },
 ]
 
 const siteThemes = [{name:'Ocean',color:'#245fce',pale:'#e8f0ff'},{name:'Forest',color:'#177455',pale:'#e7f4ed'},{name:'Plum',color:'#88486f',pale:'#f4eaf0'}]

@@ -12,7 +12,7 @@ const props = defineProps({ countries: { type: Array, default: () => [] } })
 const emit = defineEmits(['close', 'created', 'invite', 'assign'])
 const step = ref(1), busy = ref(false), error = ref(''), created = ref(null)
 const teamChoice = ref('later')
-const form = ref({ business_name: '', phone: '', username: '', business_types: [], country_id: '', publish_website: false })
+const form = ref({ business_name: '', phone: '', username: '', business_types: [], country_id: '', publish_website: true })
 const attempted = ref(false)
 const phoneIso = computed(() => props.countries.find(c => String(c.id) === String(form.value.country_id))?.iso_code || props.countries.find(c => String(c.id) === String(form.value.country_id))?.iso2 || '')
 const key = crypto.randomUUID()
@@ -20,7 +20,7 @@ pushDirtyScope()
 onBeforeUnmount(popDirtyScope)
 watch(form, markDirty, { deep: true })
 async function close() { if (!busy.value && (created.value || await confirmDiscardIfDirty())) { clearDirty(); emit('close') } }
-const siteUrl = computed(() => brandPreviewUrl(form.value.username, { preview: !form.value.publish_website }))
+const siteUrl = computed(() => brandPreviewUrl(created.value?.username || form.value.username, { preview: !created.value?.brand_enabled }))
 function next() {
   error.value = ''
   if (step.value === 1) {
@@ -50,8 +50,8 @@ function continueTeam() { emit(teamChoice.value === 'assign' ? 'assign' : 'invit
     <section class="modal business-setup" v-dialog="close" aria-label="Add business">
       <header class="modal-header"><div><h2>{{ created ? 'Business ready' : 'Add a business' }}</h2><p>{{ created ? 'Its workspace and website are ready to set up.' : 'Create the business first. Add its team whenever you’re ready.' }}</p></div><button class="btn-icon" :disabled="busy" aria-label="Close" @click="close"><X :size="18" /></button></header>
       <div v-if="created" class="modal-body setup-success">
-        <Check :size="32" /><h3>{{ created.business_name }}</h3><p>Free plan · {{ form.publish_website ? 'Website published' : 'Website saved as draft' }}</p>
-        <a class="setup-site" :href="siteUrl" target="_blank" rel="noopener"><ExternalLink :size="18" />{{ form.publish_website ? 'Open website' : 'Preview website' }}</a>
+        <Check :size="32" /><h3>{{ created.business_name }}</h3><p>Free plan · {{ created.brand_enabled ? 'Website published' : 'Website saved as draft' }}</p>
+        <a class="setup-site" :href="siteUrl" target="_blank" rel="noopener"><ExternalLink :size="18" />{{ created.brand_enabled ? 'Open website' : 'Preview website' }}</a>
         <ol><li><strong>Add the team</strong><span>Invite the owner or staff, or assign an existing platform account.</span></li><li><strong>Add a venue and listings</strong><span>The team can manage courts, schedules and bookings from its dashboard.</span></li><li><strong>Make the website their own</strong><span>Add a logo, colours and contact details in My Website.</span></li></ol>
         <button class="btn btn-primary" @click="continueTeam">{{ teamChoice === 'assign' ? 'Assign platform account' : 'Invite owner or staff' }}<ArrowRight :size="16" /></button>
       </div>

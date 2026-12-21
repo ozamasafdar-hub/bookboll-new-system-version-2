@@ -254,6 +254,8 @@ class BusinessService
                 'country_id'      => $data['country_id'] ?? null,
                 'status'          => $this->business::STATUS_PENDING,
                 'brand_subdomain' => $username,
+                // The site goes live at signup. Business and listing approvals remain separate.
+                'brand_enabled'   => true,
             ]);
 
             BusinessMembership::create(['business_id' => $business->id, 'user_id' => $user->id,
@@ -335,7 +337,6 @@ class BusinessService
             'brand_accent'           => $data['brand_accent'] ?? null,
             'brand_meta_title'       => $data['brand_meta_title'] ?? null,
             'brand_meta_description' => $data['brand_meta_description'] ?? null,
-            'brand_enabled'          => true,
         ]);
 
         return sendSuccess('Business brand updated successfully', [

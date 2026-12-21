@@ -84,6 +84,10 @@ html.adm-dark .bb-drawer-backdrop.ps-venue {
 .ps-venue .venue-details .venue-input :is(input,select) { padding-inline-start:42px }
 .ps-venue .venue-details .venue-input select { padding-inline-end:32px; text-overflow:ellipsis; cursor:pointer }
 .ps-venue .venue-details .venue-input select:disabled { cursor:default; opacity:.78 }
+.ps-venue .venue-details .venue-dial { border-radius:11px; font-size:15px; font-weight:500 }
+.ps-venue .venue-dial:focus-within svg { color:var(--primary-ink) }
+.ps-venue .venue-dial:hover { border-color:var(--primary-ink) }
+.ps-venue .venue-return:dir(rtl) svg { transform:scaleX(-1) }
 .ps-venue .venue-details textarea { min-height:88px; padding-block:12px; resize:vertical }
 .ps-venue .cf-form-card :is(input,textarea)::placeholder { color:var(--text-muted); opacity:.9 }
 .ps-venue .cf-form-card :is(input,select,textarea):focus { outline:2px solid var(--primary-ink); outline-offset:-1px; box-shadow:none }
@@ -140,6 +144,7 @@ html.adm-dark .bb-drawer-backdrop.ps-venue {
 }
 @media (max-width:380px) {
   .bb-drawer-backdrop.ps-venue { --venue-space:16px }
+  .ps-venue .venue-details .venue-dial { min-width:0; padding-inline:9px; gap:5px }
   .ps-venue .ps-mark small, .ps-venue .cf-footer button.btn-secondary svg { display:none }
   .ps-venue .venue-heading h1 { font-size:21px }
   .ps-venue .cf-footer button.btn { padding-inline:9px }
