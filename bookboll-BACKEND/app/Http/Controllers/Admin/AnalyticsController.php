@@ -5,8 +5,8 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\{ClassProgram, HostedGame, ProviderMember};
 use App\Services\AdminAnalyticsService;
-use App\Services\{BookingService, CustomerService, PaymentReportService};
-use App\Support\{AccessScope, BusinessSupport, Capabilities as C, EventAccessScope, MembershipListingPolicy};
+use App\Services\{BookingService, PaymentReportService};
+use App\Support\{AccessScope, BusinessSupport, Capabilities as C, EventAccessScope, MembershipListingPolicy, PlatformFeeRevenue};
 use Illuminate\Http\Request;
 
 /**
@@ -29,45 +29,50 @@ class AnalyticsController extends Controller
         return $this->analytics->index($request);
     }
 
-    /** All-time counts only. Keep the heavier cached financial reports independent of the activity cards. */
+    /** Home cards share the date basis and access scope of their individual reports. */
     public function home(Request $request)
     {
         $actor = $request->user();
-        $section = $request->validate(['section' => 'required|in:activity,payments,fees'])['section'];
+        $input = $request->validate([
+            'section' => 'required|in:activity,payments,fees',
+            'from_date' => 'required_with:to_date|date_format:Y-m-d',
+            'to_date' => 'required_with:from_date|date_format:Y-m-d|after_or_equal:from_date',
+        ]);
+        $section = $input['section'];
+        $dates = isset($input['from_date']) ? [$input['from_date'], $input['to_date']] : null;
         $counts = [];
         if ($section !== 'activity') {
             abort_unless($actor->hasCapability(C::ACCEPT_PAYMENTS) && $actor->hasCapability(C::VIEW_PAYMENTS), 403);
             $platform = AccessScope::isPlatform($actor);
-            abort_if($section === 'fees' && (!$platform || BusinessSupport::session()), 403);
-            // Match the unfiltered PaymentAnalytics query and its permission-scoped cache.
-            // Count grouped customer receipts rather than adding their currency amounts.
+            if ($section === 'fees') {
+                // Match the full fee report. Aggregate-only roles cannot access platform earnings.
+                abort_unless(PlatformFeeRevenue::allowed($actor), 403);
+            }
             $report = $request->duplicate([
                 'scope' => 'all', 'report_version' => '2',
                 'presentation' => $section === 'fees' ? 'fees' : ($platform ? 'receipts' : 'payments'),
-            ], []);
+            ] + ($dates ? ['from_date' => $dates[0], 'to_date' => $dates[1]] : []), []);
             $data = app(PaymentReportService::class)->dashboard($report, analyticsOnly: true)->getData(true)['data'];
-            $counts[$section] = $section === 'fees'
-                ? array_sum(array_column($data['summary'], 'fee_records'))
-                : array_sum(array_map(
+            if ($section === 'fees') {
+                $counts['platform_fees_aud'] = $data['platform_fees_aud'] ?? null;
+            } else {
+                $counts['payments'] = array_sum(array_map(
                     static fn ($currency) => $currency['outcomes']['paid']['count'] ?? 0,
                     $data['customer_payment_outcomes']
                 ));
+            }
         } else {
-            if ($actor->hasCapability(C::VIEW_BOOKINGS)) {
-                // Preserve the same historical seller and fulfilment scope as the Bookings tab.
-                $report = $request->duplicate(['with_activity' => 1, 'activity_summary' => 1, 'per_page' => 1], []);
-                $counts['activity'] = app(BookingService::class)->dashboard($report)->getData(true)['data']['activity']['active'];
-            }
-            if ($actor->hasCapability(C::MANAGE_CUSTOMERS) && $actor->hasCapability(C::VIEW_CUSTOMERS)) {
-                $counts['customers'] = app(CustomerService::class)->directoryCount($request->duplicate([], []));
-            }
+            $report = $request->duplicate($dates ? ['date_from' => $dates[0], 'date_to' => $dates[1]] : [], []);
+            $counts = app(BookingService::class)->homeActivity($report);
             if ($actor->hasCapability(C::VIEW_SUBSCRIPTIONS)) {
                 $programs = MembershipListingPolicy::scope(ClassProgram::query(), $actor)
                     ->when(AccessScope::pinnedProgramIds($actor), fn ($q, $ids) => $q->whereIn('id', $ids));
-                $counts['programs'] = ProviderMember::whereIn('program_id', $programs->select('id'))->count();
+                $counts['programs'] = ProviderMember::whereIn('program_id', $programs->select('id'))
+                    ->when($dates, fn ($q) => $q->whereBetween('starts_on', $dates))->count();
             }
             if (AccessScope::isPlatform($actor) && !BusinessSupport::session() && $actor->hasCapability(C::VIEW_EVENTS)) {
-                $counts['events'] = EventAccessScope::apply(HostedGame::query(), $actor)->count();
+                $counts['events'] = EventAccessScope::apply(HostedGame::query(), $actor)
+                    ->when($dates, fn ($q) => $q->whereBetween('game_date', $dates))->count();
             }
         }
 

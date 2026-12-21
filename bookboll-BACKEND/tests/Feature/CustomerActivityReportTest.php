@@ -137,3 +137,33 @@ it('applies venue, listing and program pins to customers and excludes hidden ser
     expect(serviceMix($this)['customer_activity'])->toEqual(['venue_bookers'=>1, 'membership_customers'=>null,
         'event_joiners'=>1, 'unlinked_event_places'=>0, 'unique_customers'=>2, 'multi_service_customers'=>0]);
 });
+
+it('keeps home totals aligned with reservation, enrolment and event dates including both boundaries', function () {
+    $second = User::factory()->create();
+    mixBooking($this->person, $this->venue, ['date'=>'2026-11-09']);
+    mixBooking($this->person, $this->venue, ['date'=>'2026-11-10']);
+    mixBooking($this->person, $this->venue, ['date'=>'2026-11-11']);
+    mixBooking($this->person, $this->venue, ['date'=>'2026-11-12']);
+    mixBooking($second, $this->venue, ['record_purpose'=>'provider_slot_block']);
+    mixMembership($second, $this->program);
+    mixJoin($this->person, $this->venue);
+    mixJoin($second, $this->venue, 'accepted', ['game_date'=>'2026-11-12']);
+    foreach (['2026-11-11','2026-11-12'] as $date) {
+        ProviderMember::create(['name'=>'Member','program_id'=>$this->program->id,
+            'created_by'=>$this->admin->id,'starts_on'=>$date,'currency'=>'QAR']);
+    }
+    $path = '/api/admin/dashboard/analytics/home?section=activity';
+    $this->getJson($path.'&from_date=2026-11-10&to_date=2026-11-11')
+        ->assertOk()->assertJson(['data'=>['activity'=>2,'customers'=>2,'programs'=>1,'events'=>1]]);
+    $this->getJson($path)->assertOk()->assertJson(['data'=>['activity'=>4,'programs'=>2,'events'=>2]]);
+    $this->getJson($path.'&from_date=2026-10-01&to_date=2026-10-01')
+        ->assertOk()->assertJson(['data'=>['activity'=>0,'customers'=>0,'programs'=>0,'events'=>0]]);
+});
+
+it('requires a valid complete period when a home filter is supplied', function () {
+    $path = '/api/admin/dashboard/analytics/home?section=activity&';
+    foreach (['from_date=2026-11-01','to_date=2026-11-02','from_date=2026-11-02&to_date=2026-11-01',
+        'from_date=2026-02-30&to_date=2026-03-03'] as $range) {
+        $this->getJson($path.$range)->assertUnprocessable();
+    }
+});

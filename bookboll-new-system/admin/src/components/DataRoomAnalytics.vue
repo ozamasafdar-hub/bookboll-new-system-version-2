@@ -2,7 +2,9 @@
 import {ref,onMounted,computed} from 'vue'
 import {BarChart3,CalendarDays,Users,Ticket,RefreshCw,LockKeyhole,Inbox,CreditCard} from 'lucide-vue-next'
 import {apiFetch} from '../lib/api.js'
-const data=ref(null),error=ref(''),loading=ref(false),from=ref(''),to=ref('')
+const props = defineProps({ initialDates:Object })
+const data=ref(null),error=ref(''),loading=ref(false)
+const from=ref(props.initialDates?.from || ''),to=ref(props.initialDates?.to || '')
 const totalStatuses=computed(()=>(data.value?.booking_statuses||[]).reduce((n,s)=>n+Number(s.count),0))
 const label=value=>String(value||'Unspecified').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase())
 function allTime(){from.value='';to.value='';load()}

@@ -4503,6 +4503,33 @@ class BookingService
         return $filters;
     }
 
+    /** Use the same scoped reservation projection as the full report without loading its rows or charts. */
+    public function homeActivity(Request $request): array
+    {
+        $actor = $request->user();
+        $bookings = $actor->hasCapability(Capabilities::VIEW_BOOKINGS);
+        $customers = $actor->hasCapability(Capabilities::VIEW_CUSTOMERS) && $actor->hasCapability(Capabilities::MANAGE_CUSTOMERS);
+        $period = $request->filled('date_from');
+        $counts = [];
+
+        if ($bookings || ($customers && $period)) {
+            $filters = $this->validatedDashboardFilters($request);
+            $query = $this->dashboardBookingQuery($filters)->reorder();
+            if ($bookings) {
+                $counts['activity'] = BookingActivity::eligible(DB::query()->fromSub($query->toBase(), 'activity'))->count();
+            }
+            if ($customers && $period) {
+                $people = app(CustomerActivityReport::class)->summarize($actor, $query, $filters);
+                $counts['customers'] = $people['unique_customers'];
+            }
+        }
+        if ($customers && !$period) {
+            $counts['customers'] = app(CustomerService::class)->directoryCount($request);
+        }
+
+        return $counts;
+    }
+
     public function dashboard(Request $request)
     {
         $filters = $this->validatedDashboardFilters($request);

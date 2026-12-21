@@ -13,6 +13,7 @@ use App\Support\PaymentReportFilter;
 use App\Support\PaymentReportTotals;
 use App\Support\PaymentReportPage;
 use App\Support\PaymentReportGroups;
+use App\Support\PlatformFeeRevenue;
 use App\Support\StripeDocumentLink;
 use Illuminate\Http\Request;
 
@@ -101,7 +102,8 @@ final class PaymentReportService
         // Siblings are loaded BEFORE any payment filter so a filtered-out receipt
         // cannot make its fee/share rows look like additional receipts.
         // Scope before caching. A permission or ownership change selects a new key.
-        $scope = hash('sha256', json_encode([$actor->id, $platform, $businessId, $venueIds, $query->toSql(), $query->getBindings(), config('preview.workspace')]));
+        $withFeeEvidence = $platform && PlatformFeeRevenue::allowed($actor);
+        $scope = hash('sha256', json_encode([$actor->id, $platform, $businessId, $venueIds, $query->toSql(), $query->getBindings(), config('preview.workspace'), $withFeeEvidence]));
         // Cache the derived response as well as normalized rows. Repeated visits
         // and pagination no longer regroup every historical allocation. This is
         // a display projection only: writes invalidate it after commit and all
@@ -124,10 +126,11 @@ final class PaymentReportService
         }
         // Avoid deserializing the entire uncompressed payment history in the file cache.
         $built = null;
-        $packed = PaymentReportCache::remember($scope, 'row-chunks-v2', function () use ($query, $hasAllocations, $actor, &$built) {
+        $packed = PaymentReportCache::remember($scope, 'row-chunks-v3', function () use ($query, $hasAllocations, $actor, &$built, $withFeeEvidence) {
             $rows = [];
-            $query->toBase()->chunkById(min(1500,\App\Support\PaymentReportBatch::SIZE), function ($batch) use (&$rows, $hasAllocations) {
-                foreach (\App\Support\PaymentReportBatch::rows($batch, $hasAllocations) as $row) $rows[] = $row;
+            $settledFees = $withFeeEvidence ? [] : null;
+            $query->toBase()->chunkById(min(1500,\App\Support\PaymentReportBatch::SIZE), function ($batch) use (&$rows, $hasAllocations, &$settledFees) {
+                foreach (\App\Support\PaymentReportBatch::rows($batch, $hasAllocations, $settledFees) as $row) $rows[] = $row;
             });
             $built = $this->withProcessorIdentity($actor, $rows);
             unset($rows);
@@ -148,7 +151,7 @@ final class PaymentReportService
                 }
             }
             if ($page) $chunks[] = gzcompress(serialize($page),1);
-            return [$shapes,$chunks];
+            return [$shapes,$chunks,$settledFees];
         }, $request->boolean('refresh'));
         // A cold request already has the normalized rows. Never deserialize them a second time.
         $rows = $built ?? [];
@@ -160,10 +163,12 @@ final class PaymentReportService
                 }
             }
         }
+        $settledFees = $analyticsOnly && $feeView ? $packed[2] : null;
         unset($packed,$built,$shapes,$chunks,$chunk,$values);
         gc_collect_cycles();
         $creditReferences = [];
-        array_push($rows, ...app(OfflineMembershipReport::class)->rows($actor, $creditReferences));
+        array_push($rows, ...app(OfflineMembershipReport::class)->rows($actor, $creditReferences, $settledFees));
+        $feeRevenue = $settledFees !== null ? new PlatformFeeRevenue : null;
         $rows = array_map([\App\Support\BookbollFeeType::class, 'annotate'], $rows);
         $availableCollections = []; $statuses = []; $methods = []; $sources = []; $origins = []; $feeTypes = []; $feeRates = [];
         $venueBusinesses = []; $listingBusinesses = []; $programBusinesses = [];
@@ -261,6 +266,7 @@ final class PaymentReportService
                 continue;
             }
             $totals->add($row);
+            $feeRevenue?->add($row, $settledFees[$row['id']] ?? null);
             if ($analytics) $analytics->add($row);
             elseif ($grouped) $matching[] = $row;
             else $pageRows->add($project ? $project($row) : $row);
@@ -384,6 +390,7 @@ final class PaymentReportService
             'payments' => ['data' => $visible, 'total' => $entryCount, 'allocation_total'=>$matched, 'current_page' => $page, 'per_page' => $perPage],
             'summary' => $totals->result(), 'review_count' => $totals->reviewCount,
             ...($analytics ? ['analytics'=>$analytics->result()] : []),
+            ...($feeRevenue ? ['platform_fees_aud'=>$feeRevenue->result()] : []),
             ...($outcomes ? ['customer_payment_outcomes'=>$outcomes->result()] : []),
             'fee_split_count' => $totals->feeSplitCount, 'fee_split_statuses' => $totals->feeSplitStatuses,
             'filter_options' => [

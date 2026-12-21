@@ -10,6 +10,7 @@ const props = defineProps({
   types: { type:Array, required:true },
   currency: { type:String, required:true },
   canReset: Boolean,
+  aud: Object,
 })
 defineEmits(['update:currency', 'reset'])
 const currencies = computed(() => orderedCurrencies(props.summary))
@@ -30,6 +31,17 @@ const feeTypes = computed(() => (props.analytics.fee_types || [])
   </section>
   <template v-else>
     <section class="fee-panel">
+      <div v-if="aud" class="fee-aud">
+        <div>
+          <h3>Bookboll fee revenue</h3>
+          <p>Earned fees in AUD before processing costs, using recorded conversions.</p>
+          <p v-if="aud.missing_count" class="fee-missing">{{ aud.missing_count.toLocaleString() }} {{ aud.missing_count === 1 ? 'fee has' : 'fees have' }} no AUD conversion. See the original currencies below.</p>
+        </div>
+        <strong v-if="Number.isSafeInteger(aud.amount_minor)" dir="ltr">
+          <span v-if="aud.missing_count">Partial total</span>{{ money(aud.amount_minor / 100, 'AUD') }}
+        </strong>
+        <strong v-else>Awaiting AUD rates</strong>
+      </div>
       <header><h3>Fee totals by currency</h3><p>Choose a currency to see when fees were earned and which service they came from.</p></header>
       <div class="fee-scroll"><table>
         <thead><tr><th>Currency</th><th>Earned fees</th><th>Pending fees</th><th>Refunded fees</th><th>Transactions</th></tr></thead>
@@ -57,6 +69,11 @@ const feeTypes = computed(() => (props.analytics.fee_types || [])
 </template>
 
 <style scoped>
+.fee-aud { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:18px 20px; border-bottom:1px solid var(--border); }
+.fee-aud p { margin:4px 0 0; font-size:13px; color:var(--text-muted); }
+.fee-aud .fee-missing, .fee-aud span { color:var(--warning-ink); }
+.fee-aud strong { font-size:21px; font-variant-numeric:tabular-nums; }
+.fee-aud span { display:block; font-size:12px; font-weight:600; margin-bottom:4px; }
 .fee-panel,.fee-empty{min-width:0;border:1px solid var(--border);border-radius:12px;background:var(--surface);overflow:hidden}
 .fee-panel header{padding:18px 20px 12px}.fee-panel h3,.fee-empty h3{margin:0;font-size:16px}.fee-panel p{margin:5px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
 .fee-scroll{overflow-x:auto}.fee-panel table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}

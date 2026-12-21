@@ -14,7 +14,7 @@ final class PaymentReportBatch
     // Bound normalization memory while reducing database round trips across history.
     public const SIZE = 5000;
 
-    public static function rows(Collection $batch, bool $hasAllocations): \Generator
+    public static function rows(Collection $batch, bool $hasAllocations, ?array &$settledFees = null): \Generator
     {
         $payments = $batch->keyBy('id')->all();
         $bookingIds = []; $subscriptionIds = []; $remaining = [];
@@ -113,7 +113,13 @@ final class PaymentReportBatch
             $p->user = $users[$p->user_id] ?? null;
             $p->paymentRefund = $refunds[$p->payment_refund_id] ?? null;
             foreach ($classified[$key][(string)$p->id] ?? [] as $row) {
-                if ($row['row_kind'] !== 'receipt') yield self::describe($row, $p);
+                if ($row['row_kind'] === 'receipt') continue;
+                if ($settledFees !== null && in_array($row['category'], PaymentReportRules::FEE_CATEGORIES, true)) {
+                    // Keep evidence out of public rows, including provider statements.
+                    $amount = PlatformFeeRevenue::settledMinor($row, $p);
+                    if ($amount !== null) $settledFees[$row['id']] = $amount;
+                }
+                yield self::describe($row, $p);
             }
             // Keep all sibling facts until their last visible payment is processed,
             // then release the expanded classification instead of retaining the batch.

@@ -51,9 +51,17 @@ class BusinessWalletController extends Controller
     public function home(Request $r, BusinessWalletDirectory $directory)
     {
         $actor = $r->user();
-        abort_if(BusinessSupport::session() || AccessScope::isPlatform($actor) || !PayoutNotifications::provider($actor), 403);
+        abort_if(AccessScope::isPlatform($actor) || !PayoutNotifications::provider($actor), 403);
         $businessId = AccessScope::businessId($actor);
         abort_unless($businessId, 403);
+        if ($support = BusinessSupport::session()) {
+            // BusinessSupportAccess authenticates the superadmin and effective
+            // owner. Keep this read bound to the business they opened.
+            $admin = $r->attributes->get('business_support_actor');
+            abort_unless($admin && PayoutNotifications::approver($admin)
+                && (int) $support->effective_user_id === (int) $actor->id
+                && (int) $support->business_id === (int) $businessId, 403);
+        }
 
         $wallets = BusinessWallet::where('business_id', $businessId)->where('currency', 'AUD')->get();
         $wallet = $wallets->first();

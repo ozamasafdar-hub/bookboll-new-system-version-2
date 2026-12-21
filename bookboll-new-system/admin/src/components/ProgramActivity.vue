@@ -10,14 +10,14 @@ import { eventMoney, eventPaymentModes, eventPaymentTerms } from '../lib/eventPa
 import HBarChart from './viz/HBarChart.vue'
 import TrendChart from './viz/TrendChart.vue'
 
-const props = defineProps({section:{type:String,required:true}})
-const period = ref('all'), page = ref(1)
+const props = defineProps({section:{type:String,required:true},initialDates:Object})
+const period = ref(props.initialDates ? 'custom' : 'all'), page = ref(1)
 const isMember = computed(() => props.section === 'programs')
 const {currentUser}=useCurrentUser()
 const recordsSection=ref(null)
 const recordPath=computed(()=>isMember.value ? '/subscriptions' : '/moderation')
 const canOpenRecords=computed(()=>canAccessPage(recordPath.value,currentUser.value?.role,currentUser.value?.custom_permissions))
-const filters = reactive(filtersForActivity())
+const filters = reactive({ ...filtersForActivity(), ...props.initialDates })
 const data = ref(null), loading = ref(true), error = ref('')
 let sequence = 0
 async function load() {

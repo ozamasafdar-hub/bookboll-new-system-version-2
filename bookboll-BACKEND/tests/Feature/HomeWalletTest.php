@@ -107,11 +107,28 @@ it('requires business-wide wallet access for a provider manager', function () {
     $this->actingAs($manager->fresh())->getJson($path)->assertForbidden();
 });
 
-it('does not show a provider balance through a support session', function () {
+it('shows the selected provider summary in support without permitting bank changes or access to the company balance', function () {
+    $ledger = app(BusinessWalletLedger::class);
+    $wallet = $ledger->wallet($this->business->id, 'AUD');
+    $ledger->entry($wallet, 'support-cleared', 'online_payment', 10500, now()->subDay());
+    $ledger->entry($wallet, 'support-held', 'online_payment', 2100, now()->addDay());
+    $other = Business::create(['name'=>'Other', 'username'=>'other-support', 'status'=>'active', 'owner_id'=>User::factory()->create()->id]);
+    $ledger->entry($ledger->wallet($other->id, 'AUD'), 'support-other', 'online_payment', 77777, now()->subDay());
     $admin = User::factory()->create(['status'=>'active'])->assignRole('super_admin');
     $token = $admin->createToken('normal-admin')->plainTextToken;
     $session = $this->withToken($token)->postJson('/api/admin/businesses/'.$this->business->id.'/support-session')
         ->assertOk()->json('data.token');
     Auth::forgetGuards();
-    $this->withToken($session)->getJson('/api/admin/business-wallets/home')->assertForbidden();
+    $this->withToken($session)->getJson('/api/admin/business-wallets/home?business_id='.$other->id)
+        ->assertOk()->assertJsonCount(5, 'data')->assertJson(['data'=>[
+            'currency'=>'AUD', 'available_minor'=>10500, 'under_process_minor'=>2100,
+            'request_date'=>app(\App\Services\ProviderPayoutSchedule::class)->periods($wallet, CarbonImmutable::now())['request_date'],
+            'reason'=>'Add a receiving bank account.',
+        ]]);
+    $this->getJson('/api/admin/bookboll-balance/home')->assertForbidden();
+    $this->putJson('/api/admin/business-wallets/'.$wallet->id.'/bank', [])->assertForbidden();
+    expect($wallet->entries()->count())->toBe(2)->and($wallet->payouts()->count())->toBe(0);
+    $this->postJson('/api/business-support/exit')->assertOk();
+    $this->getJson('/api/admin/business-wallets/home')->assertUnauthorized();
+    Http::assertNothingSent();
 });

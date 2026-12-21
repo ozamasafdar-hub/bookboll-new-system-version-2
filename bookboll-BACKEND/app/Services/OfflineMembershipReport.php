@@ -13,7 +13,7 @@ use App\Support\Money;
 /** Project the original receipts into the ledger without posting another payment or wallet movement. */
 final class OfflineMembershipReport
 {
-    public function rows(User $actor, array &$creditReferences = []): array
+    public function rows(User $actor, array &$creditReferences = [], ?array &$settledFees = null): array
     {
         if (!$actor->hasAnyCapability(['view_subscriptions','manage_subscriptions'])) return [];
         $programs = MembershipListingPolicy::scope(ClassProgram::query(), $actor);
@@ -34,7 +34,7 @@ final class OfflineMembershipReport
 
         $listings = ClassProgram::with('venue')->whereIn('id', $receipts->pluck('program_id')->unique())->get()->keyBy('id');
         $debts = BusinessWalletDebt::whereIn('event_key', $receipts->map(fn ($r) => 'member-offline:'.$r->id))
-            ->get(['event_key','business_id','wallet_entry_id','voided_at'])->keyBy('event_key');
+            ->get(['event_key','business_id','wallet_entry_id','voided_at','conversion'])->keyBy('event_key');
         $businesses = \App\Models\Business::whereIn('id',$debts->pluck('business_id')->merge($receipts->map(fn($r)=>$r->financial_context['business_id'] ?? null))->filter()->unique())->get()->keyBy('id');
         // A credit checkout already has a payment. One or several period receipts
         // point to that same tender. Keep their MR numbers as search aliases only.
@@ -87,6 +87,10 @@ final class OfflineMembershipReport
                 'allocation_type'=>'offline_membership_collection','recipient_kind'=>$owner ? 'provider' : 'bookboll',
                 'recipient_label'=>$business?->name ?? $correction['business_name'] ?? 'Bookboll', 'amount'=>Money::toMajor($gross - $fee, $receipt->currency)];
             if ($fee > 0) {
+                if ($settledFees !== null && $debt?->wallet_entry_id && !$debt->voided_at) {
+                    $amount = \App\Support\PlatformFeeRevenue::postedMinor($debt->conversion, $receipt->currency, $fee);
+                    if ($amount !== null) $settledFees[$key.':fee'] = $amount;
+                }
                 $rows[] = $base + ['id'=>$key.':fee', 'category'=>'provider_membership_fee', 'recipient_kind'=>'bookboll',
                     'allocation_type'=>'offline_membership_fee', 'recipient_label'=>'Bookboll', 'amount'=>Money::toMajor($fee, $receipt->currency),
                     'fee_posting'=>$receipt->voided_at || $debt?->voided_at ? 'voided' : ($debt?->wallet_entry_id ? 'posted' : ($debt ? 'awaiting_conversion' : 'assessed'))];

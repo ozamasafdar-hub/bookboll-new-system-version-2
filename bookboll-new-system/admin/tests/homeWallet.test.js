@@ -35,7 +35,7 @@ function mount(t, user, support = false) {
   return { state, requests, currentUser, doc, stop }
 }
 
-test('the card does not fetch balances for unrelated staff, scoped teams, support or inactive accounts', async t => {
+test('the card does not fetch balances for unrelated staff, scoped teams, invalid support or inactive accounts', async t => {
   const { state, currentUser, requests } = mount(t, null)
   for (const role of ['admin','country_admin','platform_staff','platform_viewer','data_room','facility_admin','provider_supervisor','staff']) {
     currentUser.value = { id:'3', role, status:'active', platform_scope_all:true }
@@ -47,7 +47,30 @@ test('the card does not fetch balances for unrelated staff, scoped teams, suppor
   currentUser.value = { ...owner, status:'inactive' }
   await nextTick()
   assert.equal(requests.length, 0)
-  assert.equal(mount(t,owner,true).requests.length, 0)
+  assert.equal(mount(t,owner,{ invalid:true }).requests.length, 0)
+})
+
+test('support only loads the selected business wallet after the matching owner is active', async t => {
+  const support = { effective_user_id:1, business_id:7 }
+  const { currentUser, requests, state } = mount(t, platform, support)
+  for (const user of [{ ...owner, business_id:'8' }, { ...owner, id:'3' }]) {
+    currentUser.value = user
+    await nextTick()
+  }
+  assert.equal(requests.length, 0)
+  currentUser.value = owner
+  await nextTick()
+  assert.equal(requests[0].path, '/admin/business-wallets/home')
+  assert.equal(state.destination.value.path, '/payment-setup')
+  assert.equal(state.destination.value.label, 'View wallet')
+  requests[0].resolve({ success:true, data })
+  await nextTick()
+  assert.equal(state.summary.value.available_minor, 24500)
+  currentUser.value = platform
+  await nextTick()
+  assert.equal(state.summary.value, null)
+  assert.equal(state.destination.value, null)
+  assert.equal(requests.length, 1)
 })
 
 test('provider request dates preserve the wallet calendar day, including across time zones', async t => {

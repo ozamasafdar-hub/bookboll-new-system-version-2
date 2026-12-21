@@ -5,6 +5,8 @@ namespace App\Support;
 /** Reporting taxonomy only. Never changes the recorded rate, allocation or wallet balance. */
 final class BookbollFeeType
 {
+    public const EARNED_STATUSES = ['paid', 'posted', 'assessed', 'awaiting_conversion'];
+
     public const LABELS = [
         'online_collection_fee' => 'Online collection platform fee',
         'booking_platform_fee' => 'Booking commission platform fee',

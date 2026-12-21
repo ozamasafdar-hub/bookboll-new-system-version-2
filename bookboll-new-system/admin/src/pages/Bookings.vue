@@ -33,7 +33,7 @@ import PaginationBar from '../components/PaginationBar.vue'
 import { fmt12, fmtRange12 } from '../lib/slots.js'
 
 const { role, can, isSuperAdmin, isCountryAdmin, currentOwnerUserId, scopeLocations, scopeListings, assignedListingIds } = useCurrentUser()
-const props=defineProps({customerAnalytics:Boolean,analytics:{type:Boolean,default:false}})
+const props=defineProps({customerAnalytics:Boolean,analytics:{type:Boolean,default:false},initialDates:Object})
 const route=useRoute(), router=useRouter()
 const activity=ref(null), loadError=ref(''), period=ref('all'), dateBasis=ref('booking')
 const activityError = ref('')
@@ -120,8 +120,8 @@ const filterListing   = ref([])
 const filterVenue     = ref([])
 const filterCountry   = ref([])
 const filterCity      = ref([])
-const filterDateFrom  = ref('')
-const filterDateTo    = ref('')
+const filterDateFrom  = ref(props.initialDates?.from || '')
+const filterDateTo    = ref(props.initialDates?.to || '')
 const filterCreatedFrom = ref('')
 const filterCreatedTo   = ref('')
 

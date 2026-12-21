@@ -24,10 +24,14 @@ import HBarChart from './viz/HBarChart.vue'
 import ExternalBusinessTotals from './ExternalBusinessTotals.vue'
 import '../pages/payments.css'
 
-const props = defineProps({ feeRegister:Boolean })
+const props = defineProps({ feeRegister:Boolean, initialDates:Object })
 const router = useRouter(), route = useRoute()
 const tab = props.feeRegister ? 'fees' : 'payments'
-const filters = reactive(defaults()), period = ref('all')
+const filters = reactive(defaults()), period = ref(props.initialDates ? 'custom' : 'all')
+if (props.initialDates) {
+  filters.from_date = props.initialDates.from
+  filters.to_date = props.initialDates.to
+}
 const data = ref(null), loading = ref(true), error = ref(''), chartCurrency = ref(''), trendMetric = ref('')
 const options = computed(() => data.value?.filter_options || { currencies:[], venues:[], listings:[], programs:[], businesses:[] })
 const { currentUser } = useCurrentUser()
@@ -149,7 +153,7 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
     </template>
     <p v-if="loading" class="pa-state" role="status">{{ feeRegister ? 'Loading fee analytics…' : 'Loading payment analytics…' }}</p>
     <FeeTypeBreakdown v-if="usable && !feeRegister" :types="choices.fee_kind" :groups="analytics.fee_types || []" :currency="chartCurrency" />
-    <FeeAnalyticsOverview v-if="usable && feeRegister" v-model:currency="chartCurrency" :summary="summary" :analytics="analytics" :types="choices.fee_kind" :can-reset="canReset" @reset="reset" />
+    <FeeAnalyticsOverview v-if="usable && feeRegister" :aud="data.platform_fees_aud" v-model:currency="chartCurrency" :summary="summary" :analytics="analytics" :types="choices.fee_kind" :can-reset="canReset" @reset="reset" />
     <template v-else-if="usable">
       <p v-if="!summary.length" class="pa-state">No classified payment records match these filters.</p>
       <template v-else>

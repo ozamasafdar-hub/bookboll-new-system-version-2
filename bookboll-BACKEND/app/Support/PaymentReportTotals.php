@@ -45,7 +45,7 @@ final class PaymentReportTotals
         if (isset($row['fee_status'])) {
             $s += ['fee_records'=>0, 'earned_fees'=>0, 'pending_fees'=>0];
             $s['fee_records']++;
-            if (in_array($row['fee_status'], ['paid','posted','assessed','awaiting_conversion'], true)) $s['earned_fees'] += $amount;
+            if (in_array($row['fee_status'], BookbollFeeType::EARNED_STATUSES, true)) $s['earned_fees'] += $amount;
             if ($row['fee_status'] === 'pending') $s['pending_fees'] += $amount;
         }
         $missingCost = $row['missing_gateway_cost'] ?? null;

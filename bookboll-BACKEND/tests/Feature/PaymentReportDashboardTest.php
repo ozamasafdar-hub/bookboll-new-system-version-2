@@ -81,6 +81,56 @@ it('shows Bookboll net earnings once per checkout and keeps external arrival mon
     expect((float)$online['bookboll_wallet_net_estimate']['amount'])->toBe(-0.8);
 });
 
+it('reports earned AUD fees from scoped allocations with their recorded conversions', function () {
+    $fee = function ($currency, $amount, $status = 'paid', $date = '2026-11-10') {
+        $booking = reportFixtureBooking($this->externalVenue, $this->provider);
+        $payment = reportFixturePayment($booking, 'deposit', $amount, 'online', $status);
+        $payment->forceFill(['currency'=>$currency, 'date'=>$date, 'paid_at'=>null])->saveQuietly();
+        return $payment;
+    };
+    $fee('AUD', 10.36);
+    $fee('AUD', 50, 'pending');
+    $fee('AUD', 70, 'refunded');
+    $fee('AUD', 90, 'paid', '2026-11-11');
+    $fee('QAR', 20)->forceFill(['processing_cost'=>[
+        'status'=>'confirmed', 'payer'=>'bookboll', 'currency'=>'QAR', 'amount_minor'=>90,
+        'settlement_currency'=>'AUD', 'settlement_payment_minor'=>810,
+    ]])->saveQuietly();
+    $fee('QAR', 40);
+    $full = reportFixturePayment(reportFixtureBooking($this->externalVenue, $this->provider), 'full', 100, 'online', 'paid');
+    $full->forceFill([
+        'financial_context'=>array_merge($full->financial_context ?? [], ['net_fee_minor'=>1000]),
+        'processing_cost'=>['status'=>'confirmed', 'payer'=>'provider', 'currency'=>'QAR', 'amount_minor'=>150,
+            'settlement_currency'=>'AUD', 'settlement_payment_minor'=>4001, 'settlement_bookboll_fee_minor'=>401],
+    ])->saveQuietly();
+    foreach (['platform'=>1000, 'venue'=>9000] as $bucket=>$minor) {
+        $full->ownedAllocations()->create(['bucket'=>$bucket, 'amount_minor'=>$minor, 'currency'=>'QAR',
+            'fee_rate'=>10, 'basis'=>'provider_booking_quote']);
+    }
+
+    $path = '/api/admin/payments/analytics?presentation=fees&from_date=2026-11-10&to_date=2026-11-10';
+    $this->actingAs($this->platform)->getJson($path)->assertOk()
+        ->assertJsonPath('data.platform_fees_aud', ['amount_minor'=>2247, 'missing_count'=>1]);
+    $home = '/api/admin/dashboard/analytics/home?section=fees';
+    $this->getJson($home.'&from_date=2026-11-10&to_date=2026-11-10')->assertOk()
+        ->assertJsonPath('data.platform_fees_aud', ['amount_minor'=>2247, 'missing_count'=>1])
+        ->assertJsonMissingPath('data.fees');
+    $this->getJson($home.'&from_date=2026-11-01&to_date=2026-11-01')->assertOk()
+        ->assertJsonPath('data.platform_fees_aud', ['amount_minor'=>0, 'missing_count'=>0]);
+    $this->getJson($path.'&currency=AUD')->assertOk()
+        ->assertJsonPath('data.platform_fees_aud', ['amount_minor'=>1036, 'missing_count'=>0]);
+    $this->getJson($path.'&currency=QAR&amount_min=30')->assertOk()
+        ->assertJsonPath('data.platform_fees_aud', ['amount_minor'=>null, 'missing_count'=>1]);
+    $this->getJson($path.'&status=pending')->assertOk()
+        ->assertJsonPath('data.platform_fees_aud', ['amount_minor'=>0, 'missing_count'=>0]);
+    $this->getJson('/api/admin/payments/analytics?presentation=receipts')->assertOk()
+        ->assertJsonMissingPath('data.platform_fees_aud');
+    $this->actingAs($this->provider)->getJson($path)->assertForbidden();
+    $this->getJson($home)->assertForbidden();
+    $this->getJson('/api/admin/payments/analytics?presentation=payments')->assertOk()
+        ->assertJsonMissingPath('data.platform_fees_aud');
+});
+
 it('caches derived report views without changing totals grouping or actor scope', function () {
     sharedCheckoutFixture($this->externalVenue, $this->provider);
     $own = reportFixtureBooking($this->ownVenue, $this->platform);

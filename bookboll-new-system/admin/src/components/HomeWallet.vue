@@ -10,10 +10,15 @@ import { walletMoney } from '../lib/walletDirectory.js'
 const { currentUser, isSuperAdmin, isProviderScoped, hasScopeRestriction, can } = useCurrentUser()
 const destination = computed(() => {
   const user = currentUser.value
-  if (!user?.id || user.status !== 'active' || supportSession() || !can(CAP.VIEW_WALLET)) return null
+  if (!user?.id || user.status !== 'active' || !can(CAP.VIEW_WALLET)) return null
+  const support = supportSession()
+  // During a support handoff, wait for the scoped owner from /me. Never
+  // request Bookboll's balance or reuse another business's wallet.
+  if (support && (support.invalid || user.role !== 'provider_admin' ||
+      String(support.effective_user_id) !== user.id || String(support.business_id) !== user.business_id)) return null
   if (isSuperAdmin.value) return { path: '/bookboll-balance', endpoint: '/admin/bookboll-balance/home', label: 'Bookboll balance' }
   if (!isProviderScoped.value || (user.role !== 'provider_admin' && hasScopeRestriction.value)) return null
-  return { path: '/payment-setup', endpoint: '/admin/business-wallets/home', label: 'Open wallet' }
+  return { path: '/payment-setup', endpoint: '/admin/business-wallets/home', label: support ? 'View wallet' : 'Open wallet' }
 })
 
 // Let the currency code wrap before a large amount on narrow screens.

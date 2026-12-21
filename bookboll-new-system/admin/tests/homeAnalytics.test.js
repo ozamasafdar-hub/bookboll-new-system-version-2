@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ref, computed, nextTick } from 'vue'
 import { setupComponent } from './helpers/componentSetup.mjs'
+import { homeDateLabel, homePeriods } from '../src/lib/homePeriods.js'
 import * as permissions from '../src/lib/permissions.js'
 
 function mount(t, actor, support = false) {
@@ -14,7 +15,7 @@ function mount(t, actor, support = false) {
     '../lib/currentUser.js': { useCurrentUser: () => ({ currentUser, role, currentOverrides, can }) },
     '../lib/permissions.js': permissions,
     '../lib/businessSupport.js': { supportSession: () => support },
-    '../lib/api.js': { apiFetch: (path, { query, signal }) => new Promise(resolve => requests.push({ path, section: query?.section, signal, resolve })) },
+    '../lib/api.js': { apiFetch: (path, { query, signal }) => new Promise(resolve => requests.push({ path, query, section: query?.section, signal, resolve })) },
   })
   t.after(stop)
   return { state, currentUser, requests, tabs: () => state.cards.value.map(card => card.tab) }
@@ -72,4 +73,58 @@ test('event pages and reports stay with platform roles, including with custom pr
     assert.equal(mount(t, { role, custom_permissions:grants }).tabs().includes('events'), false, role)
   }
   assert.equal(permissions.canAccessPage('/moderation', 'super_admin'), true)
+})
+
+test('each period seeds the same inclusive dates on cards, requests and drill-downs', async t => {
+  const {state, requests} = mount(t, {role:'super_admin'})
+  state.period.value = {key:'custom',from:'2026-11-29',to:'2026-12-01'}
+  await nextTick()
+  assert.equal(requests.length, 6)
+  assert.ok(requests.slice(0,3).every(r => r.signal.aborted))
+  for (const r of requests.slice(3)) {
+    assert.deepEqual(r.query, {section:r.section,from_date:'2026-11-29',to_date:'2026-12-01'})
+  }
+  for (const card of state.cards.value) {
+    assert.deepEqual(state.reportLink(card), {path:'/dashboard',query:{tab:card.tab,from_date:'2026-11-29',to_date:'2026-12-01'}})
+  }
+  requests[2].resolve({success:true,data:{platform_fees_aud:{amount_minor:9999999,missing_count:0}}})
+  await nextTick()
+  assert.equal(state.totals.value.fees, undefined)
+  requests[5].resolve({success:true,data:{fees:452,platform_fees_aud:{amount_minor:123456,missing_count:2}}})
+  await nextTick()
+  assert.equal(state.totals.value.fees,'AUD 1,234.56')
+  assert.match(state.feeNote.value,/Partial.*2 unconverted/)
+  state.period.value = homePeriods()[0]
+  await nextTick()
+  assert.deepEqual(requests.at(-1).query,{section:'fees'})
+  assert.equal(state.feeNote.value,'')
+  assert.equal(state.reportLink(state.cards.value[0]).query.from_date,undefined)
+})
+
+test('fee totals distinguish zero earned from fees without conversion evidence', t => {
+  const {state} = mount(t,{role:'super_admin'})
+  state.showFees({amount_minor:0, missing_count:0})
+  assert.equal(state.totals.value.fees, 'AUD 0.00')
+  state.showFees({amount_minor:null, missing_count:3})
+  assert.equal(state.totals.value.fees, '—')
+  assert.match(state.feeNote.value, /AUD/)
+})
+
+test('country analytics only receive aggregate dates', async t => {
+  const { state,requests }=mount(t,{role:'country_admin',platform_scope_all:false})
+  state.period.value={key:'custom',from:'2026-11-01',to:'2026-11-30'}
+  await nextTick()
+  assert.deepEqual(requests.at(-1).query,{from:'2026-11-01',to:'2026-11-30'})
+  assert.deepEqual(state.reportLink(state.cards.value[0]).query,{from_date:'2026-11-01',to_date:'2026-11-30'})
+})
+
+test('calendar presets use local Mondays, complete prior periods and inclusive dates', () => {
+  const bounds = date => homePeriods(date).map(p=>[p.from,p.to])
+  assert.deepEqual(bounds(new Date(2026,0,1,0,5)), [
+    ['',''],['2025-12-29','2026-01-01'],['2025-12-22','2025-12-28'],['2026-01-01','2026-01-01'],['2025-12-01','2025-12-31'],
+  ])
+  assert.deepEqual(bounds(new Date(2024,2,3,18))[1],['2024-02-26','2024-03-03'])
+  assert.deepEqual(bounds(new Date(2024,2,4,18))[4],['2024-02-01','2024-02-29'])
+  assert.equal(homeDateLabel('2026-12-21','2026-12-21',true),'21 Dec 2026')
+  assert.equal(homeDateLabel('2025-12-29','2026-01-01',true),'29 Dec 2025 – 1 Jan 2026')
 })
