@@ -134,6 +134,12 @@ class BookbollWallet
     public function balances(BookbollTreasuryAccount $a, ?Collection $rows = null, bool $explain = false): array
     {
         app(FinancialHandoverAccounting::class)->synchronize(null,true);
+        return $this->recordedBalances($a, $rows, $explain);
+    }
+
+    /** Project posted entries without triggering ledger reconciliation on the dashboard. */
+    public function recordedBalances(BookbollTreasuryAccount $a, ?Collection $rows = null, bool $explain = false): array
+    {
         $rows ??= $this->rows();
         $local = $this->localEntries($a);
         $hold = 0;

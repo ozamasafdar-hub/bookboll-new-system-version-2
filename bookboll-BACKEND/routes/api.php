@@ -638,6 +638,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
             Route::post('prepare-payout', [\App\Http\Controllers\Admin\BookbollBalanceController::class, 'preparePayout']);
             $c=\App\Http\Controllers\Admin\BookbollBalanceController::class;
             Route::get('/',[$c,'index']);
+            Route::get('home',[$c,'home']);
             Route::get('coverage',[$c,'coverage']);
             Route::get('earnings',[$c,'earnings']);
             Route::get('earnings/{id}',[$c,'earning']);
@@ -671,6 +672,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
         Route::middleware([\App\Http\Middleware\WalletAccess::class, 'capability:view_wallet,manage_payouts,approve_payouts,platform_admin'])->group(function () {
             $controller=\App\Http\Controllers\Admin\BusinessWalletController::class;
             Route::get('business-wallets',[$controller,'index']);
+            Route::get('business-wallets/home',[$controller,'home']);
             Route::get('business-wallets/schedule',[$controller,'schedule']);
             Route::put('business-wallets/schedule',[$controller,'saveSchedule']);
             Route::get('business-wallets/for-booking/{id}',[$controller,'forBooking']);

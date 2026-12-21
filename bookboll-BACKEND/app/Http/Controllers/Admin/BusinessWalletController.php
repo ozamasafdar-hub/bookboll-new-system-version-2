@@ -8,7 +8,9 @@ use App\Models\BusinessWallet;
 use App\Models\BusinessWalletDebt;
 use App\Models\BusinessWalletPayout;
 use App\Models\User;
+use App\Services\BusinessWalletDirectory;
 use App\Services\BusinessWalletLedger;
+use App\Services\PayoutNotifications;
 use App\Services\BusinessWalletStatement;
 use App\Services\ProviderWalletReport;
 use App\Services\ProviderPayoutSchedule;
@@ -44,6 +46,35 @@ class BusinessWalletController extends Controller
         $this->business($r, $w->business_id);
 
         return $w;
+    }
+
+    public function home(Request $r, BusinessWalletDirectory $directory)
+    {
+        $actor = $r->user();
+        abort_if(BusinessSupport::session() || AccessScope::isPlatform($actor) || !PayoutNotifications::provider($actor), 403);
+        $businessId = AccessScope::businessId($actor);
+        abort_unless($businessId, 403);
+
+        $wallets = BusinessWallet::where('business_id', $businessId)->where('currency', 'AUD')->get();
+        $wallet = $wallets->first();
+        $balances = $next = null;
+        if ($wallet) {
+            $now = CarbonImmutable::now();
+            $balances = $directory->summaries($wallets, $now)->get($wallet->id)['balances'];
+            $next = PayoutNotifications::schedule($wallet, [
+                'available_minor' => $balances['month_end_minor'],
+                'awaiting_payout_minor' => $balances['awaiting_payout_minor'],
+                'payout_schedule' => app(ProviderPayoutSchedule::class)->periods($wallet, $now),
+            ]);
+        }
+
+        return sendSuccess('Wallet and payouts', [
+            'currency' => 'AUD',
+            'available_minor' => $balances['month_end_minor'] ?? 0,
+            'under_process_minor' => $balances['under_process_minor'] ?? 0,
+            'request_date' => $next['date'] ?? null,
+            'reason' => $next['reason'] ?? null,
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function index(Request $r, BusinessWalletLedger $ledger)

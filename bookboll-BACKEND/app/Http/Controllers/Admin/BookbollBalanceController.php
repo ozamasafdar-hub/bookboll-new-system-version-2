@@ -26,6 +26,26 @@ class BookbollBalanceController extends Controller
             'sort'=>'nullable|in:date,amount,transaction,balance,status','direction'=>'nullable|in:asc,desc','page'=>'nullable|integer|min:1','channel'=>'nullable|in:marketplace,site,admin','status'=>'nullable|string|max:40']);
     }
 
+    public function home(Request $r, BookbollWallet $wallet)
+    {
+        $this->authorizeActor($r);
+        abort_unless(\App\Services\PayoutNotifications::approver($r->user()), 403);
+
+        // Receipts can predate the first visit to the treasury page. Keep this read-only.
+        $account = BookbollTreasuryAccount::firstOrNew(['mode' => 'recorded'], ['currency' => 'AUD', 'reserve_minor' => 0]);
+        abort_unless($account->currency === 'AUD', 409, 'Unexpected balance currency.');
+        $balances = $wallet->recordedBalances($account);
+
+        // Company transfers are manual. Stripe's next settlement is not a payout date.
+        return sendSuccess('Bookboll balance', [
+            'currency' => 'AUD',
+            'available_minor' => $balances['available_minor'],
+            'under_process_minor' => $balances['under_process_minor'],
+            'request_date' => null,
+            'reason' => null,
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
     public function index(Request $r, BookbollTreasury $service, BookbollEarnings $earnings)
     {
         $this->authorizeActor($r); $this->filters($r);

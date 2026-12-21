@@ -4,6 +4,7 @@ import { ArrowUpRight, Building2, ChevronRight, Copy, ExternalLink, Globe2, Link
 import { useRouter } from 'vue-router'
 import { setupState } from '../lib/providerSetup.js'
 import { supportSession } from '../lib/businessSupport.js'
+import HomeWallet from '../components/HomeWallet.vue'
 import HomeAnalytics from '../components/HomeAnalytics.vue'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { CAP } from '../lib/permissions.js'
@@ -114,6 +115,7 @@ function moveFocus(step) {
       <button type="button" @click="copyLink"><Copy :size="18"/>Copy link</button>
     </dialog>
 
+    <HomeWallet />
     <HomeAnalytics v-if="can(CAP.VIEW_ANALYTICS)" :key="currentUser.id" />
 
     <section class="directory" aria-label="Pages and settings" @keydown.esc="clear" @keydown.down.prevent="moveFocus(1)" @keydown.up.prevent="moveFocus(-1)">
