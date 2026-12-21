@@ -200,3 +200,30 @@ it('normalizes only orphan platform team roles and preserves provider accounts',
     expect($viewer->fresh()->hasRole('platform_viewer'))->toBeTrue()->and($provider->fresh()->hasRole('staff'))->toBeTrue();
     expect(DB::table('platform_access_migrations')->where('user_id',$legacy->id)->exists())->toBeTrue();
 });
+
+it('matches the Home fee tile to effective analytics, payment and platform scope', function () {
+    $path = '/api/admin/dashboard/analytics/home?section=fees';
+    $grant = [C::VIEW_ANALYTICS, C::VIEW_PAYMENTS, C::ACCEPT_PAYMENTS];
+    $venue = Venue::create(['name'=>'Scoped fee fixture']);
+    $pins = ['assigned_location_ids'=>[$venue->id]];
+    // Existing accounts with all geographic assignments empty are global,
+    // even when the newer all-locations checkbox was never explicitly set.
+    foreach ([
+        platformAccount('admin', ['platform_scope_all'=>false]),
+        platformAccount('admin', ['platform_scope_all'=>true]),
+        platformAccount('platform_staff', $pins + ['custom_permissions'=>['grant'=>$grant]]),
+    ] as $account) {
+        $this->actingAs($account)->getJson($path)->assertOk()
+            ->assertJsonPath('data.platform_fees_aud', ['amount_minor'=>0, 'missing_count'=>0]);
+    }
+    foreach ([
+        platformAccount('admin', $pins),
+        platformAccount('country_admin', $pins),
+        platformAccount('platform_viewer', ['custom_permissions'=>['grant'=>$grant]]),
+        platformAccount('data_room'),
+        platformAccount('platform_staff'),
+        platformAccount('platform_staff', ['custom_permissions'=>['grant'=>[C::VIEW_ANALYTICS], 'revoke'=>[C::VIEW_PAYMENTS]]]),
+    ] as $account) {
+        $this->actingAs($account)->getJson($path)->assertForbidden();
+    }
+});

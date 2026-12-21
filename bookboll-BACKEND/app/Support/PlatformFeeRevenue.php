@@ -15,7 +15,7 @@ final class PlatformFeeRevenue
     {
         return !BusinessSupport::session()
             && ($actor->hasAnyRole(['super_admin', 'platform_staff'])
-                || ($actor->hasRole('admin') && $actor->platform_scope_all))
+                || ($actor->hasRole('admin') && AccessScope::isGlobal($actor)))
             && $actor->hasCapability(Capabilities::VIEW_ANALYTICS)
             && $actor->hasCapability(Capabilities::VIEW_PAYMENTS)
             && $actor->hasCapability(Capabilities::ACCEPT_PAYMENTS);
