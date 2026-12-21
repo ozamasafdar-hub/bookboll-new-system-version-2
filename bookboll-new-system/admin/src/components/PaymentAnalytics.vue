@@ -1,13 +1,13 @@
 <script setup>
 import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import ServiceRevenue from './ServiceRevenue.vue'
-import { currentFeeOptions } from '../lib/serviceAnalytics.js'
+import { currentFeeOptions, reportCurrency } from '../lib/serviceAnalytics.js'
 import PaymentStatusBreakdown from './PaymentStatusBreakdown.vue'
 import PaymentOutcomeCharts from './PaymentOutcomeCharts.vue'
 import FeeTypeBreakdown from './FeeTypeBreakdown.vue'
 import FeeAnalyticsOverview from './FeeAnalyticsOverview.vue'
-import { paymentRegisterLocation, paymentViewScope, readPaymentView } from '../lib/paymentViewHistory.js'
+import { paymentRegisterLocation, paymentViewScope, readPaymentView, writePaymentView } from '../lib/paymentViewHistory.js'
 import { supportSession } from '../lib/businessSupport.js'
 import { RefreshCw, ChevronRight, ArrowUpRight } from 'lucide-vue-next'
 import { apiFetch } from '../lib/api.js'
@@ -24,12 +24,13 @@ import ExternalBusinessTotals from './ExternalBusinessTotals.vue'
 import '../pages/payments.css'
 
 const props = defineProps({ feeRegister:Boolean })
-const router = useRouter()
+const router = useRouter(), route = useRoute()
+const tab = props.feeRegister ? 'fees' : 'payments'
 const filters = reactive(defaults()), period = ref('all')
 const data = ref(null), loading = ref(true), error = ref(''), chartCurrency = ref(''), trendMetric = ref('')
 const options = computed(() => data.value?.filter_options || { currencies:[], venues:[], listings:[], programs:[], businesses:[] })
 const { currentUser } = useCurrentUser()
-const platform = computed(() => data.value?.perspective ? data.value.perspective === 'platform' : ['super_admin','admin','country_admin','platform_staff'].includes(currentUser.value?.role))
+const platform = computed(() => data.value?.perspective ? data.value.perspective === 'platform' : ['super_admin','admin','country_admin','platform_staff','platform_viewer','data_room'].includes(currentUser.value?.role))
 const summary = computed(() => data.value?.summary || [])
 const analytics = computed(() => data.value?.analytics || { timeline:[], channels:[], methods:[], venues:[] })
 const breakdown = computed(() => platform.value ? [
@@ -39,7 +40,7 @@ const breakdown = computed(() => platform.value ? [
 const invalid = computed(() => filterError(filters))
 const usable = computed(() => !!data.value && !loading.value && !error.value && !invalid.value)
 const currencyOptions = computed(() => options.value.currencies.map(value => ({ value, label:value })))
-const chartCurrencies = computed(() => summary.value.map(row => row.currency))
+const selectedSummary = computed(() => summary.value.find(row => row.currency === chartCurrency.value))
 const choices = computed(() => {
   const list = filterChoices(filters, options.value, platform.value, props.feeRegister)
   for (const key of ['fee_kind','allocation_type','method']) list[key] = currentFeeOptions(list[key])
@@ -47,7 +48,7 @@ const choices = computed(() => {
   list.fee_kind = list.fee_kind.map(type => ({ ...type, label:names[type.value] || type.label }))
   return list
 })
-const canReset = computed(() => !!(filters.from_date || filters.to_date || appliedCriteria(filters, choices.value).length))
+const canReset = computed(() => !!(filters.booking_id || filters.from_date || filters.to_date || appliedCriteria(filters, choices.value).length))
 function changeFilter(key, value) {
   filters[key] = value
   reconcileFilterChoices(filters, options.value, platform.value, key)
@@ -67,7 +68,9 @@ const venues = computed(() => [...analytics.value.venues].filter(row => row.summ
 const channels = computed(() => analytics.value.channels.filter(row => row.summary.some(s => s.currency === chartCurrency.value)))
 function value(row,key) { return metricValue(row.summary,chartCurrency.value,key) }
 function amount(row,key) { return money(value(row,key),chartCurrency.value) }
-function amounts(key) { return !usable.value ? ['—'] : summary.value.length ? summary.value.map(row => money(row[key],row.currency)) : ['No recorded amount'] }
+function amounts(key) {
+  return [usable.value && selectedSummary.value ? money(selectedSummary.value[key],chartCurrency.value) : '—']
+}
 let timer, requestId = 0
 async function load(refresh = false) {
   clearTimeout(timer)
@@ -79,28 +82,38 @@ async function load(refresh = false) {
   loading.value=false
   if (!result.success || !result.data?.analytics) { error.value=result.message || 'Could not load payment analytics.'; return }
   data.value=result.data
-  if (!chartCurrencies.value.includes(chartCurrency.value)) {
-    chartCurrency.value = props.feeRegister
-      ? [...summary.value].sort((a,b) => b.earned_fees - a.earned_fees)[0]?.currency || ''
-      : chartCurrencies.value.includes('QAR') ? 'QAR' : chartCurrencies.value[0] || ''
-  }
+  chartCurrency.value = reportCurrency(summary.value,chartCurrency.value,filters.currency)
+  rememberReport()
   if (!metricOptions.value.some(([key]) => key === trendMetric.value)) trendMetric.value='collected_sales'
 }
-function openRegister() {
+function rememberReport() {
+  if (route.path !== '/dashboard' || route.query.tab !== tab) return
+  writePaymentView(paymentViewScope(currentUser.value,supportSession()), route.fullPath, {
+    filters, period:period.value, chartCurrency:chartCurrency.value, analyticsTab:tab,
+  }, window.history)
+}
+watch(chartCurrency, rememberReport)
+function openRegister(review = false) {
   const scope = paymentViewScope(currentUser.value, supportSession())
-  router.push(paymentRegisterLocation(scope, props.feeRegister ? '/bookboll-fees' : '/payments', {filters, period:period.value}))
+  const selected = {...filters}
+  if (review === true) selectQuickView(selected,'review')
+  router.push(paymentRegisterLocation(scope, props.feeRegister ? '/bookboll-fees' : '/payments', {
+    filters:selected, period:period.value, chartCurrency:chartCurrency.value,
+  }))
 }
 function setPeriod() { if (period.value !== 'custom') [filters.from_date,filters.to_date]=periodDates(period.value) }
 function reset() { period.value='all'; Object.assign(filters,defaults()) }
 watch(filters, () => { ++requestId; loading.value=true; clearTimeout(timer); timer=setTimeout(load,250) }, {deep:true,flush:'sync'})
 onMounted(() => {
-  const saved=readPaymentView(paymentViewScope(currentUser.value,supportSession()),'/dashboard',window.history)
-  if (saved?.analyticsTab === (props.feeRegister ? 'fees' : 'payments')) {
+  const saved=readPaymentView(paymentViewScope(currentUser.value,supportSession()),route.fullPath,window.history)
+  if (saved?.analyticsTab === tab) {
     Object.assign(filters,defaults(),saved.filters)
     for (const key of ['fee_kind','allocation_type','method']) {
       filters[key] = currentFeeOptions(filters[key].map(value => ({value}))).map(item => item.value)
     }
     period.value=saved.period || 'all'
+    chartCurrency.value=saved.chartCurrency || ''
+    setPeriod()
   }
   load()
 })
@@ -111,9 +124,9 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
   <div class="payments-page payment-analytics">
     <div class="pa-heading"><div><h2>{{ feeRegister ? 'Bookboll fees' : 'Payments & revenue' }}</h2><p v-if="!feeRegister">Includes online and staff-recorded payments.</p></div><div class="pay-actions"><button class="btn" :disabled="loading" @click="load(true)"><RefreshCw :size="15" /> Refresh</button><button class="btn btn-primary" :disabled="!usable" @click="openRegister">{{ feeRegister ? 'View fee transactions' : 'View payment records' }} <ArrowUpRight :size="15" /></button></div></div>
     <section class="pay-period" aria-label="Payment analytics filters">
-      <label>Period<select v-model="period" aria-label="Payment analytics period" @change="setPeriod"><option value="all">All time</option><option value="today">Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="month">This month</option><option value="last_month">Last month</option><option value="custom">Custom dates</option></select></label>
+      <label>Period<select v-model="period" aria-label="Payment analytics period" @change="setPeriod"><option value="all">All time</option><option value="today">Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="month">This month</option><option value="last_month">Last month</option><option value="year">This year</option><option value="last_year">Last year</option><option value="custom">Custom dates</option></select></label>
       <template v-if="period === 'custom'"><label>From<input v-model="filters.from_date" type="date" aria-label="Payment analytics start date" /></label><label>To<input v-model="filters.to_date" type="date" :min="filters.from_date || undefined" aria-label="Payment analytics end date" /></label></template>
-      <div class="pay-filter"><span>Currency</span><MultiSelect v-model="filters.currency" :options="currencyOptions" placeholder="All currencies" /></div>
+      <div class="pay-filter"><span>Currencies to include</span><MultiSelect v-model="filters.currency" :options="currencyOptions" placeholder="All currencies" /></div>
 
     </section>
     <div class="pa-controls">
@@ -121,14 +134,11 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
         @change="changeFilter" @remove="removeFilter" @quick="key => selectQuickView(filters,key,feeRegister)" @reset="reset" />
     </div>
     <p v-if="invalid || error" class="pay-notice pay-error" role="alert">{{ invalid || error }} <button v-if="error" class="pay-link" @click="load">Try again</button></p>
-    <p v-if="!feeRegister && usable && data.review_count" class="pay-notice">{{ data.review_count.toLocaleString() }} unresolved allocations are excluded from totals and charts. <router-link to="/payments">Review in Payment Records</router-link></p>
+    <p v-if="!feeRegister && usable && data.review_count" class="pay-notice">{{ data.review_count.toLocaleString() }} unresolved allocations are excluded from totals and charts. <button type="button" class="pay-link" @click="openRegister(true)">Review in Payment records</button></p>
     <p v-if="!feeRegister && usable && data.fee_split_count" class="pay-notice">{{ data.fee_split_count.toLocaleString() }} own-venue allocations need a fee split. Confirmed receipts count once. Fee and venue amounts may be incomplete.</p>
     <template v-if="usable && !feeRegister && summary.length">
-      <ServiceRevenue v-model:currency="chartCurrency" :groups="analytics.purposes || []" :summary="summary" :platform="platform" />
-      <details class="pa-all-currencies">
-        <summary>Sales, costs and tax across all selected currencies</summary>
-        <PaymentTotalsOverview :platform="platform" :summary="summary" :loading="loading" :available="usable" />
-      </details>
+      <PaymentTotalsOverview v-model:currency="chartCurrency" :platform="platform" :summary="summary" :available="usable" />
+      <ServiceRevenue :currency="chartCurrency" :groups="analytics.purposes || []" :summary="summary" :platform="platform" />
     </template>
     <p v-if="loading" class="pa-state" role="status">{{ feeRegister ? 'Loading fee analytics…' : 'Loading payment analytics…' }}</p>
     <FeeTypeBreakdown v-if="usable && !feeRegister" :types="choices.fee_kind" :groups="analytics.fee_types || []" :currency="chartCurrency" />
@@ -156,9 +166,6 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
 </template>
 
 <style scoped>
-.pa-all-currencies{min-width:0}
-.pa-all-currencies summary{font-size:13px;color:var(--primary-ink);font-weight:600;cursor:pointer;padding:8px 0}
-.pa-all-currencies[open] summary{margin-bottom:12px}
 .pa-controls{background:var(--surface);border:1px solid var(--border);border-radius:12px;min-width:0}.payment-analytics{min-width:0}.payment-analytics .pay-stat h2{font-size:12px}.payment-analytics .pay-panel-heading h2{font-size:14px}
 .payment-analytics{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}.pa-heading,.pa-chart-toolbar,.pa-panel-head{display:flex;justify-content:space-between;gap:20px;align-items:center}.payment-analytics h2{font-size:18px;margin:0}.payment-analytics h3{font-size:15px;margin:0 0 6px}.payment-analytics p{color:var(--muted);font-size:12px;line-height:1.6;margin:6px 0 14px}.pa-heading .pay-actions{flex-shrink:0}.payment-analytics .pay-period,.payment-analytics .pay-summary,.payment-analytics .pay-breakdown,.payment-analytics .pay-notice{margin:0}.pa-chart-toolbar label,.pa-metric-label{display:grid;gap:5px;font-size:11px;font-weight:600}.pa-chart-toolbar select,.pa-metric-label select{padding:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:7px;font:inherit;max-width:240px}.pa-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:18px}.pa-grid .pay-panel{min-width:0}.pa-filters{border:1px solid var(--border);border-radius:10px;background:var(--surface)}.pa-state{padding:24px;text-align:center}.pa-table-panel .pay-table{min-width:680px}.pa-table-panel td:not(:first-child){white-space:nowrap;font-variant-numeric:tabular-nums}.pa-table-panel .pay-table td:nth-child(4){min-width:130px}small{display:block;color:var(--muted);margin-top:5px;font-size:11px}.pa-note{font-size:11px!important}@media(max-width:1000px){.pa-grid{grid-template-columns:1fr}.pa-heading{align-items:flex-start}}@media(max-width:600px){.pa-heading,.pa-chart-toolbar,.pa-panel-head{flex-direction:column;align-items:stretch}.pa-heading .pay-actions{flex-wrap:wrap}.pa-metric-label select{max-width:100%}}
 </style>

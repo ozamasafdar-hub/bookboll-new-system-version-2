@@ -25,16 +25,33 @@ export function serviceRevenue(groups, currency, platform) {
   return keys.map(service => ({ ...service, ...revenueFigures(rows.get(service.key),platform) }))
 }
 
+// Keep the existing QAR default. Amounts in different currencies have no common scale.
+export function orderedCurrencies(summary) {
+  return [...summary].sort((a,b) => Number(b.currency === 'QAR') - Number(a.currency === 'QAR')
+    || a.currency.localeCompare(b.currency))
+}
+
+export function reportCurrency(summary, previous, included = []) {
+  const available = new Set(summary.map(row => row.currency))
+  if (available.has(previous)) return previous
+  return included.find(code => available.has(code)) || orderedCurrencies(summary)[0]?.currency || ''
+}
+
 export function revenueFigures(row, platform) {
   const amount = key => row ? row[key] ?? null : 0
+  const historical = Number(row?.system_fees || 0)
+  const recordedNet = amount(platform ? 'sales_net_revenue' : 'provider_sales_net_revenue')
+  const bank = amount(platform ? 'bank_charges' : 'provider_bank_charges')
+  const fees = amount('commission_fees') ?? (row.platform_fees == null ? null : row.platform_fees - historical)
   return {
     sales: amount('collected_sales'),
     refunds: amount('customer_refunded'),
-    fees: amount('commission_fees'),
-    bank: amount(platform ? 'bank_charges' : 'provider_bank_charges'),
+    fees,
+    bank,
     host: amount('event_host_credits'),
-    net: amount(platform ? 'current_sales_net' : 'current_provider_sales_net'),
-    provisional: !!(row?.[platform ? 'bank_charges_incomplete' : 'provider_bank_charges_incomplete'] || row?.owned_unallocated > 0),
+    net: amount(platform ? 'current_sales_net' : 'current_provider_sales_net')
+      ?? (recordedNet == null ? null : Number(recordedNet) + historical),
+    provisional: bank == null || fees == null || !!(row?.[platform ? 'bank_charges_incomplete' : 'provider_bank_charges_incomplete'] || row?.owned_unallocated > 0),
   }
 }
 

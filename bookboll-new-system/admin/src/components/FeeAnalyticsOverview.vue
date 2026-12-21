@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import { orderedCurrencies } from '../lib/serviceAnalytics.js'
 import { money, labelFor } from '../lib/paymentReport.js'
 import TrendChart from './viz/TrendChart.vue'
 
@@ -11,7 +12,7 @@ const props = defineProps({
   canReset: Boolean,
 })
 defineEmits(['update:currency', 'reset'])
-const currencies = computed(() => [...props.summary].sort((a,b) => b.earned_fees - a.earned_fees || a.currency.localeCompare(b.currency)))
+const currencies = computed(() => orderedCurrencies(props.summary))
 const selected = rows => rows.find(row => row.currency === props.currency)
 const points = computed(() => props.analytics.timeline.map(group => ({
   label:group.key, value:selected(group.summary)?.earned_fees ?? 0,

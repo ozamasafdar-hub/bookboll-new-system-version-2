@@ -11,80 +11,105 @@ async function render(props) {
   const app = createSSRApp(Overview,{platform:false,available:true,summary:[],...props})
   return renderToString(app)
 }
-test('isolates historical charges while keeping recorded net and fees visible for both roles',async()=>{
-  const summary=[{currency:'QAR',collected_sales:100,platform_fees:14,commission_fees:10,system_fees:4,
-    current_sales_net:88,current_provider_sales_net:90,sales_net_revenue:84,provider_sales_net_revenue:86}]
+const { orderedCurrencies, reportCurrency, revenueFigures } = await server.ssrLoadModule('/src/lib/serviceAnalytics.js')
+const totals = html => [...html.matchAll(/<tr [^>]*class="[^"]*pt-row[^"]*"[^>]*>(.*?)<\/tr>/gs)].map(([,row]) =>
+  [...row.matchAll(/<bdi[^>]*>(.*?)<\/bdi>/g)].map(match=>match[1]))
+const codes = html => [...html.matchAll(/aria-label="([A-Z]{3}) breakdown"/g)].map(match=>match[1])
+
+test('isolates historical charges and uses the applicable net even on legacy reports',async()=>{
+  const source={currency:'QAR',collected_sales:100,platform_fees:14,commission_fees:10,system_fees:4,
+    current_sales_net:88,current_provider_sales_net:90,sales_net_revenue:84,provider_sales_net_revenue:86}
   for(const platform of [true,false]){
-    const [cards,history]=(await render({platform,summary})).replaceAll('\u00a0',' ').split('<details')
-    assert.ok(cards.includes('QAR 10.00') && cards.includes(platform?'QAR 88.00':'QAR 90.00'))
-    assert.doesNotMatch(cards,/System fees|QAR 14\.00/)
-    assert.ok(history.includes('QAR 14.00') && history.includes('QAR 4.00'))
-    assert.ok(history.includes(platform?'QAR 84.00':'QAR 86.00'))
-  }
-})
-
-test('each dashboard shows four named cards with accessible help and no disclosures',async()=>{
-  for (const platform of [false,true]) {
-    const html=await render({platform})
-    assert.equal((html.match(/<article\b/g)||[]).length,4)
-    for(const title of ['Total Sales','Bookboll Fees','Bank Charges',platform ? 'Net revenue' : 'Your Revenue']) {
-      assert.ok(html.includes('>'+title+'</h2>'))
-      assert.ok(html.includes('aria-label="About '+title+'"'))
+    for(const row of [source,{...source,commission_fees:null,current_sales_net:null,current_provider_sales_net:null}]){
+      const html=await render({platform,summary:[row]})
+      assert.deepEqual(totals(html),[['100.00','10.00','—',platform?'88.00':'90.00']])
+      const history=html.split('Historical offline fees')[1]
+      assert.ok(history.includes('14.00') && history.includes('4.00'))
+      assert.ok(history.includes(platform?'84.00':'86.00'))
+      assert.match(html,/aria-expanded="false"[^>]+aria-controls=/)
+      assert.match(html,/display:\s*none/)
     }
-    assert.doesNotMatch(html,/<details\b/)
   }
 })
 
-test('uses the applicable fee payer and preserves signed amounts in their own currency',async()=>{
+test('one table, accessible column help, one analytics link, and no pointless single-currency choice',async()=>{
+  for (const platform of [false,true]) {
+    const html=await render({platform,summary:[{currency:'QAR'}],currency:'QAR',analyticsLink:true})
+    assert.equal((html.match(/<table\b/g)||[]).length,1)
+    for(const title of ['Sales','Bookboll fees','Bank charges',platform ? 'Net revenue' : 'Your revenue'])
+      assert.ok(html.includes('aria-label="About '+title+'"'))
+    assert.equal((html.match(/View analytics/g)||[]).length,1)
+    assert.doesNotMatch(html,/type="radio"/)
+  }
+})
+
+test('preserves the correct fee payer, signs and fractional amounts, without currency conversion',async()=>{
   const summary=[
     {currency:'QAR',collected_sales:100,platform_fees:10,bank_charges:2.34,provider_bank_charges:0,sales_net_revenue:87.66,provider_sales_net_revenue:90},
-    {currency:'AUD',collected_sales:0,platform_fees:0,bank_charges:12.34,provider_bank_charges:12.34,sales_net_revenue:-12.34,provider_sales_net_revenue:-12.34}
+    {currency:'AUD',collected_sales:0,platform_fees:0,bank_charges:12.34,provider_bank_charges:12.34,sales_net_revenue:-12.34,provider_sales_net_revenue:-12.34},
+    {currency:'PKR',collected_sales:25.75,platform_fees:1.03,provider_bank_charges:0,bank_charges:0,provider_sales_net_revenue:24.72,sales_net_revenue:24.72},
+    {currency:'KWD',collected_sales:0.455,commission_fees:0.005,provider_bank_charges:0,bank_charges:0,current_sales_net:0.45,current_provider_sales_net:0.45}
   ]
   for(const platform of [false,true]) {
     const html=await render({platform,summary})
-    assert.match(html,/-AUD 12\.34/)
-    assert.ok(html.includes(platform ? 'QAR 87.66' : 'QAR 90.00'))
-    assert.ok(!html.includes(platform ? 'QAR 90.00' : 'QAR 87.66'))
+    assert.deepEqual(codes(html),['QAR','AUD','KWD','PKR'])
+    assert.deepEqual(totals(html),[
+      ['100.00','10.00',platform?'2.34':'0.00',platform?'87.66':'90.00'],
+      ['0.00','0.00','12.34','-12.34'],['0.455','0.005','0.000','0.450'],['25.75','1.03','0','24.72'],
+    ])
   }
 })
 
-test('keeps recorded fractional amounts even when locale defaults round the currency to whole units',async()=>{
-  const html=await render({summary:[{currency:'PKR',collected_sales:25.75,platform_fees:1.03,provider_bank_charges:0,provider_sales_net_revenue:24.72}]})
-  for(const amount of ['25.75','1.03','24.72']) assert.ok(html.includes('PKR '+amount))
-})
-test('distinguishes unknown costs from confirmed fees',async()=>{
+test('unknown, partially confirmed and zero costs are distinct, including the breakdown',async()=>{
   const html=await render({platform:true,summary:[
-    {currency:'QAR',bank_charges:null,bank_charges_incomplete:true,sales_net_revenue:80},
-    {currency:'AUD',bank_charges:0,bank_charges_incomplete:false,sales_net_revenue:0},
+    {currency:'QAR',bank_charges:null,bank_charges_incomplete:true,gateway_fees:999,commission_fees:1,sales_net_revenue:80},
+    {currency:'AUD',bank_charges:0,bank_charges_incomplete:false,commission_fees:0,sales_net_revenue:0},
+    {currency:'CAD',bank_charges:2,bank_charges_incomplete:true,owned_unallocated:1,commission_fees:2},
   ]})
-  assert.match(html,/QAR · —/)
+  assert.deepEqual(totals(html).map(row=>row[2]),['—','0.00','2.00'])
+  assert.doesNotMatch(html,/999\.00/)
   assert.match(html,/Awaiting fee evidence/)
-  assert.match(html,/AUD 0\.00/)
-  assert.match(html,/Provisional/)
+  assert.match(html,/Confirmed fees only/)
+  assert.match(html,/Known fees only/)
+  assert.equal(html.match(/Provisional/g).length,2)
+  assert.equal(revenueFigures({bank_charges:null,commission_fees:5},true).provisional,true)
+})
+
+test('shows tax, host credit and service details without subtracting them from reported net again',async()=>{
+  const row={currency:'QAR',collected_sales:100,booking_sales:50,membership_sales:30,event_sales:20,
+    provider_tax_collected:9,provider_tax_returned:1,provider_tax_net:8,commission_fees:10,
+    provider_bank_charges:3,event_host_credits:4,current_provider_sales_net:83}
+  const html=await render({summary:[row]})
+  assert.deepEqual(totals(html),[['100.00','10.00','3.00','83.00']])
+  for(const value of ['Venue bookings','Memberships','Events','Host booking credit','Tax refunded','Net tax','8.00'])
+    assert.ok(html.includes(value))
 })
 
 test('loading, unavailable and empty states never present stale totals',async()=>{
   for(const [props,message] of [[{loading:true},'Updating totals'],[{available:false},'Totals unavailable'],[{summary:[]},'No payments match']]) {
     const html=await render({summary:[{currency:'QAR',collected_sales:123}],...props})
     assert.ok(html.includes(message))
-    assert.doesNotMatch(html,/QAR 123|QAR 0\.00/)
+    assert.doesNotMatch(html,/<table|123\.00/)
   }
 })
 
-test('ranks each card by its own displayed amounts with unknown values last', async () => {
+test('currency rows keep one stable order independent of each amount, and chart selection is validated',async()=>{
   const summary = Object.freeze([
-    {currency:'PKR',collected_sales:7885,platform_fees:0,bank_charges:null,provider_bank_charges:null,sales_net_revenue:-5,provider_sales_net_revenue:-5},
-    {currency:'AUD',collected_sales:100,platform_fees:10,bank_charges:3.8,provider_bank_charges:3.8,sales_net_revenue:86,provider_sales_net_revenue:86},
-    {currency:'QAR',collected_sales:12000,platform_fees:10,bank_charges:10,provider_bank_charges:0,sales_net_revenue:null,provider_sales_net_revenue:10000},
+    {currency:'PKR',collected_sales:7885,commission_fees:0},
+    {currency:'AUD',collected_sales:100,commission_fees:98},
+    {currency:'QAR',collected_sales:1,commission_fees:1},
   ])
-  for (const platform of [true,false]) {
-    const html = await render({platform,summary})
-    const cards = [...html.matchAll(/<article\b[\s\S]*?<\/article>/g)]
-    const codes = cards.map(([card]) => [...card.matchAll(/<strong\b[^>]*>-?(AUD|QAR|PKR)/g)].map(match => match[1]))
-    assert.deepEqual(codes, [
-      ['QAR','PKR','AUD'], ['AUD','QAR','PKR'],
-      platform ? ['QAR','AUD','PKR'] : ['AUD','QAR','PKR'],
-      platform ? ['AUD','PKR','QAR'] : ['QAR','AUD','PKR'],
-    ])
-  }
+  const html=await render({summary,currency:'AUD'})
+  assert.deepEqual(codes(html),['QAR','AUD','PKR'])
+  assert.deepEqual(totals(html).map(row=>row[0]),['1.00','100.00','7,885'])
+  assert.equal(html.match(/type="radio"/g).length,3)
+  assert.equal(html.match(/<input [^>]*checked/g).length,1)
+  assert.match(html,/<input [^>]*checked[^>]*aria-label="Show charts in AUD"/)
+  assert.doesNotMatch(html,/View analytics/)
+  assert.equal(reportCurrency(summary,'AUD',['QAR','AUD']),'AUD')
+  assert.equal(reportCurrency(summary,'CAD',['PKR','AUD']),'PKR')
+  assert.equal(reportCurrency(summary,'CAD'),'QAR')
+  assert.equal(reportCurrency(summary.slice(0,2),'QAR'),'AUD')
+  assert.equal(reportCurrency([],'QAR'),'')
+  assert.deepEqual(orderedCurrencies(summary).map(row=>row.currency),codes(html))
 })

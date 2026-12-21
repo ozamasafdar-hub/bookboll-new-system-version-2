@@ -10,7 +10,6 @@ const props = defineProps({
   currency: {type:String, required:true},
   platform: Boolean,
 })
-defineEmits(['update:currency'])
 const icons = {venue:CalendarDays, subscription:IdCard, event:Trophy}
 const rows = computed(() => serviceRevenue(props.groups, props.currency, props.platform))
 const totals = computed(() => props.summary.find(s => s.currency === props.currency))
@@ -27,15 +26,11 @@ const format = amount => money(amount,props.currency).replace(props.currency,'')
   <section v-if="totals" class="revenue" aria-label="Revenue by service">
     <header>
       <h2><ChartNoAxesCombined :size="18" aria-hidden="true"/> Revenue by service</h2>
-      <label>Report currency
-        <select :value="currency" aria-label="Payment chart currency" @change="$emit('update:currency',$event.target.value)">
-          <option v-for="s in summary" :key="s.currency" :value="s.currency">{{ s.currency }}</option>
-        </select>
-      </label>
+      <span class="service-code">{{ currency }}</span>
     </header>
     <div class="service-scroll">
       <table>
-        <thead><tr><th scope="col">Service · {{ currency }}</th><th v-for="[key,label] in columns" :key="key" scope="col">{{ label }}</th></tr></thead>
+        <thead><tr><th scope="col">Service</th><th v-for="[key,label] in columns" :key="key" scope="col">{{ label }}</th></tr></thead>
         <tbody>
           <tr v-for="row in rows" :key="row.key" :style="{'--tone':row.color}">
             <th scope="row">
@@ -51,7 +46,7 @@ const format = amount => money(amount,props.currency).replace(props.currency,'')
           </tr>
         </tbody>
         <tfoot><tr><th scope="row">Total · {{ currency }}</th>
-          <td v-for="[key,label] in columns" :key="key" :data-label="label">{{ format(total[key]) }}</td>
+          <td v-for="[key,label] in columns" :key="key" :data-label="label">{{ format(total[key]) }}<small v-if="key==='net' && total.provisional">Provisional</small></td>
         </tr></tfoot>
       </table>
     </div>
@@ -63,12 +58,12 @@ const format = amount => money(amount,props.currency).replace(props.currency,'')
 
 <style scoped>
 .revenue{border-radius:12px;background:var(--surface);border:1px solid var(--border);min-width:0;overflow:hidden}
-header,h2,label,.service-label,.service-share{display:flex;align-items:center;gap:9px}
+header,h2,.service-label,.service-share{display:flex;align-items:center;gap:9px}
 header{padding:16px 20px;justify-content:space-between;flex-wrap:wrap}
 .revenue h2{margin:0;font-size:16px}
 h2 svg{color:var(--primary-ink)}
-label,small,footer,.service-share{font-size:12px;color:var(--text-muted)}
-header select{width:auto;font-weight:600;font-size:13px;padding:8px 12px}
+small,footer,.service-share{font-size:12px;color:var(--text-muted)}
+.service-code{font-size:12px;font-weight:650;color:var(--primary-ink);background:var(--primary-soft);padding:5px 10px;border-radius:6px}
 .service-scroll{overflow:auto}
 table{width:100%;font-size:13px;border-collapse:collapse;font-variant-numeric:tabular-nums}
 th,td{padding:14px 16px;text-align:end;white-space:nowrap;border-top:1px solid var(--border)}
@@ -89,13 +84,13 @@ footer{padding:14px 20px;line-height:1.5}
   table,tbody,tfoot{display:block}
   thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   tbody tr,tfoot tr{border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;padding:16px}
-  td,th:first-child{border:none;padding:0;text-align:start;white-space:normal;overflow-wrap:anywhere}
+  #app .service-scroll td,#app .service-scroll th:first-child{border:none;background:none;padding:0;text-align:start;white-space:normal;overflow-wrap:anywhere}
   tbody th,tfoot th,td:last-child{grid-column:1/-1}
   tbody th{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px}
   .service-share{margin:0}
   .service-share i{width:52px}
   td::before{display:block;content:attr(data-label);color:var(--text-muted);font-size:11px;font-weight:500}
-  td:last-child{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px;border-top:1px solid var(--border);padding-top:8px;font-size:16px}
+  #app .service-scroll td:last-child{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px;border-top:1px solid var(--border);padding-top:8px;font-size:16px}
   td:last-child::before{font-size:13px;font-weight:600;color:var(--text)}
   footer{padding:12px 16px}
 }

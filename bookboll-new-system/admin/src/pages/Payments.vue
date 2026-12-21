@@ -25,6 +25,7 @@ const PaymentReleaseChecks = defineAsyncComponent(() => import('../components/Pa
 const BookingDetailModal = defineAsyncComponent(() => import('../components/BookingDetailModal.vue'))
 import './payments.css'
 import './payment-bulk.css'
+import { reportCurrency } from '../lib/serviceAnalytics.js'
 import PaymentTotalsOverview from '../components/PaymentTotalsOverview.vue'
 import { paymentViewScope, paymentEntryId, readPaymentView, writePaymentView, paymentRegisterLocation } from '../lib/paymentViewHistory.js'
 import { supportSession } from '../lib/businessSupport.js'
@@ -110,11 +111,13 @@ function applyQuickView(key) {
   selectQuickView(filters, key, props.feeRegister)
 }
 let timer, requestId = 0, mounted = false, restoring = false, entryId = null
+const chartCurrency = ref('')
 function openAnalytics() {
-  const destination = paymentRegisterLocation(historyScope.value, '/dashboard', {
-    filters:JSON.parse(JSON.stringify(filters)), period:period.value, analyticsTab:'payments',
+  const target = {path:'/dashboard',query:{tab:'payments'}}
+  const {state} = paymentRegisterLocation(historyScope.value, router.resolve(target).fullPath, {
+    filters, period:period.value, analyticsTab:'payments', chartCurrency:chartCurrency.value,
   })
-  router.push({...destination,query:{tab:'payments'}})
+  router.push({...target,state})
 }
 const historyScope = computed(() => paymentViewScope(currentUser.value,supportSession()))
 const query = () => ({ ...queryFilters(filters), report_version:2, presentation:props.feeRegister ? 'fees' : platform.value ? 'receipts' : 'payments', sort:sort.value, sort_dir:sortDir.value })
@@ -142,6 +145,7 @@ async function load(refresh = false) {
     total.value = Number(data.payments?.total ?? rows.value.length)
     allocationTotal.value = Number(data.payments?.allocation_total ?? total.value)
     summary.value = ready.value ? data.summary || [] : []
+    chartCurrency.value = reportCurrency(summary.value,chartCurrency.value,filters.currency)
     reviewCount.value = ready.value ? data.review_count || 0 : 0
     feeSplitCount.value = ready.value ? data.fee_split_count || 0 : 0
     feeSplitStatuses.value = data.fee_split_statuses || {}
@@ -208,7 +212,7 @@ function applyDeepFilters(previous) {
 function rememberView() {
   if (!mounted || restoring || route.path !== registerPath.value) return
   entryId = writePaymentView(historyScope.value, route.fullPath, {
-    filters, period:period.value, sort:sort.value, sortDir:sortDir.value, perPage:perPage.value,
+    filters, period:period.value, chartCurrency:chartCurrency.value, sort:sort.value, sortDir:sortDir.value, perPage:perPage.value,
   }, window.history)
 }
 function enterView() {
@@ -225,6 +229,7 @@ function enterView() {
   restoreRegisterFilters(clean, props.feeRegister)
   Object.assign(filters,clean)
   period.value = saved?.period || 'all'
+  chartCurrency.value = saved?.chartCurrency || ''
   if (saved && period.value !== 'custom') [filters.from_date, filters.to_date] = periodDates(period.value)
   if (!saved) applyDeepFilters()
   perPage.value = [25,50,100].includes(saved?.perPage) ? saved.perPage : 25
@@ -235,7 +240,7 @@ function enterView() {
   restoring = false
   rememberView(); load()
 }
-watch([filters, period, sort, sortDir, perPage], rememberView, {deep:true})
+watch([filters, period, sort, sortDir, perPage, chartCurrency], rememberView, {deep:true})
 watch(() => route.query, (next, previous) => {
   if (!mounted || route.path !== registerPath.value) return
   if (paymentEntryId(window.history) !== entryId) { enterView(); return }
@@ -266,7 +271,7 @@ onBeforeUnmount(() => { mounted=false; ++requestId; reportAbort?.abort(); clearT
 
     <section class="pay-period" aria-label="Payment reporting period">
       <label>Reporting period<select v-model="period" @change="setPeriod"><option value="all">All time</option><option value="today">Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="month">This month</option><option value="last_month">Last month</option><option value="year">This year</option><option value="last_year">Last year</option><option value="custom">Custom dates</option></select></label>
-      <div class="pay-filter"><span>Currency</span><MultiSelect v-model="filters.currency" :options="currencies" placeholder="All currencies" /></div>
+      <div class="pay-filter"><span>Currencies to include</span><MultiSelect v-model="filters.currency" :options="currencies" placeholder="All currencies" /></div>
       <template v-if="period === 'custom'"><label>From<input v-model="filters.from_date" type="date" /></label><label>To<input v-model="filters.to_date" type="date" :min="filters.from_date || undefined" /></label></template>
 
     </section>

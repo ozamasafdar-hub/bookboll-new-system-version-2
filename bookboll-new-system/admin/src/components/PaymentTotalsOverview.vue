@@ -1,128 +1,222 @@
 <script setup>
-import { computed } from 'vue'
-import { Banknote, Landmark, ReceiptText, Wallet, ChartNoAxesCombined, ArrowUpRight } from 'lucide-vue-next'
+import { computed, ref, useId, watch } from 'vue'
+import { ArrowUpRight, Banknote, ChartNoAxesCombined, ChevronDown, Landmark, ReceiptText, Wallet } from 'lucide-vue-next'
 import InfoTip from './InfoTip.vue'
 import { money } from '../lib/paymentReport.js'
+import { orderedCurrencies, revenueFigures } from '../lib/serviceAnalytics.js'
 
-const props = defineProps({ platform:Boolean, summary:{ type:Array, required:true }, loading:Boolean, available:Boolean, analyticsLink:Boolean })
-defineEmits(['analytics'])
-const rows = computed(() => props.available && !props.loading ? props.summary.map(row => {
-  const recordedNet = props.platform ? row.sales_net_revenue : row.provider_sales_net_revenue
-  const currentNet = props.platform ? row.current_sales_net : row.current_provider_sales_net
-  const historical = Number(row.system_fees || 0)
-  return { ...row, recordedNet, historical,
-    currentFees: row.commission_fees ?? (row.platform_fees == null ? null : row.platform_fees - historical),
-    currentNet: currentNet ?? (recordedNet == null ? null : Number(recordedNet) + historical),
-  }
-}) : [])
-const taxed = computed(() => rows.value.filter(row => row.provider_tax_collected != null))
-const history = computed(() => rows.value.filter(row => row.historical))
-const state = computed(() => props.loading ? 'Updating totals…' : !props.available ? 'Totals unavailable.' : !rows.value.length ? 'No payments match these filters.' : '')
+const props = defineProps({
+  platform:Boolean, summary:{ type:Array, required:true }, loading:Boolean, available:Boolean,
+  analyticsLink:Boolean, currency:String,
+})
+defineEmits(['analytics','update:currency'])
+const id = useId()
+const expanded = ref('')
+const state = computed(() => props.loading ? 'Updating totals…' : !props.available ? 'Totals unavailable.'
+  : !props.summary.length ? 'No payments match these filters.' : '')
+const rows = computed(() => state.value ? [] : orderedCurrencies(props.summary).map(source => ({
+  ...revenueFigures(source,props.platform), currency:source.currency, source,
+  incomplete:props.platform ? source.bank_charges_incomplete : source.provider_bank_charges_incomplete,
+})))
+watch(rows, list => {
+  if (!list.some(row => row.currency === expanded.value)) expanded.value = ''
+})
+const selectable = computed(() => props.currency != null && rows.value.length > 1)
 const metrics = computed(() => [
-  { key:'collected_sales', title:'Total Sales', icon:Banknote, tone:'sales',
-    parts:[['booking_sales','Bookings'],['membership_sales','Memberships'],['event_sales','Events',true],['other_sales','Other sales',true]],
-    tip:'Customer payments collected in the selected period, after recorded refunds. Each payment counts once. Unpaid balances are excluded.' },
-  { key:'currentFees', title:'Bookboll Fees', icon:ReceiptText, tone:'fees',
-    parts:[['currentFees','Platform fees']],
+  { key:'sales', title:'Sales', icon:Banknote,
+    tip:'Payments collected after refunds. Each payment counts once. Unpaid balances are excluded.' },
+  { key:'fees', title:'Bookboll fees', icon:ReceiptText,
     tip:'Commissions on bookings, memberships and events. Customer credit is excluded.' },
-  { key:props.platform ? 'bank_charges' : 'provider_bank_charges', title:'Bank Charges', icon:Landmark, tone:'bank',
-    parts:[[props.platform?'gateway_fees':'provider_gateway_fees','Payment gateway fees'],[props.platform?'cancellation_charges':'provider_cancellation_charges','Cancellation charges']],
-    tip:'Stripe online payment gateway fees '+(props.platform ? 'across the selected payments' : 'charged to your business')+', including recorded processing and conversion fees. Cancellation charges are the confirmed processing costs retained on fully refunded payments. Each cost is counted once in its recorded currency.' },
-  { key:'currentNet', title:props.platform ? 'Net revenue' : 'Your Revenue', icon:Wallet, tone:'revenue',
-    parts:[['collected_sales','Sales'],['currentFees','Bookboll fees',false,true],['event_host_credits','Host booking credit',true,true],[props.platform?'bank_charges':'provider_bank_charges','Bank charges',false,true]],
-    tip:'Total Sales minus Bookboll Fees, host booking credit and Bank Charges. '+(props.platform ? 'Net sales across the businesses in this view. Host credit belongs to the customer and cannot be withdrawn.' : 'Includes online and directly collected sales for your business.')+' Wallet payouts are tracked separately.' },
-].map(metric => ({ ...metric, rows: rankedRows(metric.key) })))
-function rankedRows(key) {
-  return [...rows.value].sort((a, b) => {
-    if ((a[key] == null) !== (b[key] == null)) return a[key] == null ? 1 : -1
-    return Number(b[key] ?? 0) - Number(a[key] ?? 0) || a.currency.localeCompare(b.currency)
-  })
-}
-function parts(row, metric) {
-  return metric.parts.filter(([key,,optional]) => !optional || Number(row[key])).map(([key,label,,deduct]) => ({
-    key,label,value:row[key] == null || (metric.tone === 'bank' && row[metric.key] == null) ? '—' : (deduct && Number(row[key]) ? '− ' : '') + money(row[key],row.currency).replaceAll('\u00a0',' '),
-  }))
-}
-function qualification(row, metric) {
-  const incomplete = props.platform ? row.bank_charges_incomplete : row.provider_bank_charges_incomplete
-  if (metric.tone === 'bank' && incomplete) return row[metric.key] == null ? 'Awaiting fee evidence' : 'Confirmed fees only'
-  if (metric.tone === 'revenue' && (incomplete || row.owned_unallocated > 0)) return 'Provisional'
-  if (metric.tone === 'fees' && row.owned_unallocated > 0) return 'Known fees only'
+  { key:'bank', title:'Bank charges', icon:Landmark,
+    tip:'Processing and conversion costs ' + (props.platform ? 'on these payments' : 'paid by your business') + ', including charges retained on fully refunded payments.' },
+  { key:'net', title:props.platform ? 'Net revenue' : 'Your revenue', icon:Wallet,
+    tip:'Sales less Bookboll fees, bank charges and any host credit. ' + (props.platform ? 'This covers all businesses in this view.' : 'This includes direct payments to your business.') + ' Payouts are tracked separately.' },
+])
+function note(row, key) {
+  if (key === 'bank' && row.bank == null) return 'Awaiting fee evidence'
+  if (key === 'bank' && row.incomplete) return 'Confirmed fees only'
+  if (key === 'fees' && row.source.owned_unallocated > 0 && row.fees != null) return 'Known fees only'
+  if (key === 'net' && row.provisional) return 'Provisional'
   return ''
+}
+function display(value, currency) {
+  // The row heading supplies the currency. Keep the original precision and sign.
+  return money(value,currency).replace(currency,'').replaceAll('\u00a0','').trim()
+}
+function detailGroups(row) {
+  const s = row.source
+  const groups = [
+    { title:'Sales after refunds', lines:[
+      ['Venue bookings',s.booking_sales], ['Memberships',s.membership_sales],
+      ['Events',s.event_sales], ...(Number(s.other_sales) ? [['Other sales',s.other_sales]] : []),
+    ] },
+    { title:'Deductions', lines:[
+      ['Bookboll fees',row.fees,note(row,'fees')],
+      ['Bank charges',row.bank,note(row,'bank')],
+      ['Payment gateway',row.bank == null ? null : props.platform ? s.gateway_fees : s.provider_gateway_fees,'',true],
+      ['Cancellation charges',row.bank == null ? null : props.platform ? s.cancellation_charges : s.provider_cancellation_charges,'',true],
+      ...(Number(row.host) ? [['Host booking credit',row.host]] : []),
+    ] },
+  ]
+  if (s.provider_tax_collected != null) groups.push({ title:'Provider tax included in sales', lines:[
+    ['Tax collected',s.provider_tax_collected], ['Tax refunded',s.provider_tax_returned], ['Net tax',s.provider_tax_net],
+  ] })
+  if (Number(s.system_fees)) groups.push({ title:'Historical offline fees · excluded above', lines:[
+    ['Offline fees',s.system_fees], ['Total fees with offline charges',s.platform_fees],
+    ['Revenue after offline charges',props.platform ? s.sales_net_revenue : s.provider_sales_net_revenue],
+  ] })
+  return groups
 }
 </script>
 
 <template>
-  <section class="pt-overview" aria-label="Payment analytics" :aria-busy="loading">
+  <section class="pt-overview" aria-label="Payment summary" :aria-busy="loading">
+    <header class="pt-heading">
+      <div>
+        <h2>Payment summary</h2>
+        <p v-if="!state">{{ selectable ? 'Choose a currency for charts and breakdowns. No conversion.' : 'Sales after refunds in the original payment currency.' }}</p>
+      </div>
+      <button v-if="analyticsLink" type="button" class="pt-analytics" @click="$emit('analytics')">
+        <ChartNoAxesCombined :size="16" aria-hidden="true"/> View analytics <ArrowUpRight :size="14" aria-hidden="true"/>
+      </button>
+    </header>
     <p v-if="state" class="pt-state" role="status">{{ state }}</p>
-    <div class="pt-metrics">
-      <article v-for="metric in metrics" :key="metric.key" class="pt-metric" :class="'pt-'+metric.tone">
-        <div class="pt-heading">
-          <span class="pt-icon"><component :is="metric.icon" :size="17" aria-hidden="true"/></span>
-          <h2>{{ metric.title }}</h2>
-          <InfoTip :label="'About '+metric.title" :text="metric.tip" :width="290"/>
-        </div>
-        <div v-for="row in metric.rows" :key="row.currency" class="pt-currency"><div class="pt-amount">
-          <strong>{{ row[metric.key] == null ? row.currency+' · —' : money(row[metric.key],row.currency).replaceAll('\u00a0',' ') }}</strong>
-          <small v-if="qualification(row,metric)">{{ qualification(row,metric) }}</small>
-        </div><dl class="pt-breakdown"><div v-for="part in parts(row,metric)" :key="part.key"><dt>{{part.label}}</dt><dd>{{part.value}}</dd></div></dl></div>
-        <strong v-if="!rows.length" class="pt-empty">—</strong>
-        <button v-if="analyticsLink && ['sales','revenue'].includes(metric.tone)" type="button" class="pt-analytics" @click="$emit('analytics')"><ChartNoAxesCombined :size="15"/> View payment analytics <ArrowUpRight :size="14"/></button>
-      </article>
-    </div>
-    <details v-if="taxed.length" class="pt-history pt-tax">
-      <summary><ReceiptText :size="16" aria-hidden="true" /> Provider tax by currency</summary>
-      <p>Included in sales. Refunds reduce tax on the original payment.</p>
-      <dl v-for="row in taxed" :key="row.currency" class="pt-breakdown">
-        <div><dt>Tax collected</dt><dd>{{money(row.provider_tax_collected,row.currency)}}</dd></div>
-        <div><dt>Tax refunded</dt><dd>{{money(row.provider_tax_returned,row.currency)}}</dd></div>
-        <div><dt>Net tax</dt><dd>{{money(row.provider_tax_net,row.currency)}}</dd></div>
-      </dl>
-    </details>
-    <details v-if="history.length" class="pt-history">
-      <summary>Historical offline fees · excluded above</summary>
-      <p>These charges are included in the original records and exports.</p>
-      <dl v-for="row in history" :key="row.currency" class="pt-breakdown">
-        <div><dt>Offline fees</dt><dd>{{money(row.historical,row.currency)}}</dd></div>
-        <div><dt>Total fees with offline charges</dt><dd>{{money(row.platform_fees,row.currency)}}</dd></div>
-        <div><dt>Revenue after offline charges</dt><dd>{{row.recordedNet == null ? '—' : money(row.recordedNet,row.currency)}}</dd></div>
-      </dl>
-    </details>
+    <table v-else class="pt-table" aria-label="Payment totals by currency">
+      <thead><tr>
+        <th scope="col">Currency</th>
+        <th v-for="metric in metrics" :key="metric.key" scope="col" :class="'pt-'+metric.key">
+          <span class="pt-label"><component :is="metric.icon" :size="16" aria-hidden="true"/>
+            {{ metric.title }}
+            <InfoTip :label="'About '+metric.title" :text="metric.tip" :width="285"/>
+          </span>
+        </th>
+        <th scope="col" class="pt-action" aria-label="Breakdown"></th>
+      </tr></thead>
+      <tbody v-for="row in rows" :key="row.currency">
+        <tr class="pt-row" :class="{ 'pt-current':selectable && currency === row.currency }">
+          <th scope="row">
+            <label v-if="selectable" class="pt-choice">
+              <input type="radio" :name="id" :checked="currency === row.currency" :aria-label="'Show charts in '+row.currency"
+                @change="$emit('update:currency',row.currency)" />
+              {{ row.currency }}
+            </label>
+            <span v-else>{{ row.currency }}</span>
+          </th>
+          <td v-for="metric in metrics" :key="metric.key" :class="['pt-'+metric.key,{'pt-negative':row[metric.key]<0}]">
+            <bdi>{{ display(row[metric.key],row.currency) }}</bdi>
+            <small v-if="note(row,metric.key)">{{ note(row,metric.key) }}</small>
+          </td>
+          <td class="pt-action">
+            <button type="button" :aria-expanded="expanded === row.currency" :aria-controls="id+'-'+row.currency"
+              :aria-label="row.currency+' breakdown'" @click="expanded = expanded === row.currency ? '' : row.currency">
+              <ChevronDown :size="16" aria-hidden="true"/>
+            </button>
+          </td>
+        </tr>
+        <tr v-show="expanded === row.currency" :id="id+'-'+row.currency" class="pt-extra">
+          <td colspan="6">
+            <div class="pt-groups">
+              <section v-for="group in detailGroups(row)" :key="group.title">
+                <h3>{{ group.title }}</h3>
+                <dl>
+                  <div v-for="[title,amount,hint,part] in group.lines" :key="title" :class="{'pt-part':part}">
+                    <dt>{{ title }}<small v-if="hint">{{ hint }}</small></dt><dd><bdi>{{ display(amount,row.currency) }}</bdi></dd>
+                  </div>
+                </dl>
+              </section>
+            </div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
   </section>
 </template>
 
 <style scoped>
-.pt-tax svg{vertical-align:middle;margin-inline:4px;color:var(--primary)}
-.pt-history {margin-top:10px;border:1px solid var(--border);background:var(--surface);border-radius:10px;padding:0 14px;color:var(--text);font-size:13px}
-.pt-history summary {cursor:pointer;padding:13px 0;font-weight:600}
-.pt-history p {margin:0;color:var(--text-secondary)}
-.pt-history dl {padding-bottom:12px;max-width:34rem}
-.pt-overview { container-type:inline-size; min-width:0; }
-.pt-state { margin:0 0 10px; font-size:13px; }
-.pt-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
-.pt-metric { min-width:0; display:flex; flex-direction:column; padding:16px; border:1px solid var(--border); background:var(--surface); border-radius:12px; }
-.pt-heading { display:flex; gap:8px; align-items:center; margin-bottom:14px; }
-.pt-heading h2 { margin:0; font-size:14px; line-height:1.25; font-weight:650; color:var(--text); }
-.pt-heading :deep(.infotip) { margin-inline-start:auto; min-width:24px; min-height:28px; }
-.pt-icon { flex:none; display:grid; place-items:center; width:30px; height:30px; border-radius:8px; background:var(--info-bg); color:var(--info-ink); }
-.pt-fees .pt-icon { background:var(--purple-bg); color:var(--purple-ink); }
-.pt-bank .pt-icon { background:var(--warning-bg); color:var(--warning-ink); }
-.pt-revenue { border-color:var(--positive-border); background:var(--surface); }
-.pt-revenue .pt-icon { background:var(--positive-bg); color:var(--positive-ink); }
-.pt-amount { display:grid; gap:3px; padding-block:5px; }
-.pt-currency + .pt-currency { border-top:1px solid var(--border); padding-top:14px; margin-top:12px; }
-.pt-breakdown { border-top:1px solid var(--border); margin:12px 0 6px; padding-top:10px; display:grid; gap:9px; }
-.pt-breakdown>div { display:flex; justify-content:space-between; align-items:baseline; gap:8px; font-size:12px; line-height:1.4; }
-.pt-breakdown dt { color:var(--text-secondary); }
-.pt-breakdown dd { margin:0; font-weight:600; font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap; }
-.pt-analytics { display:flex; align-items:center; justify-content:space-between; gap:7px; width:100%; margin-top:auto; padding:14px 0 0; border:0; background:none; color:var(--info-ink); font:inherit; font-size:12px; font-weight:600; text-align:left; cursor:pointer; }
-.pt-analytics svg { flex-shrink:0; }
-.pt-analytics:hover { text-decoration:underline; }
-.pt-analytics:focus-visible { outline:2px solid var(--primary); outline-offset:4px; border-radius:3px; }
-.pt-amount strong,.pt-empty { font-size:clamp(16px,1.9cqi,25px); line-height:1.22; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
-.pt-amount small { font-size:12px; color:var(--text-secondary); }
-@container(max-width:850px) { .pt-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-@container(max-width:480px) { .pt-metrics { gap:8px; } .pt-metric { padding:11px; } .pt-heading { gap:4px; margin-bottom:7px; } .pt-heading h2 { font-size:13px; } .pt-icon { display:none; } }
-@container(max-width:480px) { .pt-breakdown>div { flex-direction:column; gap:2px; } .pt-analytics>svg:first-child { display:none; } }
-@container(max-width:300px) { .pt-metrics { grid-template-columns:1fr; } }
+.pt-overview { container-type:inline-size; min-width:0; background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:12px; overflow:hidden }
+.pt-heading,.pt-label,.pt-analytics,.pt-choice { display:flex; align-items:center; gap:6px }
+.pt-heading { padding:16px 20px; justify-content:space-between; flex-wrap:wrap; gap:10px }
+.pt-heading h2 { margin:0; font-size:16px; font-weight:650 }
+.pt-heading p,.pt-state { margin:4px 0 0; font-size:12px; line-height:1.5; color:var(--text-muted) }
+.pt-state { margin:0; padding:18px; text-align:center; border-top:1px solid var(--border) }
+.pt-overview button { cursor:pointer; border:0; background:transparent; color:var(--primary-ink); font:inherit; font-size:13px; font-weight:600; border-radius:8px }
+.pt-overview button:focus-visible,.pt-choice:has(:focus-visible) { outline:2px solid var(--primary); outline-offset:1px }
+.pt-overview .pt-analytics { padding:9px 11px; background:var(--primary-soft) }
+.pt-analytics:hover { text-decoration:underline }
+.pt-table { width:100%; border-collapse:collapse; font-size:14px; line-height:1.35; font-variant-numeric:tabular-nums }
+.pt-table th,.pt-table td { border-top:1px solid var(--border); border-bottom:0; text-align:end; vertical-align:middle; font-weight:550 }
+#app .pt-table :is(th,td) { padding:8px 12px }
+#app .pt-table tbody th { background:transparent; font-size:14px; color:var(--text) }
+#app .pt-table th:first-child { text-align:start; padding-inline-start:20px; font-weight:650 }
+#app .pt-table thead th { font-size:12px; color:var(--text-muted); background:var(--bg-subtle); padding-block:7px; font-weight:600 }
+.pt-label { justify-content:flex-end; white-space:nowrap }
+.pt-label :deep(.infotip) { min-height:24px; min-width:20px }
+.pt-sales svg { color:var(--info-ink) }
+.pt-fees svg { color:var(--purple-ink) }
+.pt-bank svg { color:var(--warning-ink) }
+.pt-net svg,.pt-table td.pt-net { color:var(--positive-ink) }
+.pt-table td.pt-sales,.pt-table td.pt-net { font-size:clamp(14px,1.55cqi,18px); font-weight:650 }
+.pt-table td.pt-negative { color:var(--danger-ink) }
+.pt-table small { display:block; margin-top:2px; font-size:11px; font-weight:500; color:var(--text-muted) }
+#app .pt-table .pt-row.pt-current { background:color-mix(in srgb,var(--primary-soft) 65%,var(--surface)) }
+#app .pt-table .pt-current th { color:var(--primary-ink); box-shadow:inset 3px 0 var(--primary) }
+.pt-choice { cursor:pointer; min-height:34px; width:max-content; gap:9px; border-radius:4px }
+.pt-choice input { margin:0; width:16px; height:16px; accent-color:var(--primary); cursor:pointer }
+.pt-choice:hover { color:var(--primary-ink) }
+#app .pt-table .pt-action { width:46px; padding:6px 12px 6px 0 }
+.pt-action button { display:grid; place-items:center; width:36px; height:36px; color:var(--text-muted) }
+.pt-action button:hover,.pt-action button[aria-expanded=true] { background:var(--primary-soft); color:var(--primary-ink) }
+.pt-action button[aria-expanded=true] svg { transform:rotate(180deg) }
+#app .pt-extra td { text-align:start; padding:18px 20px; background:var(--bg-subtle) }
+.pt-groups { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:20px 32px }
+.pt-groups h3 { margin:0 0 8px; font-size:13px; font-weight:650 }
+.pt-groups dl,.pt-groups dd { margin:0 }
+.pt-groups dl>div { display:flex; justify-content:space-between; gap:8px; padding-block:3px; font-size:12px }
+.pt-groups dt { color:var(--text-secondary); font-weight:450 }
+.pt-groups dd { text-align:end; font-weight:600 }
+.pt-groups .pt-part { padding-inline-start:12px; border-inline-start:2px solid var(--border); color:var(--text-muted) }
+.pt-part dd { font-weight:450 }
+@container(max-width:830px) {
+  .pt-label>svg { display:none }
+  #app .pt-table :is(th,td) { padding-inline:7px }
+  #app .pt-table th:first-child { padding-inline-start:14px }
+  .pt-heading,#app .pt-extra td { padding:14px }
+}
+@container(max-width:660px) {
+  .pt-bank,.pt-fees { display:none }
+  .pt-table { font-size:13px }
+  .pt-choice { min-height:36px; gap:5px }
+  #app .pt-table .pt-action { padding-inline:0 4px; width:40px }
+  .pt-overview .pt-analytics { padding:8px; font-size:12px }
+  .pt-heading { display:grid; grid-template-columns:1fr auto; gap:4px 8px }
+  .pt-heading>div { display:contents }
+  .pt-heading p { grid-column:1/-1; grid-row:2; margin:0 }
+}
+@container(max-width:460px) {
+  .pt-label { gap:2px }
+  .pt-table { --pt-action-width:36px }
+  .pt-table .pt-choice input { width:14px; height:14px }
+  #app .pt-table :is(th,td) { padding-inline:3px; overflow-wrap:anywhere }
+  #app .pt-table th:first-child { padding-inline-start:10px; width:21% }
+  .pt-table td.pt-sales,.pt-table td.pt-net { font-size:clamp(11px,3.55cqi,14px) }
+  #app .pt-table thead th,.pt-table small { font-size:11px }
+  #app .pt-table tbody th { font-size:12px }
+  #app .pt-table th:first-child { white-space:nowrap }
+  #app .pt-table .pt-action button { width:32px; margin-inline:auto; outline-offset:-2px }
+  .pt-label { white-space:normal; line-height:1.2 }
+  #app .pt-table .pt-action { width:var(--pt-action-width); padding-inline:0 }
+  #app .pt-extra td { padding:14px }
+  .pt-overview .pt-analytics svg:first-child { display:none }
+  .pt-heading h2 { font-size:15px }
+}
+@container(max-width:330px) {
+  .pt-heading { display:flex; padding:12px 10px }
+  .pt-heading p { order:1 }
+  #app .pt-table thead th:first-child { font-size:10px }
+  .pt-table { --pt-action-width:34px }
+  .pt-label { gap:0 }
+  .pt-label :deep(.infotip) { min-width:16px }
+  .pt-choice { gap:3px; font-size:11px }
+  #app .pt-table th:first-child { padding-inline-start:6px }
+}
 </style>
