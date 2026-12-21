@@ -20,7 +20,8 @@ const dashboardTheme = ref(readStored() || timeDefaultTheme())
 // Signup runs on the dashboard origin. Keep its appearance independent
 // of a staff account's preference and continue the choice across registration.
 const setupKey = 'bb_setup_theme'
-const inSetup = ref(false)
+// The first resolved route can be a direct dashboard load in a former setup tab.
+const inSetup = ref(null)
 export const setupTheme = ref('light')
 export const adminTheme = computed(() => inSetup.value ? setupTheme.value : dashboardTheme.value)
 

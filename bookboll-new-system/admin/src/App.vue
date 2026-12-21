@@ -81,7 +81,8 @@ const area = computed(() => route.meta?.area || 'customer')
 // Apply the dashboard palette only while its shell is active.
 watch([area, () => route.path], ([a, path]) => {
   if (typeof document === 'undefined') return
-  setSetupMode(path === '/get-started' || path === '/setup')
+  // The initial unmatched route must not discard a choice during a setup reload.
+  if (route.matched.length) setSetupMode(path === '/get-started' || path === '/setup')
   document.documentElement.classList.toggle('adm-shell', a === 'admin' || path === '/get-started')
 }, { immediate: true })
 
