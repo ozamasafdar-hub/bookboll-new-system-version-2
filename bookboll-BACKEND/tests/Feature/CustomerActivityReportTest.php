@@ -85,9 +85,10 @@ it('counts people across product histories and excludes failed joins, blocks, an
 
     $activity = serviceMix($this);
     expect($activity['customers'])->toBe(1)
-        ->and($activity['customer_activity'])->toEqual(['venue_bookers'=>1, 'event_joiners'=>2,
+        ->and($activity['customer_activity'])->toEqual(['venue_bookers'=>1, 'event_joiners'=>2, 'unlinked_event_places'=>1,
             'membership_customers'=>2, 'unique_customers'=>3, 'multi_service_customers'=>1])
         ->and(serviceMix($this, ['customer_id'=>$other->id])['customer_activity']['unique_customers'])->toBe(1)
+        ->and(serviceMix($this, ['customer_id'=>$other->id])['customer_activity']['unlinked_event_places'])->toBeNull()
         ->and(serviceMix($this, ['with_directory_count'=>0]))->not->toHaveKey('customer_activity');
 });
 
@@ -100,11 +101,11 @@ it('filters reservation dates and creation dates across services and keeps booki
     mixJoin(User::factory()->create(), $otherVenue);
     $day = ['date_from'=>'2026-11-10', 'date_to'=>'2026-11-10', 'venue_id'=>[$this->venue->id]];
     $mix = serviceMix($this, $day)['customer_activity'];
-    expect($mix)->toEqual(['venue_bookers'=>1, 'event_joiners'=>1, 'membership_customers'=>1,
+    expect($mix)->toEqual(['venue_bookers'=>1, 'event_joiners'=>1, 'unlinked_event_places'=>0, 'membership_customers'=>1,
         'unique_customers'=>1, 'multi_service_customers'=>1])
         ->and(serviceMix($this, $day + ['date_basis'=>'created'])['customer_activity']['unique_customers'])->toBe(0)
         ->and(serviceMix($this, $day + ['status'=>['cancelled']])['customer_activity'])->toEqual(['venue_bookers'=>0,
-            'event_joiners'=>1, 'membership_customers'=>1, 'unique_customers'=>1, 'multi_service_customers'=>1])
+            'event_joiners'=>1, 'unlinked_event_places'=>0, 'membership_customers'=>1, 'unique_customers'=>1, 'multi_service_customers'=>1])
         ->and(serviceMix($this, ['venue_id'=>[$otherVenue->id]])['customer_activity']['membership_customers'])->toBe(0);
     $this->travelBack();
 });
@@ -130,9 +131,9 @@ it('applies venue, listing and program pins to customers and excludes hidden ser
     mixJoin(User::factory()->create(), Venue::create(['name'=>'Hidden venue']), 'accepted', ['listing_id'=>$listing->id]);
     $this->actingAs($manager->fresh());
     expect(serviceMix($this)['customer_activity'])->toEqual(['venue_bookers'=>1, 'membership_customers'=>1,
-        'event_joiners'=>null, 'unique_customers'=>1, 'multi_service_customers'=>1]);
+        'event_joiners'=>null, 'unlinked_event_places'=>null, 'unique_customers'=>1, 'multi_service_customers'=>1]);
     $manager->forceFill(['custom_permissions'=>['grant'=>[Capabilities::VIEW_EVENTS], 'revoke'=>[Capabilities::VIEW_SUBSCRIPTIONS]]])->saveQuietly();
     $this->actingAs($manager->fresh());
     expect(serviceMix($this)['customer_activity'])->toEqual(['venue_bookers'=>1, 'membership_customers'=>null,
-        'event_joiners'=>1, 'unique_customers'=>2, 'multi_service_customers'=>0]);
+        'event_joiners'=>1, 'unlinked_event_places'=>0, 'unique_customers'=>2, 'multi_service_customers'=>0]);
 });

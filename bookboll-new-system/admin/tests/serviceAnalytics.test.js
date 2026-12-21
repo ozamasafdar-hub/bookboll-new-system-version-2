@@ -23,6 +23,8 @@ test('customers count once overall while restricted services have no count or ba
   assert.match(html,/Membership customers.*40%/)
   assert.doesNotMatch(html,/Event joiners/)
   data.customer_activity.event_joiners=0
+  data.customer_activity.unlinked_event_places=1
+  assert.match(await render('CustomerServices',{data}),/1 confirmed event place has no linked account/)
   assert.match(await render('CustomerServices',{data}),/Event joiners.*0<\/strong>/)
 })
 test('cancellation rate uses reservations only and actors use cancellations as denominator',async()=>{

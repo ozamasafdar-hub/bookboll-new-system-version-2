@@ -34,7 +34,7 @@ const feeTypes = computed(() => (props.analytics.fee_types || [])
         <thead><tr><th>Currency</th><th>Earned fees</th><th>Pending fees</th><th>Refunded fees</th><th>Transactions</th></tr></thead>
         <tbody><tr v-for="row in currencies" :key="row.currency" :class="{selected:row.currency === currency}">
           <th scope="row"><label><input type="radio" name="fee-breakdown-currency" :checked="row.currency === currency" :aria-label="'Show breakdown for ' + row.currency" @change="$emit('update:currency',row.currency)" />{{ row.currency }}</label></th>
-          <td class="earned">{{ money(row.earned_fees,row.currency) }}</td><td>{{ money(row.pending_fees,row.currency) }}</td><td>{{ money(row.refunded,row.currency) }}</td><td>{{ row.fee_records.toLocaleString() }}</td>
+          <td class="earned" data-label="Earned">{{ money(row.earned_fees,row.currency) }}</td><td data-label="Pending">{{ money(row.pending_fees,row.currency) }}</td><td data-label="Refunded">{{ money(row.refunded,row.currency) }}</td><td data-label="Transactions">{{ row.fee_records.toLocaleString() }}</td>
         </tr></tbody>
       </table></div>
     </section>
@@ -48,7 +48,7 @@ const feeTypes = computed(() => (props.analytics.fee_types || [])
       <div class="fee-scroll"><table>
         <thead><tr><th>Fee type</th><th>Earned fees</th><th>Pending fees</th><th>Refunded fees</th><th>Transactions</th></tr></thead>
         <tbody><tr v-for="item in feeTypes" :key="item.label"><th scope="row">{{ item.label }}</th>
-          <td class="earned">{{ money(item.totals.earned_fees,currency) }}</td><td>{{ money(item.totals.pending_fees,currency) }}</td><td>{{ money(item.totals.refunded,currency) }}</td><td>{{ item.totals.fee_records.toLocaleString() }}</td>
+          <td class="earned" data-label="Earned">{{ money(item.totals.earned_fees,currency) }}</td><td data-label="Pending">{{ money(item.totals.pending_fees,currency) }}</td><td data-label="Refunded">{{ money(item.totals.refunded,currency) }}</td><td data-label="Transactions">{{ item.totals.fee_records.toLocaleString() }}</td>
         </tr></tbody>
       </table></div>
     </section>
@@ -65,4 +65,15 @@ const feeTypes = computed(() => (props.analytics.fee_types || [])
 .fee-panel label{display:inline-flex;align-items:center;gap:9px;cursor:pointer}.fee-panel input{accent-color:var(--primary);margin:0}
 .fee-chart{padding:0 16px 12px}.fee-panel .fee-note{padding:0 20px 12px}.fee-empty{padding:28px;text-align:center}.fee-empty button{margin-top:12px}
 @media(max-width:700px){.fee-panel td,.fee-panel th{padding:10px 12px}.fee-panel header{padding:14px 12px}.fee-chart{padding:0 4px 8px}}
+@media(max-width:700px){
+ .fee-panel table,.fee-panel tbody{display:block}
+ .fee-panel thead{position:absolute;clip-path:inset(50%);overflow:hidden;width:1px;height:1px}
+ .fee-panel tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--border);padding:12px 16px;gap:10px 16px}
+ .fee-panel tbody th,.fee-panel tbody td{padding:0;text-align:start;border:0;white-space:normal;overflow-wrap:anywhere;color:var(--text)}
+ .fee-panel tbody th{grid-column:1/-1}
+ .fee-panel tbody th label{cursor:pointer;width:100%;min-height:32px}
+ .fee-panel tbody .selected{box-shadow:inset 3px 0 var(--primary)}
+ .fee-panel tbody .selected th{box-shadow:none}
+ .fee-panel tbody td::before{content:attr(data-label);display:block;font-size:11px;font-weight:500;color:var(--text-muted)}
+}
 </style>

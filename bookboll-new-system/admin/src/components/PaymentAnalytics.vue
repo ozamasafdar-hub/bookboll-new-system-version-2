@@ -43,6 +43,8 @@ const chartCurrencies = computed(() => summary.value.map(row => row.currency))
 const choices = computed(() => {
   const list = filterChoices(filters, options.value, platform.value, props.feeRegister)
   for (const key of ['fee_kind','allocation_type','method']) list[key] = currentFeeOptions(list[key])
+  const names = {booking_platform_fee:'Booking commission',membership_platform_fee:'Membership commission',online_collection_fee:'Online collection fee',event_fee:'Event fee'}
+  list.fee_kind = list.fee_kind.map(type => ({ ...type, label:names[type.value] || type.label }))
   return list
 })
 const canReset = computed(() => !!(filters.from_date || filters.to_date || appliedCriteria(filters, choices.value).length))

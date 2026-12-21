@@ -13,6 +13,7 @@ final class CustomerActivityReport
     public function summarize(User $actor, Builder $bookings, array $filters): array
     {
         $sources = [];
+        $unlinkedPlaces = null;
         $booking = $actor->hasCapability(Capabilities::VIEW_BOOKINGS);
         $membership = $actor->hasCapability(Capabilities::VIEW_SUBSCRIPTIONS);
         $event = $actor->hasCapability(Capabilities::VIEW_EVENTS);
@@ -59,16 +60,21 @@ final class CustomerActivityReport
             $this->locations($games, $filters, 'location_id');
             $joins = DB::table('game_join_requests as j')
                 ->joinSub($games->select(['id', 'game_date']), 'g', 'g.id', '=', 'j.game_id')
-                ->join('users', 'users.uuid', '=', 'j.joiner_customer_id')
+                ->leftJoin('users', 'users.uuid', '=', 'j.joiner_customer_id')
                 ->where('j.status', 'accepted')
                 ->selectRaw("users.id as user_id, 'event' as product");
             $this->period($joins, $filters, 'g.game_date', 'j.created_at');
+            // A reserved seat can be valid even when no customer account is linked.
+            if (!$filters['customer_id']) {
+                $unlinkedPlaces = (clone $joins)->where(fn ($q) => $q
+                    ->whereNull('users.id')->orWhere('users.email', 'walkin@bookboll.local'))->count();
+            }
             $sources[] = $joins;
         }
 
         $union = array_shift($sources);
         if (!$union) {
-            return array_fill_keys(['venue_bookers', 'membership_customers', 'event_joiners', 'unique_customers', 'multi_service_customers'], null);
+            return array_fill_keys(['venue_bookers', 'membership_customers', 'event_joiners', 'unique_customers', 'multi_service_customers', 'unlinked_event_places'], null);
         }
         foreach ($sources as $source) {
             $union->unionAll($source);
@@ -84,6 +90,7 @@ final class CustomerActivityReport
                 COUNT(*) as customers, SUM(booked + enrolled + joined_event > 1) as multiple')->first();
 
         return [
+            'unlinked_event_places' => $unlinkedPlaces,
             'venue_bookers' => $booking ? (int) $counts->bookings : null,
             'membership_customers' => $membership ? (int) $counts->memberships : null,
             'event_joiners' => $event ? (int) $counts->events : null,

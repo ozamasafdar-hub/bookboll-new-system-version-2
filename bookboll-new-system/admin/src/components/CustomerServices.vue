@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { CalendarDays, IdCard, Trophy, UsersRound, Layers } from 'lucide-vue-next'
+import InfoTip from './InfoTip.vue'
 import { services, share } from '../lib/serviceAnalytics.js'
 import { activityCount } from '../lib/bookingActivity.js'
 
@@ -13,7 +14,7 @@ const groups = computed(() => services.filter(s => counts.value?.[s.customers] !
 <template>
   <section v-if="groups.length" class="service-people" aria-label="Customers by activity">
     <header>
-      <div class="people-heading"><UsersRound :size="19" aria-hidden="true" /><h2>Customers by activity</h2></div>
+      <div class="people-heading"><UsersRound :size="19" aria-hidden="true" /><h2>Customers by activity</h2><InfoTip label="About customer counts" text="Counts linked accounts with eligible venue bookings, activated memberships or accepted places at events. Cancelled events and anonymous guests are excluded." /></div>
       <span v-if="data.directory_customers != null">{{ activityCount(data.directory_customers) }} in directory · all time</span>
     </header>
     <div class="people-total">
@@ -30,7 +31,9 @@ const groups = computed(() => services.filter(s => counts.value?.[s.customers] !
         <div class="people-track" aria-hidden="true"><div :style="{width:(100*counts[g.customers]/(counts.unique_customers || 1))+'%'}" /></div>
       </div>
     </dl>
-    <p>Identified customers count once per service and once in the total.</p>
+    <p>Each customer counts once per service and once overall.
+      <span v-if="counts.unlinked_event_places">{{ activityCount(counts.unlinked_event_places) }} confirmed event {{ counts.unlinked_event_places === 1 ? 'place has' : 'places have' }} no linked account.</span>
+    </p>
   </section>
 </template>
 
