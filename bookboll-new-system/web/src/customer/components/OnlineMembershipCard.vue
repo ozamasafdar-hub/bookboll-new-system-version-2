@@ -1,4 +1,5 @@
 <script setup>
+import VenueDirections from './VenueDirections.vue'
 import ServiceTerms from './ServiceTerms.vue'
 import { membershipCancellation } from '../../lib/customerTerms.js'
 import { computed, ref } from 'vue'
@@ -120,6 +121,7 @@ const status = computed(() => {
       <router-link v-else-if="prepaid && member.can_repurchase && member.listing_visible !== false" :to="listing" class="personal-button primary">{{programmeDates(member)?'View programme':member.access_type==='session_pack'?'Buy another pack':member.access_type==='drop_in'?'Buy another visit':['course_pass','camp_pass'].includes(member.access_type)?'Enrol again':'Buy another pass'}}</router-link>
       <router-link v-else-if="member.listing_visible !== false" :to="listing" class="plan-link">View plan</router-link>
       <button v-if="!automatic && member.can_pause && canManage" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, member.status === 'active' ? 'pause' : 'resume')">{{ member.status === 'active' ? 'Pause' : 'Resume' }}</button>
+      <VenueDirections v-if="member.listing_visible !== false && ['active','upcoming','paused'].includes(member.status)" :url="member.directions_url" />
       <button v-if="canManage && member.can_cancel !== false && (!dated || member.payment_option==='monthly' && member.package_cancel==='period_end' && !paidTerm)" type="button" class="plan-link" :disabled="busy" @click="$emit('manage', member, 'cancel')">{{ trialing || (member.trial && !automatic) ? 'Cancel free trial' : dated ? 'Stop future instalments' : prepaid ? 'End pass early' : 'Cancel membership' }}</button>
     </footer>
     <label v-if="member.can_change_payment_card" class="credit-preference"><input type="checkbox" :checked="member.use_credit_for_renewals" :disabled="busy" @change="$emit('credit-preference',member,$event.target.checked)"/><span>Use my available credit for future payments<small>Your saved card pays the remainder. Changes apply to future invoices.</small></span></label>

@@ -306,6 +306,36 @@ it('links the wallet, payment, customer and member to the same storefront receip
         ->where('customer_id',$this->buyer->id)->exists())->toBeTrue();
 })->with(['marketplace','provider_site']);
 
+it('only shows venue directions from a valid pin on a visible membership for the matching storefront', function () {
+    $this->program->update(['listing_details' => ['promotion' => 'trial', 'trial_days' => 7]]);
+    $venue = $this->program->venue;
+    $venue->update(['maps_url' => 'https://example.test/legacy', 'latitude' => 0, 'longitude' => 37.5]);
+    $details = '/api/marketplace/programs/'.$this->program->uuid;
+    $account = '/api/marketplace/my-online-memberships';
+    $directions = 'https://www.google.com/maps/search/?api=1&query=0.0000000,37.5000000';
+    $brand = '?brand_owner='.$this->owner->id;
+    $this->getJson($details)->assertOk()->assertJsonPath('data.location.directions_url', $directions);
+    $quote = $this->actingAs($this->buyer)->getJson($details.'/billing-quote?start_trial=1')->assertOk()->json('data');
+    $this->postJson($details.'/trial', ['accepted_terms' => true, 'terms_fingerprint' => $quote['fingerprint']])->assertOk();
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.directions_url', $directions);
+    $this->getJson($account.'?brand_owner=another')->assertOk()->assertJsonCount(0, 'data.memberships');
+
+    $this->program->update(['show_on_marketplace' => false]);
+    $this->getJson($details)->assertNotFound();
+    $this->getJson($account)->assertOk()->assertJsonPath('data.memberships.0.listing_visible', false)
+        ->assertJsonPath('data.memberships.0.directions_url', null);
+    $this->getJson($account.$brand)->assertOk()->assertJsonPath('data.memberships.0.directions_url', $directions);
+    $venue->update(['longitude' => null]);
+    $this->getJson($details.$brand)->assertOk()->assertJsonPath('data.location.directions_url', null)->assertDontSee('example.test/legacy');
+    $this->getJson($account.$brand)->assertOk()->assertJsonPath('data.memberships.0.directions_url', null)->assertDontSee('example.test/legacy');
+});
+
+it('discards unusable historical membership venue coordinates', function () {
+    foreach ([[null, 35], [0, 0], [91, 5], [55, -181], ['invalid', 22]] as [$lat, $lng]) {
+        expect((new Venue(['latitude' => $lat, 'longitude' => $lng]))->directionsUrl())->toBeNull();
+    }
+});
+
 it('starts one trial across storefronts, allows cancellation and never collects funds for trial access', function () {
     $this->program->update(['listing_details'=>['promotion'=>'trial','trial_days'=>7,'pause_mode'=>'disabled']]);
     $trial = '/api/marketplace/programs/'.$this->program->uuid.'/trial';

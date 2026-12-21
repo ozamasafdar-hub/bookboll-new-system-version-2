@@ -27,6 +27,19 @@ test('an upfront camp and a flexibly cancelled academy show the access and payme
   assert.match(stopped,/Cancellation scheduled/);assert.match(stopped,/Cancellation takes effect on/);assert.doesNotMatch(stopped,/Next automatic payment|Stop future instalments/)
 })
 
+test('membership directions are available only for a current or upcoming pass with a public venue pin', async () => {
+  const directions_url = 'https://www.google.com/maps/search/?api=1&query=25.28,51.53'
+  for (const status of ['active', 'upcoming', 'paused']) {
+    const html = await card({ directions_url, status })
+    assert.match(html, /Get directions/)
+    assert.match(html, /query=25\.28,51\.53/)
+    assert.match(html, /rel="noopener noreferrer"/)
+  }
+  for (const overrides of [{}, { directions_url, status:'expired' }, { directions_url, listing_visible:false }, { directions_url:'https://example.invalid' }]) {
+    assert.doesNotMatch(await card(overrides), /Get directions/)
+  }
+})
+
 async function card(overrides) {
   const membership = { id: 8, title: 'Tennis academy', program: 'tennis', status: 'active', ...overrides }
   const app = createSSRApp(OnlineMembershipCard, { membership })

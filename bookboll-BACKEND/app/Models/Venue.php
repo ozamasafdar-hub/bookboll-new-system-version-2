@@ -163,6 +163,23 @@ class Venue extends Model
         $this->attributes['maps_url'] = $value;
     }
 
+    /** Never send a provider-supplied or legacy URL to a customer. */
+    public function directionsUrl(): ?string
+    {
+        $lat = $this->attributes['latitude'] ?? null;
+        $lng = $this->attributes['longitude'] ?? null;
+        if (! is_numeric($lat) || ! is_numeric($lng) || abs((float) $lat) > 90 || abs((float) $lng) > 180) {
+            return null;
+        }
+        $lat = round((float) $lat, 7);
+        $lng = round((float) $lng, 7);
+        if (! is_finite($lat) || ! is_finite($lng) || ($lat == 0.0 && $lng == 0.0)) {
+            return null;
+        }
+
+        return sprintf('https://www.google.com/maps/search/?api=1&query=%.7F,%.7F', $lat, $lng);
+    }
+
     public function schedules()
     {
         return $this->hasMany(Schedule::class)->whereNull('listing_id');

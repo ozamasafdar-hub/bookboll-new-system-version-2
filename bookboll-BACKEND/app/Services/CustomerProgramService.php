@@ -158,6 +158,7 @@ class CustomerProgramService
             'id'      => (string) $venue->id,
             'name'    => $venue->name ?? '',
             'address' => $venue->address ?? '',
+            'directions_url' => $venue->directionsUrl(),
             'timezone' => $venue->timezone_override ?: config('app.timezone'),
         ] : null;
 

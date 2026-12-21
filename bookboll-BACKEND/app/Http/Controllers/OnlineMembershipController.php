@@ -143,7 +143,10 @@ class OnlineMembershipController extends Controller
                     'package_ends_on' => \Carbon\CarbonImmutable::parse($member->ends_on)->addDay()->toDateString(), 'can_cancel' => false, 'can_pause' => false,
                 ] + $automatic;
             }
-            $rows[] = $automatic + [
+            $rows[] = [
+                'directions_url' => $visible && (int) $order->program_id === (int) $member->program_id
+                    ? $member->program->venue?->directionsUrl() : null,
+            ] + $automatic + [
                 'use_credit_for_renewals'=>(bool)($order->terms['use_credit_for_renewals']??false),
                 'id' => $member->id, 'program' => $member->program->uuid, 'title' => $order->title,
                 'plan' => $member->plan_name, 'plan_id' => $member->plan_id, 'billing_interval' => $member->billing_interval,
