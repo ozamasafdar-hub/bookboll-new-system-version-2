@@ -23,7 +23,7 @@ for (const node of parseJs(compiled, { sourceType: 'module' }).program.body.slic
   }
 }
 const component = new Function('imports', compiled)
-function venue(t) {
+function venue(t, guided = false) {
   const noop = () => {}
   const scope = vue.effectScope()
   t.after(() => scope.stop())
@@ -44,9 +44,57 @@ function venue(t) {
     '../lib/editorDialog.js': { useEditorDialog: () => noop },
     '../lib/formDrafts.js': { saveFormDraft: (key,data) => { if (!draftWorks) return false; drafts.push(JSON.parse(JSON.stringify(data))); return true }, loadFormDraft: () => null, clearFormDraft: noop },
   }, { get: (target,key) => target[key] || new Proxy({}, { get: () => noop }) })
-  const state = scope.run(() => component(imports).setup({open:false, editing:null}, { expose: noop, emit: (...args) => events.push(args) }))
+  const state = scope.run(() => component(imports).setup({open:false, editing:null, guided}, { expose: noop, emit: (...args) => events.push(args) }))
   return { state, writes, events, drafts, setWriter: fn => write = fn, failDraft: () => draftWorks = false }
 }
+
+test('venue price overrides keep the country default separate and save the selected currency', async t => {
+  const { state, writes } = venue(t)
+  state.countries.value = [{ id:'1', name:'Qatar', currency_code:'QAR', currency_symbol:'QR' }]
+  state.selectedCountryId.value = '1'
+  state.form.value.name = 'Indoor courts'
+  state.form.value.city_id = '2'
+  assert.equal(state.resolvedGeo.value.currency, 'QAR')
+  assert.ok(!state.currencyChoices.value.some(item => item.code === 'QAR'))
+  state.form.value.currency_override = 'USD'
+  assert.equal(state.resolvedGeo.value.defaultCurrency, 'QAR')
+  assert.equal(state.resolvedGeo.value.currency, 'USD')
+  assert.equal(state.resolvedGeo.value.currencySymbol, null)
+  await state.save()
+  assert.equal(writes[0].currency_override, 'USD')
+})
+
+test('guided venue maps wait for a usable city centre, pin or explicit request', t => {
+  const { state } = venue(t, true)
+  state.form.value.city_id = '2'
+  state.cities.value = [{ id:'2', name:'Doha' }]
+  assert.equal(state.showMap.value, false)
+  state.cities.value[0].latitude = '25.28'
+  state.cities.value[0].longitude = '51.53'
+  assert.deepEqual(state.cityCenter.value, [25.28, 51.53])
+  assert.equal(state.showMap.value, true)
+  state.cities.value = []
+  state.form.value.latitude = 0
+  state.form.value.longitude = 0
+  assert.equal(state.showMap.value, true)
+  state.form.value.latitude = state.form.value.longitude = null
+  state.mapRequested.value = true
+  assert.equal(state.showMap.value, true)
+  assert.equal(venue(t).state.showMap.value, true)
+})
+
+test('a blank venue name keeps the owner on the location form', async t => {
+  const { state, writes } = venue(t)
+  state.form.value.name = '   '
+  state.form.value.city_id = '1'
+  assert.equal(state.setupTitle.value, 'Add your venue location details')
+  await state.saveAndContinue()
+  assert.equal(state.tab.value, 'details')
+  assert.equal(state.triedSave.value, true)
+  assert.equal(writes.length, 0)
+  state.editingExisting.value = true
+  assert.equal(state.setupTitle.value, 'Edit your venue location details')
+})
 
 test('venue Continue moves through all steps without creating a record', async t => {
   const { state, writes, events } = venue(t)

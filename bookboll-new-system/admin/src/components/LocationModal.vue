@@ -24,6 +24,8 @@ import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import {
   fetchVenueDashboard, createVenue, updateVenue, applyVenueHoursToListings, resolveMapsLink, firstError,
 } from '../lib/venues.js'
+import SetupVenueScene from './SetupVenueScene.vue'
+import BrandMark from './BrandMark.vue'
 import SetupThemeToggle from './SetupThemeToggle.vue'
 import { apiFetch } from '../lib/api.js'
 import { fetchGeographyCountries, fetchGeographyCities } from '../lib/geography.js'
@@ -35,13 +37,13 @@ import { askConfirm } from '../lib/confirm.js'
 import WeeklyHours from './WeeklyHours.vue'
 import CreationSteps from './CreationSteps.vue'
 import { VENUE_STEPS, venueIssue } from '../lib/creationFlow.js'
-import { adminBrandVars } from '../lib/adminBrand.js'
+import { adminBrandVars, adminBrand, adminLogoSquareStyle } from '../lib/adminBrand.js'
 import { fmtRange12 } from '../lib/slots.js'
 import { useEditorDialog } from '../lib/editorDialog.js'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import {
-  X, MapPin, LocateFixed, Check, Clock, DollarSign, Building2,
+  X, Globe2, Banknote, Phone, Save, ArrowLeft, MapPin, LocateFixed, Check, Clock, DollarSign, Building2,
   Upload, Trash2, Star, TriangleAlert, Loader, Image as ImageIcon, Map as MapIcon, ChevronDown,
 } from 'lucide-vue-next'
 import { uploadImage } from '../lib/imageUpload.js'
@@ -99,6 +101,12 @@ const editorKeydown = useEditorDialog(computed(() => props.open), dialogEl)
 const venueDayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const venueStepIndex = computed(() => VENUE_STEPS.findIndex(step => step.id === tab.value))
 const venueStep = computed(() => VENUE_STEPS[venueStepIndex.value] || VENUE_STEPS[0])
+const setupTitle = computed(() => ({
+  details: editingExisting.value ? 'Edit your venue location details' : 'Add your venue location details',
+  map: 'Map & photos',
+  schedule: 'Opening hours',
+  review: 'Review your venue',
+}[tab.value]))
 const venueStepDescription = computed(() => ({ details: 'Start with the essentials. Required fields are marked with an asterisk.', map: 'Add directions and venue photos. These are optional and can be updated later.', schedule: 'Choose when this venue is open for bookings.', review: 'Check your venue before saving. You can return to any step to make changes.' }[tab.value]))
 const hasMapPin = computed(() => form.value.latitude != null && form.value.latitude !== '' && form.value.longitude != null && form.value.longitude !== '' && !coordsInvalid.value)
 async function goVenueStep(step) {
@@ -107,6 +115,7 @@ async function goVenueStep(step) {
   tab.value = step
   await nextTick()
   if (bodyEl.value) bodyEl.value.scrollTop = 0
+  if (props.guided) bodyEl.value?.querySelector('#venue-editor-title')?.focus({ preventScroll: true })
 }
 async function validateVenue() {
   const issue = venueIssue(form.value, coordsInvalid.value)
@@ -115,7 +124,7 @@ async function validateVenue() {
   errorMsg.value = issue.message
   tab.value = issue.step
   await nextTick()
-  const field = bodyEl.value?.querySelector('.input-invalid')
+  const field = bodyEl.value?.querySelector('.input-invalid:not(:disabled)')
   field?.scrollIntoView({ block: 'center' })
   field?.focus({ preventScroll: true })
   return false
@@ -142,7 +151,13 @@ const uploading = ref(false)
 const imgError = ref('')
 const fileInput = ref(null)     // the hidden <input type="file">
 const dropActive = ref(false)   // drag-and-drop hover state
-const triedSave = ref(false)   // failed save attempt → red-flag the missing required fields
+const triedSave = ref(false)
+watch(() => [form.value.name, form.value.city_id], () => {
+  if (triedSave.value && tab.value === 'details' && form.value.name?.trim() && form.value.city_id) {
+    triedSave.value = false
+    errorMsg.value = ''
+  }
+})
 // Apply-schedule-to-listings prompt (shown after a schedule change on a location
 // that has connected listings).
 const connectedListings = ref([])
@@ -187,8 +202,9 @@ const resolvedGeo = computed(() => {
   const country = countries.value.find(c => String(c.id) === String(city?.country_id || selectedCountryId.value))
   return {
     timezone: form.value.timezone_override || city?.timezone || country?.timezone || null,
+    defaultCurrency: country?.currency_code || null,
     currency: form.value.currency_override || country?.currency_code || null,
-    currencySymbol: country?.currency_symbol || null,
+    currencySymbol: form.value.currency_override ? null : country?.currency_symbol || null,
     countryName: country?.name || null,
     cityName: city?.name || null,
   }
@@ -331,8 +347,13 @@ function normalizeHoursFromApi(raw) {
   return Array.from({ length: 7 }, (_, i) => map.get(i) || { day_of_week: i, is_open: false, periods: [] })
 }
 
+const currencyChoices = computed(() => {
+  const code = resolvedGeo.value.defaultCurrency
+  return ISO_CURRENCIES.filter(item => item.code !== code || form.value.currency_override === item.code)
+})
 async function onCountryChange() {
   form.value.city_id = ''
+  mapRequested.value = false
   await ensureCities(selectedCountryId.value)
 }
 
@@ -354,6 +375,7 @@ watch(() => props.open, async (v) => {
   pinPlace.value = null
   typedAddress.value = false
   imgError.value = ''
+  mapRequested.value = false
   tab.value = props.initialStep==='schedule'?'schedule':'details'
   transferOpen.value=false
   feeSettingsOpen.value=false
@@ -404,7 +426,7 @@ watch(() => props.open, async (v) => {
   if (selectedCountryId.value) await ensureCities(selectedCountryId.value)
   registerDraftSaver(() => saveFormDraft(locationDraftKey(), locationDraftSnapshot()))
   await nextTick()
-  if (tab.value === 'map') initMap()
+  if (tab.value === 'map' && showMap.value) initMap()
   } catch (error) {
     loadFailed.value = true
     clearDirty()
@@ -437,19 +459,28 @@ async function offerLocationDraft() {
 
 // Center the view on the city without saving a pin for the provider.
 const typedAddress = ref(false)
+// Some installations have city names only. Offer pin controls immediately, but
+// don't take over the screen with a world map until the provider requests it.
+const mapRequested = ref(false)
+const cityCenter = computed(() => {
+  const city = cities.value.find(c => String(c.id) === String(form.value.city_id))
+  const lat = parseFloat(city?.latitude), lng = parseFloat(city?.longitude)
+  return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? [lat, lng] : null
+})
+const showMap = computed(() => !props.guided || mapRequested.value || hasMapPin.value || !!cityCenter.value)
 function centerVenueMap() {
   if (hasMapPin.value) {
     mapInst.setView([Number(form.value.latitude), Number(form.value.longitude)], 14)
     return
   }
-  const city = cities.value.find(c => c.id === String(form.value.city_id))
-  const lat = parseFloat(city?.latitude), lng = parseFloat(city?.longitude)
-  if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) mapInst.setView([lat, lng], 12)
+  if (cityCenter.value) mapInst.setView(cityCenter.value, 12)
   else mapInst.setView([20, 0], 2)
 }
-watch(tab, async (t) => {
-  if (t === 'map') { await nextTick(); if (mapInst) { mapInst.invalidateSize(); centerVenueMap() } else initMap() }
-})
+watch([tab, showMap], ([step, visible]) => {
+  if (step !== 'map' || !visible || !props.open) return
+  if (mapInst) { mapInst.invalidateSize(); centerVenueMap() }
+  else initMap()
+}, { flush:'post' })
 
 // ── Leaflet map picker ──
 const mapEl = ref(null)
@@ -469,6 +500,7 @@ function addMarker(lat, lng) {
   markerInst.on('dragend', () => { const p = markerInst.getLatLng(); setPoint(p.lat, p.lng, true) })
 }
 function setPoint(lat, lng, reverse = false) {
+  mapRequested.value = true
   markDirty()   // map clicks/drags fire no input event, so mark explicitly
   form.value.latitude = parseFloat(Number(lat).toFixed(7))
   form.value.longitude = parseFloat(Number(lng).toFixed(7))
@@ -822,23 +854,36 @@ async function applyScheduleToSelected() {
   <VenueTransfer v-if="open && transferOpen" :venue-id="editingId" :venue-name="form.name" :current-owner="ownerLabel" @close="transferOpen=false" @transferred="transferred"/>
   <BusinessFeeManagement v-if="open && feeSettingsOpen && isSuperAdmin" :venue="{ id: editingId, name: form.name }" @close="feeSettingsOpen=false" @saved="emit('fees-updated')" />
   <div v-if="open" class="bb-drawer-backdrop" :class="{'ps-venue':guided}" style="z-index:3200" @click.self="!guided && close()">
-    <div ref="dialogEl" class="bb-drawer creation-drawer" :style="adminBrandVars" role="dialog" aria-modal="true" aria-labelledby="venue-editor-title" @keydown="editorKeydown" @keydown.esc.stop="close" @input="markDirty" @change="markDirty">
+    <div ref="dialogEl" class="bb-drawer creation-drawer" :style="adminBrandVars" role="dialog" aria-modal="true" :aria-labelledby="guided && (loading || loadFailed) ? undefined : 'venue-editor-title'" :aria-label="guided && (loading || loadFailed) ? setupTitle : undefined" @keydown="editorKeydown" @keydown.esc.stop="close" @input="markDirty" @change="markDirty">
       <div class="bb-drawer-header">
-        <div>
+        <div v-if="guided" class="ps-mark">
+          <span :style="adminLogoSquareStyle"><img v-if="adminBrand.logo" :src="adminBrand.logo" alt="" /><BrandMark v-else /></span>
+          Bookboll <small>for Business</small>
+        </div>
+        <div v-else>
           <div id="venue-editor-title" class="bb-drawer-title">{{ editingExisting ? 'Edit venue' : 'Add a venue' }}</div>
-          <div v-if="!guided" class="bb-drawer-subtitle">Set up your venue, then add the listings customers can book.</div>
+          <div class="bb-drawer-subtitle">Set up your venue, then add the listings customers can book.</div>
         </div>
         <SetupThemeToggle v-if="guided" />
         <button class="bb-drawer-close" aria-label="Close venue editor" :disabled="saving" @click="close"><X :size="18" /></button>
       </div>
 
+      <div class="venue-sheet">
       <div v-if="loading" class="cf-loading" role="status">Loading venue settings…</div>
       <div v-else-if="loadFailed" class="cf-loading" role="alert">{{ errorMsg }} Your existing venue has not been changed.</div>
       <div v-show="!loading && !loadFailed" class="cf-workspace" :inert="saving || loading || loadFailed">
         <CreationSteps v-if="!guided" :steps="VENUE_STEPS" :active="tab" @select="goVenueStep" />
         <div ref="bodyEl" class="bb-drawer-body lm-body">
-          <div class="cf-context"><h2><component v-if="guided" :is="({details:Building2,map:MapPin,schedule:Clock,review:Check})[tab]" :size="19" aria-hidden="true"/>{{ venueStep.label }}</h2><p v-if="!guided">{{ venueStepDescription }}</p></div>
-          <div v-show="tab === 'details'" class="cf-form-card">
+          <div v-if="guided" class="venue-heading" :class="{ 'venue-intro': tab === 'details' }">
+            <SetupVenueScene v-if="tab === 'details'" />
+            <component v-else :is="({map:MapPin,schedule:Clock,review:Check})[tab]" class="venue-stage-icon" :size="23" aria-hidden="true"/>
+            <div>
+              <h1 id="venue-editor-title" tabindex="-1">{{ setupTitle }}</h1>
+              <p v-if="tab !== 'details' && tab !== 'review'">{{ form.name }}</p>
+            </div>
+          </div>
+          <div v-else class="cf-context"><h2>{{ venueStep.label }}</h2><p>{{ venueStepDescription }}</p></div>
+          <div v-show="tab === 'details'" class="cf-form-card venue-details">
           <!-- Facility ownership (admins only) -->
           <div v-if="isSuperAdmin || isCountryAdmin" class="form-group" style="margin-bottom:16px;">
             <label class="form-label">Operating business</label>
@@ -859,26 +904,36 @@ async function applyScheduleToSelected() {
           </div>
 
           <!-- Venue name -->
-          <div class="form-group">
+          <div class="form-group venue-wide">
             <label for="venue-name" class="form-label">Venue name <span style="color:var(--danger-ink)">*</span></label>
-            <input id="venue-name" v-model="form.name" :class="{ 'input-invalid': triedSave && !form.name }" placeholder="e.g. Marina Sports Complex" />
+            <div class="venue-input">
+              <Building2 v-if="guided" :size="18" aria-hidden="true" />
+              <input id="venue-name" v-model="form.name" maxlength="255" required :aria-invalid="triedSave && !form.name?.trim()" :class="{ 'input-invalid': triedSave && !form.name?.trim() }" placeholder="e.g. Marina Sports Complex" />
+            </div>
           </div>
 
           <!-- Country → City -->
-          <div class="form-row" style="margin-top:14px;">
+          <div class="form-row venue-wide" :style="!guided && {marginTop:'14px'}">
             <div class="form-group">
               <label for="venue-country" class="form-label">Country <span style="color:var(--danger-ink)">*</span></label>
-              <select id="venue-country" v-model="selectedCountryId" :class="{ 'input-invalid': triedSave && !form.city_id && !selectedCountryId }" @change="onCountryChange">
+              <div class="venue-input">
+              <Globe2 v-if="guided" :size="18" aria-hidden="true" />
+              <select id="venue-country" required :aria-invalid="triedSave && !selectedCountryId" v-model="selectedCountryId" :class="{ 'input-invalid': triedSave && !form.city_id && !selectedCountryId }" @change="onCountryChange">
                 <option value="">Select country</option>
                 <option v-for="co in countries" :key="co.id" :value="co.id">{{ co.name }}</option>
               </select>
+              </div>
             </div>
             <div class="form-group">
               <label for="venue-city" class="form-label">City <span style="color:var(--danger-ink)">*</span></label>
-              <select id="venue-city" v-model="form.city_id" :class="{ 'input-invalid': triedSave && !form.city_id }" :disabled="!selectedCountryId || !!loadingCities || !!cityError">
+              <div class="venue-input">
+              <MapPin v-if="guided" :size="18" aria-hidden="true" />
+              <select id="venue-city" required :aria-invalid="triedSave && !form.city_id" v-model="form.city_id" :class="{ 'input-invalid': triedSave && !form.city_id }" :disabled="!selectedCountryId || !!loadingCities || !!cityError">
                 <option value="">{{ loadingCities ? 'Loading cities…' : selectedCountryId ? 'Select city' : 'Select country first' }}</option>
                 <option v-for="c in citiesForCountry" :key="c.id" :value="c.id">{{ c.name }}</option>
               </select>
+              </div>
+              <span v-if="guided && selectedCountryId && !loadingCities && !cityError && !citiesForCountry.length" class="form-hint" role="status">No cities available in this country.</span>
               <span v-if="cityError" role="alert" class="form-hint">{{ cityError }} <button type="button" class="btn btn-ghost" @click="ensureCities(selectedCountryId)">Try again</button></span>
             </div>
           </div>
@@ -890,7 +945,18 @@ async function applyScheduleToSelected() {
           </p>
 
           <!-- Inherited geo preview -->
-          <div v-if="resolvedGeo.timezone || resolvedGeo.currency" class="geo-inherited-preview">
+          <div v-if="guided" class="form-group">
+            <label for="venue-currency" class="form-label">Venue currency</label>
+            <div class="venue-input">
+              <Banknote :size="18" aria-hidden="true" />
+              <select id="venue-currency" v-model="form.currency_override" :disabled="!selectedCountryId">
+                <option :value="null">{{ resolvedGeo.defaultCurrency ? resolvedGeo.defaultCurrency + ' (default)' : 'Country default' }}</option>
+                <option v-for="c in currencyChoices" :key="c.code" :value="c.code">{{ c.code }} — {{ c.name }}</option>
+              </select>
+            </div>
+            <span v-if="resolvedGeo.timezone" class="form-hint">{{ resolvedGeo.timezone }}</span>
+          </div>
+          <div v-else-if="resolvedGeo.timezone || resolvedGeo.currency" class="geo-inherited-preview">
             <div class="geo-inherited-title">{{ resolvedGeo.timezone ? 'Currency & time zone' : 'Venue currency' }}</div>
             <div class="geo-inherited-pills">
               <span v-if="resolvedGeo.timezone" class="geo-pill"><Clock :size="11" />{{ resolvedGeo.timezone }}</span>
@@ -906,8 +972,8 @@ async function applyScheduleToSelected() {
                 <div class="form-group">
                   <label for="venue-currency" class="form-label">Price currency</label>
                   <select id="venue-currency" v-model="form.currency_override">
-                    <option :value="null">{{ resolvedGeo.currency ? `${resolvedGeo.currency} — ${resolvedGeo.countryName || 'country'} default` : 'Country default' }}</option>
-                    <option v-for="c in ISO_CURRENCIES" :key="c.code" :value="c.code">{{ c.code }} — {{ c.name }}</option>
+                    <option :value="null">{{ resolvedGeo.defaultCurrency ? `${resolvedGeo.defaultCurrency} — ${resolvedGeo.countryName || 'country'} default` : 'Country default' }}</option>
+                    <option v-for="c in currencyChoices" :key="c.code" :value="c.code">{{ c.code }} — {{ c.name }}</option>
                   </select>
                   <div class="form-hint">All listing &amp; program prices at this venue use this currency.</div>
                 </div>
@@ -916,35 +982,41 @@ async function applyScheduleToSelected() {
           </div>
 
           <!-- Phone (address is derived from the map pin) -->
-          <div class="form-group" style="margin-top:14px;">
+          <div class="form-group" :style="!guided && {marginTop:'14px'}">
             <label for="venue-phone" class="form-label">Phone <span class="opt-tag">optional</span></label>
-            <input id="venue-phone" v-model="form.phone" type="tel" placeholder="Business contact number" />
+            <div class="venue-input">
+              <Phone v-if="guided" :size="17" aria-hidden="true" />
+              <input id="venue-phone" v-model="form.phone" type="tel" maxlength="40" placeholder="Business contact number" />
+            </div>
           </div>
 
           <!-- Description -->
-          <div class="form-group" style="margin-top:14px;">
+          <div class="form-group venue-wide" :style="!guided && {marginTop:'14px'}">
             <label for="venue-description" class="form-label">Description <span class="opt-tag">optional</span></label>
             <textarea id="venue-description" v-model="form.description" rows="3" placeholder="Describe the facility, parking, amenities…"></textarea>
           </div>
 
 
           </div>
-          <div v-show="tab === 'map'" class="cf-form-card">
+          <div v-show="tab === 'map'" class="cf-form-card venue-directions">
           <div v-if="guided" class="form-group">
             <label class="form-label" for="venue-address">Street address <span class="opt-tag">optional</span></label>
             <input id="venue-address" v-model="form.address" maxlength="255" autocomplete="street-address" placeholder="Street, building and entrance" @input="typedAddress = true" />
           </div>
           <!-- Map picker -->
           <div class="form-group" style="margin-top:14px;">
-            <label class="form-label"><MapIcon :size="13" style="vertical-align:-2px;" /> Pin the location on the map</label>
-            <div class="map-toolbar">
-              <span class="map-hint">Tap the map or drag the pin to your venue.</span>
+            <label v-if="!guided" class="form-label"><MapIcon :size="13" style="vertical-align:-2px;" /> Pin the location on the map</label>
+            <div class="map-toolbar" :class="{ 'map-actions': !showMap }">
+              <span v-if="showMap" class="map-hint">Tap the map or drag the pin to your venue.</span>
+              <button v-else type="button" class="btn btn-secondary btn-sm" @click="mapRequested = true">
+                <MapIcon :size="16" aria-hidden="true" /> Choose on map
+              </button>
               <button class="btn btn-secondary btn-sm" :disabled="geoStatus === 'detecting'" @click="detectGeoLocation">
                 <LocateFixed :size="13" />
                 {{ geoStatus === 'detecting' ? 'Detecting…' : 'Use my location' }}
               </button>
             </div>
-            <div ref="mapEl" class="bb-map"></div>
+            <div v-show="showMap" ref="mapEl" class="bb-map"></div>
             <div v-if="geoStatus === 'error'" class="geo-error" style="margin-top:6px;">Location access denied or unavailable — pin it manually on the map.</div>
 
             <!-- Editable coordinates, bound to the same fields the map writes: drag
@@ -994,16 +1066,16 @@ async function applyScheduleToSelected() {
             </div>
             <div v-if="mapsLinkStatus === 'resolving'" class="form-hint">Reading the location from the link…</div>
             <div v-else-if="mapsLinkStatus === 'ok'" class="form-hint" style="color:var(--positive-ink);">Pin moved to the link's location.</div>
-            <div v-else-if="mapsLinkStatus === 'approx'" class="form-hint" style="color:var(--warning-ink);">The link only names a place, so the pin was placed by looking that name up — check it on the map above.</div>
-            <div v-else-if="mapsLinkStatus === 'nocoords'" class="form-hint" style="color:var(--warning-ink);">Link saved, but no location could be read from it — tap the map above to place the pin.</div>
+            <div v-else-if="mapsLinkStatus === 'approx'" class="form-hint" style="color:var(--warning-ink);">Check the approximate pin on the map.</div>
+            <div v-else-if="mapsLinkStatus === 'nocoords'" class="form-hint" style="color:var(--warning-ink);">No pin found in the link. Choose the location on the map.</div>
             <div v-else-if="mapsLinkStatus === 'notmaps'" class="form-hint" style="color:var(--warning-ink);">This doesn't look like a Google Maps link. Open the place in Google Maps, tap Share and paste the link here.</div>
-            <div v-else-if="mapsLinkStatus === 'error'" class="form-hint" style="color:var(--warning-ink);">Couldn't read the link right now. Tap the map above to place the pin, or try Locate again.</div>
-            <div v-else class="form-hint">Customers use this link for directions. Without a link, we use your map pin.</div>
+            <div v-else-if="mapsLinkStatus === 'error'" class="form-hint" style="color:var(--warning-ink);">Couldn’t read the link. Try Locate again or choose the location on the map.</div>
+            <div v-else-if="!guided" class="form-hint">Customers use this link for directions. Without a link, we use your map pin.</div>
           </div>
 
           <!-- Images -->
           <div class="form-group" style="margin-top:14px;">
-            <label class="form-label"><ImageIcon :size="13" style="vertical-align:-2px;" /> Photos <span class="opt-tag">optional</span></label>
+            <label class="form-label"><ImageIcon v-if="!guided" :size="13" style="vertical-align:-2px;" /> Photos <span class="opt-tag">optional</span></label>
             <div
               class="img-dropzone" role="button" tabindex="0" aria-label="Upload venue photos" @keydown.enter.prevent="!uploading && fileInput?.click()" @keydown.space.prevent="!uploading && fileInput?.click()"
               :class="{ active: dropActive }"
@@ -1028,10 +1100,10 @@ async function applyScheduleToSelected() {
 
           </div>
           <div v-if="tab === 'schedule'" class="cf-form-card">
-            <div class="cf-note"><Clock :size="17" /><span><template v-if="!editingExisting">New venues start open 24 hours every day. Adjust the hours below. </template>New listings copy these hours and can have a shorter schedule.</span></div>
+            <div class="cf-note"><Clock :size="17" /><span v-if="guided">New listings start with these hours. You can adjust each listing later.</span><span v-else><template v-if="!editingExisting">New venues start open 24 hours every day. Adjust the hours below. </template>New listings copy these hours and can have a shorter schedule.</span></div>
             <WeeklyHours v-model="hours" :show-inherit="false" />
           </div>
-          <div v-if="tab === 'review'">
+          <div v-if="tab === 'review'" class="venue-review">
             <div class="cf-summary"><img v-if="form.photos[0]" :src="form.photos[0]" alt="Venue cover" /><div><h3>{{ form.name || 'Your venue' }}</h3><p>{{ resolvedGeo.cityName }}, {{ resolvedGeo.countryName }}</p></div></div>
             <div class="cf-review">
               <section class="cf-review-card"><div class="cf-review-head"><h3>Venue details</h3><button @click="goVenueStep('details')">Edit details</button></div>
@@ -1044,7 +1116,7 @@ async function applyScheduleToSelected() {
               <section class="cf-review-card"><div class="cf-review-head"><h3>Opening hours</h3><button @click="goVenueStep('schedule')">Edit hours</button></div>
                 <dl><template v-for="day in hours" :key="day.day_of_week"><dt>{{ venueDayNames[day.day_of_week] }}</dt><dd>{{ day.is_open ? day.periods.map(p => p.open_time === p.close_time ? 'Open 24 hours' : fmtRange12(p.open_time, p.close_time)).join(', ') : 'Closed' }}</dd></template></dl>
               </section>
-              <div class="cf-note"><Building2 :size="17" /><span>A venue holds your address and opening hours. Add a listing to offer a service customers can book.</span></div>
+              <div v-if="!guided" class="cf-note"><Building2 :size="17" /><span>A venue holds your address and opening hours. Add a listing to offer a service customers can book.</span></div>
             </div>
           </div>
         </div>
@@ -1052,10 +1124,11 @@ async function applyScheduleToSelected() {
       <div v-show="!loading && !loadFailed" class="cf-footer">
         <p v-if="errorMsg" class="cf-footer-error" role="alert">{{ errorMsg }}</p>
         <span v-if="!guided" class="cf-footer-note">{{ saving ? 'Saving your venue…' : 'Changes are saved only when you finish. Drafts stay in this browser.' }}</span>
-        <button class="btn btn-secondary" :disabled="saving || uploading" @click="saveLocationDraftNow">{{ guided ? 'Save draft' : 'Save draft & exit' }}</button>
-        <button v-if="tab !== 'details'" class="btn btn-secondary" :disabled="saving" @click="goVenueStep(VENUE_STEPS[venueStepIndex - 1].id)">Back</button>
+        <button class="btn btn-secondary venue-draft" :title="guided ? 'Save a draft on this device and exit' : undefined" :disabled="saving || uploading" @click="saveLocationDraftNow"><Save v-if="guided" :size="16" aria-hidden="true" />{{ guided ? 'Save draft' : 'Save draft & exit' }}</button>
+        <button v-if="tab !== 'details'" class="btn btn-secondary" :disabled="saving" @click="goVenueStep(VENUE_STEPS[venueStepIndex - 1].id)"><ArrowLeft v-if="guided" :size="16" aria-hidden="true" />Back</button>
         <button v-if="tab !== 'review'" class="btn btn-primary" :disabled="saving || uploading" @click="saveAndContinue">{{ tab === 'schedule' ? 'Review venue' : 'Continue' }}</button>
         <button v-else class="btn btn-primary" :disabled="saving || uploading" @click="save()">{{ saving ? 'Saving…' : (editingExisting ? 'Save changes' : 'Create venue') }}</button>
+      </div>
       </div>
     </div>
   </div>
@@ -1192,20 +1265,7 @@ async function applyScheduleToSelected() {
 </style>
 
 <style scoped>
-.bb-drawer-backdrop.ps-venue { justify-content:center; background:var(--bg) }
-.ps-venue .creation-drawer { width:min(880px,100%); max-width:100%; box-shadow:none; border-inline:1px solid var(--border); animation:none }
-@media (min-width:761px) {
-  .bb-drawer-backdrop.ps-venue { align-items:center; padding:20px; animation:none; backdrop-filter:none }
-  .ps-venue .creation-drawer { height:min(980px,100%); border:1px solid var(--border); border-radius:20px; overflow:hidden }
-}
-.ps-venue .cf-workspace { grid-template-columns:minmax(0,1fr) }
-.ps-venue .cf-context h2 { display:flex; align-items:center; gap:10px }
-.ps-venue .cf-context svg { color:var(--primary-ink) }
-.ps-venue .cf-footer .btn:first-of-type { margin-inline-end:auto }
-@media(max-width:530px) {
-  .ps-venue .cf-footer { display:flex; flex-wrap:wrap; padding:10px 12px max(12px,env(safe-area-inset-bottom)); gap:6px }
-  .ps-venue .cf-footer button.btn { width:auto; min-height:44px; padding-inline:10px; font-size:13px; flex:auto }
-  .ps-venue .cf-footer .btn:first-of-type { flex:0 1 auto; background:transparent; color:var(--primary-ink); border-color:transparent; padding-inline:3px }
-  .ps-venue .cf-footer-error { flex-basis:100% }
-}
+.venue-sheet, .venue-input { display:contents }
 </style>
+
+<style scoped src="../styles/setupVenue.css"></style>

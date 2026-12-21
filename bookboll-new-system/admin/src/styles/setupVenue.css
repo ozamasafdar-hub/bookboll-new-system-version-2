@@ -1,0 +1,164 @@
+/* Guided setup shares the dashboard's venue form, with a single scrolling surface. */
+.bb-drawer-backdrop.ps-venue {
+  background:var(--bg); backdrop-filter:none; animation:none;
+  --venue-space:clamp(24px,4vw,38px);
+  --venue-tint:#eaf4ff;
+  --venue-line:#c6d4e8;
+  --venue-ink:#4e6587;
+}
+html.adm-dark .bb-drawer-backdrop.ps-venue {
+  --venue-tint:#1b3555; --venue-line:#435571; --venue-ink:#adc3e0;
+}
+.ps-venue .creation-drawer {
+  max-width:none; align-items:center; background:transparent;
+  animation:none; box-shadow:none; padding-bottom:clamp(16px,4vh,54px);
+}
+.ps-venue .creation-drawer .bb-drawer-header {
+  width:100%; padding:12px clamp(22px,4vw,70px); gap:15px; align-items:center;
+  background:var(--surface); margin-bottom:clamp(16px,4vh,54px);
+}
+.ps-venue .ps-mark { display:flex; align-items:center }
+.ps-venue .ps-mark small { font-size:14px; font-weight:450; color:var(--text-secondary) }
+.ps-venue .bb-drawer-close {
+  width:40px; height:40px; background:transparent; color:var(--text-secondary);
+  border-radius:50%; border:1px solid var(--border);
+}
+.ps-venue .bb-drawer-close:hover { background:var(--primary-soft); color:var(--primary-ink) }
+.ps-venue .venue-sheet {
+  display:flex; flex-direction:column; min-height:0; margin-block:auto;
+  width:min(744px,100% - 48px); background:var(--surface);
+  border:1px solid var(--border); border-radius:24px; overflow:hidden;
+  box-shadow:0 14px 45px #16377509,0 2px 6px #16377505;
+}
+.ps-venue .cf-workspace { display:flex; flex-direction:column; flex:0 1 auto; min-height:0 }
+.ps-venue .creation-drawer .lm-body {
+  flex:0 1 auto; min-height:0; background:var(--surface); padding:0;
+}
+.ps-venue .venue-heading {
+  display:flex; gap:16px; align-items:center; padding:28px var(--venue-space) 0;
+  position:relative; isolation:isolate; overflow:hidden;
+}
+.ps-venue .venue-heading > div { min-width:0 }
+.ps-venue .venue-heading h1 {
+  margin:0; color:var(--text); font-size:26px; line-height:1.2; letter-spacing:-.8px;
+  font-weight:650; outline:none; text-wrap:balance;
+}
+.ps-venue .venue-heading p {
+  margin:4px 0 0; color:var(--text-secondary); font-size:14px;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.ps-venue .venue-stage-icon {
+  box-sizing:content-box; color:var(--primary-ink); background:var(--primary-soft);
+  padding:12px; flex:none; border-radius:14px;
+}
+.ps-venue .venue-intro {
+  min-height:162px; padding-block:26px; background:var(--venue-tint);
+}
+.ps-venue .venue-intro h1 { max-width:11em; font-size:32px; letter-spacing:-1.05px; line-height:1.16 }
+.ps-venue .venue-scene { position:absolute; z-index:-1; width:50%; inset-inline-end:0; bottom:-1px }
+.ps-venue .venue-intro > div { width:50% }
+:dir(rtl) .ps-venue .venue-scene { transform:scaleX(-1) }
+.ps-venue .cf-form-card, .ps-venue .venue-review {
+  border:none; padding:26px var(--venue-space); background:transparent; border-radius:0;
+}
+.ps-venue .venue-details, .ps-venue .venue-details .form-row {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:19px 20px;
+}
+.ps-venue .venue-wide { grid-column:1 / -1 }
+.ps-venue .cf-form-card .form-group { min-width:0; margin-bottom:0 }
+.ps-venue .cf-form-card .form-label { display:block; margin-bottom:7px; font-size:14px; font-weight:600; line-height:1.4; color:var(--text) }
+.ps-venue .cf-form-card .opt-tag {
+  background:none; font-size:12px; color:var(--text-muted); padding:0; font-weight:400; text-transform:lowercase; letter-spacing:0;
+}
+.ps-venue .venue-input { display:block; position:relative }
+.ps-venue .venue-input > svg {
+  position:absolute; top:50%; transform:translateY(-50%); inset-inline-start:14px;
+  pointer-events:none; color:var(--venue-ink); stroke-width:1.8;
+}
+.ps-venue .venue-input:focus-within > svg { color:var(--primary-ink) }
+.ps-venue .venue-details :is(input,select,textarea), .ps-venue :is(#venue-address,#venue-maps-link) {
+  display:block; min-width:0; width:100%; height:47px; padding:0 13px; font-size:15px;
+  border-radius:11px; line-height:1.4; color:var(--text); background-color:var(--surface);
+  border:1px solid var(--venue-line); box-shadow:none; font-family:inherit;
+}
+.ps-venue .venue-details .venue-input :is(input,select) { padding-inline-start:42px }
+.ps-venue .venue-details .venue-input select { padding-inline-end:32px; text-overflow:ellipsis; cursor:pointer }
+.ps-venue .venue-details .venue-input select:disabled { cursor:default; opacity:.78 }
+.ps-venue .venue-details textarea { min-height:88px; padding-block:12px; resize:vertical }
+.ps-venue .cf-form-card :is(input,textarea)::placeholder { color:var(--text-muted); opacity:.9 }
+.ps-venue .cf-form-card :is(input,select,textarea):focus { outline:2px solid var(--primary-ink); outline-offset:-1px; box-shadow:none }
+.ps-venue .cf-form-card .input-invalid { border-color:var(--danger-ink) }
+.ps-venue .cf-form-card .input-invalid:focus { outline-color:var(--danger-ink) }
+.ps-venue .venue-details .form-hint { display:block; margin:5px 0 0; color:var(--text-muted) }
+.ps-venue .venue-directions .map-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+.ps-venue .map-actions .btn {
+  display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:44px;
+  background:var(--primary-soft); color:var(--primary-ink); border:none; border-radius:10px;
+}
+.ps-venue .map-actions .btn:hover { box-shadow:inset 0 0 0 1px var(--primary-ink) }
+.ps-venue .venue-directions .manual-coordinates { margin-top:12px }
+.ps-venue .venue-directions .img-dropzone { border-color:var(--venue-line); background:var(--bg) }
+.ps-venue .img-dropzone strong, .ps-venue .img-dropzone > svg { color:var(--primary-ink) }
+.ps-venue .venue-review .cf-summary { background:var(--primary-soft); border:none }
+.ps-venue .venue-review .cf-review-card { border-radius:14px }
+.ps-venue .venue-review .cf-review-card dd { overflow-wrap:anywhere }
+.ps-venue .cf-footer {
+  padding:18px var(--venue-space) 21px; gap:12px; flex-shrink:0; background:var(--surface);
+}
+.ps-venue .cf-footer .btn { gap:8px; font-size:14px; padding-inline:18px; flex:0 0 auto }
+.ps-venue .cf-footer .venue-draft {
+  padding-inline:0; color:var(--primary-ink); border:none; background:none;
+  margin-inline-end:auto; box-shadow:none;
+}
+.ps-venue .cf-footer .venue-draft:hover { text-decoration:underline }
+.ps-venue .cf-footer .btn-primary { padding-inline:30px; background:#245de5; color:white; border-color:transparent }
+.ps-venue .cf-footer .btn-primary:hover { background:#184ccb }
+.ps-venue .cf-footer-error { margin:0 }
+@media (min-width:761px) and (max-height:845px) {
+  .ps-venue .creation-drawer { padding-bottom:16px }
+  .ps-venue .creation-drawer .bb-drawer-header { margin-bottom:16px }
+  .ps-venue .venue-intro { min-height:136px }
+  .ps-venue .venue-scene { width:42% }
+  .ps-venue .cf-form-card { padding-block:20px }
+  .ps-venue .venue-details { row-gap:16px }
+}
+@media (max-width:760px) {
+  .ps-venue .creation-drawer { padding-bottom:0; background:var(--surface) }
+  .ps-venue .creation-drawer .bb-drawer-header { margin:0; padding:10px 20px; gap:10px }
+  .ps-venue .cf-workspace { flex-grow:1 }
+  .ps-venue .venue-sheet { flex-grow:1; width:100%; margin:0; border:none; border-radius:0; box-shadow:none }
+  .ps-venue .venue-intro h1 { font-size:clamp(23px,4.4vw,30px) }
+  .ps-venue .venue-intro { min-height:clamp(122px,21vw,152px) }
+  .ps-venue .venue-details :is(input,select,textarea), .ps-venue :is(#venue-address,#venue-maps-link) { font-size:16px }
+  .ps-venue .cf-footer { padding-block:12px max(12px,env(safe-area-inset-bottom)) }
+}
+@media (max-width:560px) {
+  .bb-drawer-backdrop.ps-venue { --venue-space:20px }
+  .ps-venue .venue-heading { padding-top:20px; gap:12px }
+  .ps-venue .venue-intro { padding-block:17px }
+  .ps-venue .venue-heading h1 { font-size:23px; letter-spacing:-.6px }
+  .ps-venue .venue-intro > div { width:53% }
+  .ps-venue .venue-scene { width:55%; bottom:0; inset-inline-end:-6% }
+  .ps-venue .venue-details, .ps-venue .venue-details .form-row { grid-template-columns:minmax(0,1fr); gap:13px }
+  .ps-venue .cf-form-card, .ps-venue .venue-review { padding-block:20px }
+  .ps-venue .venue-directions .map-actions { gap:8px }
+  .ps-venue .map-actions .btn { font-size:13px; gap:5px; padding-inline:6px; white-space:normal }
+  .ps-venue .cf-footer { gap:8px; display:flex; flex-wrap:wrap }
+  .ps-venue .cf-footer button.btn { padding-inline:12px; font-size:13px; gap:6px }
+  .ps-venue .cf-footer .btn.venue-draft { padding-inline:0 }
+  .ps-venue .cf-footer .btn-primary { flex:1 1 auto; max-width:50% }
+  .ps-venue .cf-footer-error { flex-basis:100% }
+}
+@media (max-width:380px) {
+  .bb-drawer-backdrop.ps-venue { --venue-space:16px }
+  .ps-venue .map-actions .btn { font-size:12px }
+  .ps-venue .ps-mark small, .ps-venue .cf-footer button.btn-secondary svg { display:none }
+  .ps-venue .venue-heading h1 { font-size:21px }
+  .ps-venue .cf-footer button.btn { padding-inline:9px }
+}
+@media (max-height:700px) {
+  .ps-venue .creation-drawer .bb-drawer-header { padding-block:7px }
+  .ps-venue .venue-intro { min-height:110px }
+  .ps-venue .venue-scene { max-height:108px; width:auto; max-width:52% }
+  .ps-venue .venue-heading h1 { font-size:23px }
+}
