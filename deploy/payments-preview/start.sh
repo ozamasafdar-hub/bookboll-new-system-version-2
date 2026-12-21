@@ -21,7 +21,6 @@ if [ "$marker" = "0" ]; then
     db -e 'CREATE TABLE preview_import_marker (completed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP); INSERT INTO preview_import_marker VALUES (CURRENT_TIMESTAMP)'
 fi
 unset MYSQL_PWD
-php /app/qa-onboarding45.php
 php artisan package:discover --ansi
 php artisan migrate --force
 php artisan payments:prepare-preview
