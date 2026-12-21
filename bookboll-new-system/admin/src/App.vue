@@ -54,6 +54,10 @@ function toggleDashboardNavigation(event) {
 provide('dashboardNavigation', { toggle: toggleDashboardNavigation, collapsed: railCollapsed })
 const menuButton = ref(null)
 const closeMenuButton = ref(null)
+const mobileNav = ref(null)
+function dismissMobileNav() {
+  if (!mobileNav.value?.clearSearch()) sidebarOpen.value = false
+}
 watch(sidebarOpen, async open => {
   await nextTick()
   if (open) closeMenuButton.value?.focus()
@@ -242,7 +246,7 @@ const initials = computed(() => {
     </button>
 
     <!-- The shared dialog behavior locks page scrolling and traps keyboard focus. -->
-    <aside v-if="sidebarOpen" id="mobile-dashboard-navigation" class="drawer open" v-dialog="() => sidebarOpen=false" role="dialog" aria-label="Dashboard navigation">
+    <aside v-if="sidebarOpen" id="mobile-dashboard-navigation" class="drawer open" v-dialog="dismissMobileNav" role="dialog" aria-label="Dashboard navigation">
       <div class="brand">
         <div class="brand-mark" :class="{ 'has-logo-img': adminBrand.logo }"
           :style="adminBrand.logo ? { backgroundImage: `url(${adminBrand.logo})`, backgroundSize: 'cover', backgroundPosition: 'center' } : adminLogoSquareStyle">
@@ -251,7 +255,7 @@ const initials = computed(() => {
         <div class="brand-text"><div class="brand-name">Bookboll</div><div class="brand-sub">for Business</div></div>
         <button ref="closeMenuButton" class="close-btn" aria-label="Close navigation" @click="sidebarOpen=false"><X :size="18" /></button>
       </div>
-      <DashboardNav mobile :active-key="activeGroupKey" @navigate="sidebarOpen = false" />
+      <DashboardNav ref="mobileNav" mobile :active-key="activeGroupKey" @navigate="sidebarOpen = false" />
       <label v-if="switchableUsers.length>1" class="drawer-account-switch" data-no-translate>Switch account
         <select :value="activeUserId" @change="setActiveUser($event.target.value); sidebarOpen=false"><option v-for="u in switchableUsers" :key="u.id" :value="u.id">{{u.full_name}} — {{roleLabel[u.role]||u.role}}</option></select>
       </label>

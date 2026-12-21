@@ -24,7 +24,10 @@ const rows = computed(() => groups.value.map(group => ({
 })))
 const results = computed(() => {
   if (!query.value.trim() || props.collapsed) return null
-  const { searchable } = homeDirectory(groups.value, { provider: isProviderScoped.value, editSite: groups.value.some(g => g.items?.some(item => item.path === '/brand')), can })
+  const editSite = groups.value.some(g => g.items?.some(item => item.path === '/brand'))
+  const { searchable } = homeDirectory(groups.value, { provider: isProviderScoped.value, editSite, can })
+  const home = groups.value.find(group => group.key === 'home')
+  if (home) searchable.unshift({ to: home.to, icon: home.icon, title: home.label, description: '', group: '', keywords: 'dashboard' })
   return matchFeatures(query.value, searchable)
 })
 function reveal(el) {
@@ -39,7 +42,9 @@ watch([() => props.activeKey, () => route.fullPath], async () => {
   opened.value = props.activeKey
   query.value = ''
   await nextTick()
-  reveal(list.value?.querySelector('[aria-current="page"]') || list.value?.querySelector('.active'))
+  const active = list.value?.querySelector('[aria-current="page"]') || list.value?.querySelector('.active')
+  const group = active?.closest('.rail-group')
+  reveal(group && group.clientHeight < list.value.clientHeight ? group : active)
 }, { immediate:true })
 watch(() => props.collapsed, () => { query.value = '' })
 async function toggle(key) {
@@ -49,7 +54,13 @@ async function toggle(key) {
   const group = document.getElementById(id(key))?.parentElement
   if (group) reveal(group)
 }
-function clear() { query.value = ''; field.value?.focus() }
+function clearSearch() {
+  if (!query.value) return false
+  query.value = ''
+  field.value?.focus()
+  return true
+}
+defineExpose({ clearSearch })
 function selected() { query.value = ''; emit('navigate') }
 function openFirst() {
   const first = results.value?.[0]
@@ -62,8 +73,8 @@ function openFirst() {
     <form v-if="!collapsed && (mobile || route.path !== '/admin') && rows.length > 1" role="search" aria-label="Dashboard navigation" @submit.prevent="openFirst">
       <Search :size="16" aria-hidden="true" />
       <input ref="field" v-model="query" type="search" aria-label="Find a page" placeholder="Find a page" autocomplete="off"
-        @keydown.esc="query && ($event.stopPropagation(), clear())" @keydown.down.prevent="list.querySelector('a')?.focus()" />
-      <button v-if="query" type="button" aria-label="Clear navigation search" @click="clear"><X :size="15"/></button>
+        @keydown.esc="clearSearch" @keydown.down.prevent="list.querySelector('a')?.focus()" />
+      <button v-if="query" type="button" aria-label="Clear navigation search" @click="clearSearch"><X :size="15"/></button>
     </form>
     <div ref="list" class="destinations">
       <template v-if="results">
