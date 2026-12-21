@@ -29,7 +29,7 @@ const feeTypes = computed(() => (props.analytics.fee_types || [])
   </section>
   <template v-else>
     <section class="fee-panel">
-      <header><h3>Fee totals by currency</h3><p>Earned fees include paid commissions and assessed offline system fees. Pending and refunded fees are shown separately.</p></header>
+      <header><h3>Fee totals by currency</h3><p>Choose a currency to see when fees were earned and which service they came from.</p></header>
       <div class="fee-scroll"><table>
         <thead><tr><th>Currency</th><th>Earned fees</th><th>Pending fees</th><th>Refunded fees</th><th>Transactions</th></tr></thead>
         <tbody><tr v-for="row in currencies" :key="row.currency" :class="{selected:row.currency === currency}">
@@ -61,7 +61,7 @@ const feeTypes = computed(() => (props.analytics.fee_types || [])
 .fee-scroll{overflow-x:auto}.fee-panel table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
 .fee-panel th,.fee-panel td{padding:12px 20px;text-align:end;white-space:nowrap;border-top:1px solid var(--border)}.fee-panel th:first-child{text-align:start}
 .fee-panel thead th{background:var(--bg);color:var(--muted);font-size:12px;font-weight:600}.fee-panel tbody th{font-weight:600}
-.fee-panel .earned{font-weight:700}.selected{background:var(--primary-light,var(--bg))}.selected th:first-child{box-shadow:inset 3px 0 var(--primary)}
+.fee-panel .earned{font-weight:700}.selected{background:var(--primary-soft)}.selected th:first-child{box-shadow:inset 3px 0 var(--primary)}
 .fee-panel label{display:inline-flex;align-items:center;gap:9px;cursor:pointer}.fee-panel input{accent-color:var(--primary);margin:0}
 .fee-chart{padding:0 16px 12px}.fee-panel .fee-note{padding:0 20px 12px}.fee-empty{padding:28px;text-align:center}.fee-empty button{margin-top:12px}
 @media(max-width:700px){.fee-panel td,.fee-panel th{padding:10px 12px}.fee-panel header{padding:14px 12px}.fee-chart{padding:0 4px 8px}}

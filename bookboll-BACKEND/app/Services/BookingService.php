@@ -4525,6 +4525,9 @@ class BookingService
         if ($activity !== null && $request->boolean('with_directory_count')
             && $request->user()?->hasCapability(\App\Support\Capabilities::MANAGE_CUSTOMERS)) {
             $activity['directory_customers'] = app(CustomerService::class)->directoryCount($request);
+            if ($request->boolean('analytics_only') && $request->user()->hasCapability(Capabilities::VIEW_ANALYTICS)) {
+                $activity['customer_activity'] = app(CustomerActivityReport::class)->summarize($request->user(), $query, $filters);
+            }
         }
         $lookups = $this->dashboardLookups($request->boolean('with_customers'));
         $metadata = [

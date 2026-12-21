@@ -4,6 +4,8 @@ import { reportFilters } from '../lib/reportExport.js'
 import AdminAppDownloadButton from '../components/AdminAppDownloadButton.vue'
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import BookingOutcomes from '../components/BookingOutcomes.vue'
+import CustomerServices from '../components/CustomerServices.vue'
 import BookingComparison from '../components/BookingComparison.vue'
 import BookingActivitySummary from '../components/BookingActivitySummary.vue'
 import BookingActivityCharts from '../components/BookingActivityCharts.vue'
@@ -492,13 +494,18 @@ function openExport() {
     <p v-if="customerFilter" class="bk-customer-filter">Bookings for {{route.query.customer || 'this customer'}} <button class="btn btn-sm" @click="clearCustomer">Show all customers</button></p>
     <section class="bk-period" aria-label="Booking report filters">
       <label>Period<select v-model="period" aria-label="Booking period" @change="setPeriod"><option v-for="[value,label] in periods" :key="value" :value="value">{{ label }}</option></select></label>
-      <label>Date basis<select v-model="dateBasis" aria-label="Booking date basis"><option value="booking">Reservation date</option><option value="created">Date booked</option></select></label>
+      <label>Date basis<select v-model="dateBasis" aria-label="Booking date basis"><option value="booking">{{ customerAnalytics ? 'Service date' : 'Reservation date' }}</option><option value="created">{{ customerAnalytics ? 'Date created' : 'Date booked' }}</option></select></label>
       <template v-if="period === 'custom'"><label>From<input type="date" v-model="filterDateFrom" aria-label="Booking date from" /></label><label>To<input type="date" v-model="filterDateTo" :min="filterDateFrom || undefined" aria-label="Booking date to" /></label></template>
       <div class="bk-period-actions"><button class="btn btn-secondary" :disabled="loading" @click="load"><RotateCcw :size="14" /> Refresh</button><router-link v-if="customerAnalytics" class="btn btn-primary" to="/customers">View customers</router-link><button v-else-if="analytics" class="btn btn-primary" @click="openRecords">View bookings</button></div>
-      <p>Every total follows your filters.<br />One record per reserved slot.</p>
+      <p v-if="customerAnalytics">Service date uses the reservation, membership start or event date.</p>
+      <p v-else>Every total follows your filters.<br />One record per reserved slot.</p>
     </section>
     <p v-if="activityError && !loading && !invalidDates" class="bk-error" role="alert">{{ activityError }} <button class="btn" @click="load">Try again</button></p>
     <BookingActivitySummary v-else-if="!customerAnalytics" :data="activity" :busy="loading || !!loadError || !!invalidDates" />
+    <template v-if="customerAnalytics">
+      <CustomerServices v-if="activity && !loading && !invalidDates && !loadError" :data="activity" />
+      <div class="booking-focus"><h2>Venue booking customers</h2><p>Dates, locations and businesses apply to all services. Search and booking filters only affect venue bookings.</p></div>
+    </template>
     <FilterBar
       v-model:search="search"
       v-model:country="filterCountry"
@@ -601,7 +608,14 @@ function openExport() {
     </div>
 
     <p v-if="invalidDates || loadError" class="bk-error" role="alert">{{ invalidDates || loadError }} <button v-if="loadError" class="btn" @click="load">Try again</button></p>
-    <template v-if="analytics"><p v-if="loading" class="bk-report-state" role="status">Loading booking activity…</p><template v-else-if="activity && !invalidDates && !loadError"><BookingComparison :data="activity" :customers="customerAnalytics" :listings="comparisonListings" :venues="comparisonVenues" :search="search" @listing="filterListing=[$event]" @venue="filterVenue=[$event]" /><BookingActivityCharts v-if="!customerAnalytics" :data="activity" :locations="locations" :date-basis="dateBasis" @venue="filterVenue=[$event]" @records="openRecords" /></template></template>
+    <template v-if="analytics">
+      <p v-if="loading" class="bk-report-state" role="status">{{ customerAnalytics ? 'Loading customer activity…' : 'Loading booking activity…' }}</p>
+      <template v-else-if="activity && !invalidDates && !loadError">
+        <BookingOutcomes v-if="!customerAnalytics" :data="activity" />
+        <BookingComparison :data="activity" :customers="customerAnalytics" :listings="comparisonListings" :venues="comparisonVenues" :search="search" @listing="filterListing=[$event]" @venue="filterVenue=[$event]" />
+        <BookingActivityCharts v-if="!customerAnalytics" :data="activity" :locations="locations" :date-basis="dateBasis" @venue="filterVenue=[$event]" @records="openRecords" />
+      </template>
+    </template>
 
     <div v-else-if="!invalidDates && !loadError" class="card bk-records" style="padding: 0;">
       <div class="bk-records-head"><div><h2>Booking records</h2><p>{{ loading ? 'Loading…' : `${total.toLocaleString()} matching records` }} · Classes and attendance are in the membership calendar.</p>
@@ -719,6 +733,9 @@ function openExport() {
 </template>
 
 <style scoped>
+.booking-focus{margin:24px 0 12px}
+.booking-focus h2{font-size:16px}
+.booking-focus p{margin:6px 0;color:var(--text-muted);font-size:12px}
 .bk-payment-deadline{display:block;color:#94600c;font-size:11px;line-height:1.5;margin-top:6px;max-width:160px}
 .bk-record-view{display:inline-flex;gap:4px;padding:4px;margin-top:14px;border:1px solid var(--border);border-radius:10px;background:var(--bg)}
 .bk-record-view button{display:flex;align-items:center;gap:7px;min-height:38px;padding:8px 12px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--text-muted);font:inherit;font-size:12px;cursor:pointer}

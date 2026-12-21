@@ -27,7 +27,7 @@ test('each dashboard shows four named cards with accessible help and no disclosu
   for (const platform of [false,true]) {
     const html=await render({platform})
     assert.equal((html.match(/<article\b/g)||[]).length,4)
-    for(const title of ['Total Sales','Bookboll Fees','Bank Charges','Your Revenue']) {
+    for(const title of ['Total Sales','Bookboll Fees','Bank Charges',platform ? 'Net revenue' : 'Your Revenue']) {
       assert.ok(html.includes('>'+title+'</h2>'))
       assert.ok(html.includes('aria-label="About '+title+'"'))
     }

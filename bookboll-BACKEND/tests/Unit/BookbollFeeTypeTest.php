@@ -37,12 +37,49 @@ it('reports retained commissions once as earned while preserving the refunded pa
     $analytics=new PaymentReportAnalytics($rows,[]);
     foreach($rows as $row) $analytics->add($row);
     $groups=array_column($analytics->result()['fee_types'],null,'key');
-    expect($groups['booking_platform_fee']['summary'][0]['earned_fees'])->toEqual(10)
+    expect($groups)->not->toHaveKey('retained_refund_fee')
+        ->and($groups['booking_platform_fee']['summary'][0]['earned_fees'])->toEqual(15)
         ->and($groups['booking_platform_fee']['summary'][0]['refunded'])->toEqual(8)
-        ->and($groups['retained_refund_fee']['summary'][0]['earned_fees'])->toEqual(5)
-        ->and($groups['retained_refund_fee']['summary'][0]['refunded'])->toEqual(0)
         ->and($groups['offline_system_fee']['summary'][0]['earned_fees'])->toEqual(2)
         ->and($rows[1]['status'])->toBe('refunded');
+});
+
+it('groups a retained commission with its original service without turning credit into a sale', function () {
+    $kept = feeTypeRow(['source'=>'subscription', 'category'=>'provider_membership_fee', 'amount'=>2.13,
+        'retained_platform_fee'=>true, 'status'=>'refunded', 'refund_status'=>'succeeded']);
+    $rows = [
+        $kept,
+        feeTypeRow(['source'=>'subscription', 'category'=>'provider_online', 'recipient_kind'=>'provider',
+            'amount'=>19.17, 'status'=>'refunded', 'refund_status'=>'succeeded']),
+        feeTypeRow(['source'=>'subscription', 'category'=>'provider_membership_fee', 'amount'=>1.23]),
+        feeTypeRow(['source'=>'subscription', 'category'=>'provider_online', 'recipient_kind'=>'provider', 'amount'=>11.07]),
+        feeTypeRow(['source'=>'venue', 'amount'=>3.50]),
+        feeTypeRow(['source'=>'venue', 'currency'=>'QAR', 'amount'=>12.50, 'status'=>'pending']),
+        feeTypeRow(['source'=>'event', 'category'=>'event_host_credit', 'amount'=>20, 'recipient_kind'=>'event_host']),
+        feeTypeRow(['source'=>'event', 'category'=>'event_fee', 'amount'=>2]),
+    ];
+    $analytics = new PaymentReportAnalytics($rows, []);
+    foreach ($rows as $row) $analytics->add($row);
+    $groups = $analytics->result();
+    $fees = array_column($groups['fee_types'], null, 'key');
+    $services = array_column($groups['purposes'], 'summary', 'key');
+    $membership = $services['subscription'][0];
+    expect($fees)->not->toHaveKey('retained_refund_fee')
+        ->and($fees['membership_platform_fee']['summary'][0]['earned_fees'])->toEqual(3.36)
+        ->and($membership['collected_sales'])->toEqual(12.30)
+        ->and($membership['commission_fees'])->toEqual(3.36)
+        ->and($membership['customer_refunded'])->toEqual(21.30)
+        ->and($membership['current_sales_net'])->toEqual(8.94)
+        ->and($services['venue'][0]['currency'])->toBe('CAD')
+        ->and($services['venue'][0]['collected_sales'])->toEqual(3.50)
+        ->and($services['venue'][1]['currency'])->toBe('QAR')
+        ->and($services['venue'][1]['customer_pending'])->toEqual(12.50)
+        ->and($services['event'][0]['collected_sales'])->toEqual(22)
+        ->and($services['event'][0]['commission_fees'])->toEqual(2)
+        ->and($services['event'][0]['current_sales_net'])->toEqual(0)
+        ->and(PaymentReportFilter::matches($kept, ['fee_kind'=>'membership_platform_fee']))->toBeTrue()
+        ->and(PaymentReportFilter::matches($kept, ['fee_kind'=>'booking_platform_fee']))->toBeFalse()
+        ->and(PaymentReportFilter::matches($kept, ['fee_kind'=>'retained_refund_fee']))->toBeTrue();
 });
 
 

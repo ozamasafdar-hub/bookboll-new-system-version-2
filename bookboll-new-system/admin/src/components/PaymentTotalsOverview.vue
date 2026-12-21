@@ -24,11 +24,11 @@ const metrics = computed(() => [
     tip:'Customer payments collected in the selected period, after recorded refunds. Each payment counts once. Unpaid balances are excluded.' },
   { key:'currentFees', title:'Bookboll Fees', icon:ReceiptText, tone:'fees',
     parts:[['currentFees','Platform fees']],
-    tip:'Commissions, event fees and retained fees. Older offline charges appear in the historical breakdown.' },
+    tip:'Commissions on bookings, memberships and events. Customer credit is excluded.' },
   { key:props.platform ? 'bank_charges' : 'provider_bank_charges', title:'Bank Charges', icon:Landmark, tone:'bank',
     parts:[[props.platform?'gateway_fees':'provider_gateway_fees','Payment gateway fees'],[props.platform?'cancellation_charges':'provider_cancellation_charges','Cancellation charges']],
     tip:'Stripe online payment gateway fees '+(props.platform ? 'across the selected payments' : 'charged to your business')+', including recorded processing and conversion fees. Cancellation charges are the confirmed processing costs retained on fully refunded payments. Each cost is counted once in its recorded currency.' },
-  { key:'currentNet', title:'Your Revenue', icon:Wallet, tone:'revenue',
+  { key:'currentNet', title:props.platform ? 'Net revenue' : 'Your Revenue', icon:Wallet, tone:'revenue',
     parts:[['collected_sales','Sales'],['currentFees','Bookboll fees',false,true],['event_host_credits','Host booking credit',true,true],[props.platform?'bank_charges':'provider_bank_charges','Bank charges',false,true]],
     tip:'Total Sales minus Bookboll Fees, host booking credit and Bank Charges. '+(props.platform ? 'Net sales across the businesses in this view. Host credit belongs to the customer and cannot be withdrawn.' : 'Includes online and directly collected sales for your business.')+' Wallet payouts are tracked separately.' },
 ].map(metric => ({ ...metric, rows: rankedRows(metric.key) })))

@@ -14,12 +14,15 @@ final class BookbollFeeType
         'offline_system_fee' => 'Offline booking & membership system fee',
     ];
 
-    public static function kind(array $row): ?string
+    /** A retained commission belongs to the original service in analytics.
+     *  Keep the original accounting classification available on historical records.
+     */
+    public static function kind(array $row, bool $groupByService = false): ?string
     {
         if (($row['row_kind'] ?? '') === 'receipt'
             || !in_array($row['category'] ?? '', PaymentReportRules::FEE_CATEGORIES, true)) return null;
         $type = $row['allocation_type'] ?? $row['type'] ?? '';
-        if ($type === 'retained_refund_fee' || !empty($row['retained_platform_fee'])) return 'retained_refund_fee';
+        if (!$groupByService && ($type === 'retained_refund_fee' || !empty($row['retained_platform_fee']))) return 'retained_refund_fee';
         if ((!empty($row['collection_fee']) || !empty($row['financial_context']['collection_fee']))) return 'online_collection_fee';
         if (in_array($type, ['offline_fee', 'offline_membership_fee'], true)) return 'offline_system_fee';
         if (($row['category'] ?? '') === 'event_fee') return 'event_fee';

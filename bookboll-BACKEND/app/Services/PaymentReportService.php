@@ -405,7 +405,7 @@ final class PaymentReportService
             ->get(['id','charge_id','payment_intent_id','payment_refund_id','created_at'])->keyBy('id');
         $refundIds = $sources->pluck('payment_refund_id')->filter()->unique();
         $refunds = $refundIds->isEmpty() ? collect() : \App\Models\PaymentRefund::query()->whereIn('id', $refundIds)
-            ->toBase()->get(['id','status','requested_for','policy_version'])->keyBy('id');
+            ->get(['id','status','requested_for','policy_version','credit_context'])->keyBy('id');
         $timestamps = [];
         foreach ($rows as &$row) {
             $links = $row['source_receipt_ids'] ?? [];

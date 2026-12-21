@@ -73,7 +73,11 @@ final class PaymentReportBatch
         $venues = self::records(Venue::class, array_unique(array_merge(self::ids($bookings,'venue_id'),self::ids($programs,'venue_id'))), ['id','name','country_id','city_id']);
         $listings = self::records(Listing::class, self::ids($bookings,'listing_id'), ['id','name']);
         $users = self::records(User::class, array_unique(array_merge(self::ids($bookings,'user_id'),self::ids($payments,'user_id'))), ['id','name','email']);
-        $refunds = self::records(PaymentRefund::class, self::ids($payments,'payment_refund_id'), ['id','status','requested_for','receipt_url','policy_version']);
+        // Read the recorded fee payer. The requester alone does not determine
+        // whether a refund reverses the original commission.
+        $refundIds = self::ids($payments, 'payment_refund_id');
+        $refunds = $refundIds ? PaymentRefund::whereKey($refundIds)
+            ->get(['id','status','requested_for','receipt_url','policy_version','credit_context'])->keyBy('id')->all() : [];
         $creditReturns = [];
         $creditIds = array_keys(array_filter($payments, fn($p) => $p->method === 'account_credit'));
         if ($creditIds && \Illuminate\Support\Facades\Schema::hasTable('customer_booking_credit_uses')) {
@@ -214,7 +218,7 @@ final class PaymentReportBatch
             'stripe_receipt_url' => StripeDocumentLink::sanitize($payment->stripe_receipt_url),
             'stripe_invoice_url' => StripeDocumentLink::sanitize($payment->stripe_invoice_url),
             'refund_status' => $retainedPortion || ($payment->creditFeeRetained ?? false) ? 'succeeded' : $payment->paymentRefund?->status,
-            'retained_platform_fee' => $retainedPortion || ($payment->creditFeeRetained ?? false) || $payment->paymentRefund?->requested_for === 'provider'
+            'retained_platform_fee' => $retainedPortion || ($payment->creditFeeRetained ?? false) || $payment->paymentRefund?->retainsBookbollFee()
                 && (int)($payment->paymentRefund?->policy_version ?? 1) >= 4
                 && $payment->paymentRefund?->status === 'succeeded',
             'refund_for' => $payment->paymentRefund?->requested_for ?: ($payment->paymentRefund || $row['status'] === 'refunded' ? 'unrecorded' : null),

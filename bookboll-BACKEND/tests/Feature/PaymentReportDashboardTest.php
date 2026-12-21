@@ -1063,9 +1063,39 @@ it('classifies only the refunded booking fee as retained within a pooled checkou
         ->assertJsonPath('data.summary.0.customer_refunded',100)->assertJsonPath('data.summary.0.bookboll_received',20);
     $this->getJson('/api/admin/payments/analytics?presentation=fees&fee_kind=retained_refund_fee')->assertOk()
         ->assertJsonPath('data.summary.0.earned_fees',10)->assertJsonPath('data.summary.0.fee_records',1);
+    $this->getJson('/api/admin/payments/analytics?presentation=fees&fee_kind=booking_platform_fee')->assertOk()
+        ->assertJsonPath('data.summary.0.earned_fees',20)->assertJsonPath('data.summary.0.fee_records',2)
+        ->assertJsonCount(1,'data.analytics.fee_types')
+        ->assertJsonPath('data.analytics.fee_types.0.key','booking_platform_fee')
+        ->assertJsonPath('data.analytics.fee_types.0.summary.0.earned_fees',20);
     $this->actingAs($this->provider)->getJson('/api/admin/payments/dashboard?report_version=2&presentation=payments&fee_kind=retained_refund_fee')->assertOk()
         ->assertJsonPath('data.payments.data.0.amount',200)->assertJsonPath('data.payments.data.0.net_amount',80);
 });
+
+it('uses the recorded refund decision for commission even when the requester differs', function ($requester, $retain) {
+    $b=reportFixtureBooking($this->externalVenue,$this->provider);
+    $p=reportFixturePayment($b,'full',100,'online','paid');
+    foreach (['platform'=>1000,'venue'=>9000] as $bucket=>$minor) $p->ownedAllocations()->create([
+        'bucket'=>$bucket,'amount_minor'=>$minor,'currency'=>'QAR','fee_rate'=>10,'basis'=>'provider_booking_quote']);
+    $refund=\App\Models\PaymentRefund::create(['charge_id'=>'ch_fee_analytics','idempotency_key'=>(string)\Illuminate\Support\Str::uuid(),
+        'source_payment_id'=>$p->id,'amount_minor'=>10000,'currency'=>'QAR','status'=>'succeeded','reason'=>'requested_by_customer',
+        'payment_ids'=>[$p->id],'before'=>[],'requested_for'=>$requester,'policy_version'=>4,'synced_at'=>now(),
+        'credit_context'=>['retain_platform_fee'=>$retain]]);
+    $p->forceFill(['status'=>'refunded','payment_refund_id'=>$refund->id])->saveQuietly();
+
+    foreach ([[$this->platform,'receipts'],[$this->provider,'payments']] as [$user,$mode]) {
+        $this->actingAs($user)->getJson('/api/admin/payments/analytics?presentation='.$mode)->assertOk()
+            ->assertJsonPath('data.summary.0.customer_refunded',100)
+            ->assertJsonPath('data.summary.0.collected_sales',0)
+            ->assertJsonPath('data.summary.0.commission_fees',$retain ? 10 : 0)
+            ->assertJsonPath('data.analytics.purposes.0.key','venue')
+            ->assertJsonPath('data.analytics.purposes.0.summary.0.customer_refunded',100)
+            ->assertJsonPath('data.analytics.purposes.0.summary.0.commission_fees',$retain ? 10 : 0)
+            ->assertJsonPath('data.analytics.fee_types.0.key','booking_platform_fee')
+            ->assertJsonPath('data.analytics.fee_types.0.summary.0.earned_fees',$retain ? 10 : 0)
+            ->assertJsonPath('data.analytics.fee_types.0.summary.0.refunded',$retain ? 0 : 10);
+    }
+})->with([['provider',false],['customer',true]]);
 
 
 it('classifies paid event joins as events and counts only the platform share as events fee', function () {

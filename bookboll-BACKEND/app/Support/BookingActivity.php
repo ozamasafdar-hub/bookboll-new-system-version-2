@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 
 /** Read-only activity. Each bookings.id is counted once, never once per payment. */
@@ -35,6 +36,64 @@ final class BookingActivity
             WHEN bookings.record_purpose = 'needs_review' THEN 'needs_review' ELSE 'booking' END";
     }
 
+    /** The caller scopes bookings and projects purposeSql() as activity_purpose. */
+    public static function eligible($query)
+    {
+        return $query->where('activity_purpose','booking')->whereIn('status',['pending','confirmed','completed'])
+            ->whereNull('refunded_at')->where(fn($q)=>$q->whereNull('payment_status')->orWhereNotIn('payment_status',['cancelled','refunded']));
+    }
+
+    /** Venue reservations only. A cancelled block or class session is not a lost booking. */
+    private static function reservationBreakdown($base): array
+    {
+        // EXISTS keeps one row per actor even when they hold several roles. There
+        // is no historical staff-role snapshot, so only use an identifiable
+        // canceller with one unambiguous team type as a fallback. Never infer
+        // the canceller from the creator, venue owner, or imported history user.
+        $actors = User::query()->select('users.id')->withExists([
+            'roles as platform_actor' => fn ($roles) => $roles->whereIn('roles.name', Capabilities::platformRoles()),
+            'roles as provider_actor' => fn ($roles) => $roles->whereIn('roles.name', Capabilities::providerRoles()),
+        ]);
+
+        // A missing cancelled_by can also mean a deleted account or an import.
+        // Only the system's own cancellation history identifies automated actions.
+        $actor = "CASE
+            WHEN activity_status <> 'cancelled' THEN NULL
+            WHEN JSON_UNQUOTE(JSON_EXTRACT(activity.creation_context, '$.event_moderator_id')) REGEXP '^[1-9][0-9]*$' THEN 'platform'
+            WHEN JSON_UNQUOTE(JSON_EXTRACT(activity.creation_context, '$.customer_cancellation')) = 'true'
+                OR activity.cancelled_by = activity.user_id THEN 'customer'
+            WHEN activity.cancelled_by IS NULL AND (
+                SELECT bh.description LIKE 'Cancelled by System.%'
+                    OR bh.description LIKE 'Booking cancelled from % to cancelled by System.'
+                FROM booking_histories bh WHERE bh.booking_id = activity.id
+                    AND bh.action = 'booking_cancelled' ORDER BY bh.id DESC LIMIT 1
+            ) THEN 'automated'
+            WHEN actor.platform_actor AND NOT actor.provider_actor THEN 'platform'
+            WHEN actor.provider_actor AND NOT actor.platform_actor THEN 'provider'
+            ELSE 'unknown' END";
+        $groups = $base->where('activity_purpose', 'booking')
+            ->leftJoinSub($actors, 'actor', 'actor.id', '=', 'activity.cancelled_by')
+            ->selectRaw("activity_status, $actor AS actor_type, COUNT(*) AS n")
+            ->groupBy('activity_status', 'actor_type')->get();
+
+        $reservations = ['total'=>0, 'pending'=>0, 'confirmed'=>0, 'completed'=>0, 'no_show'=>0, 'other'=>0];
+        $cancellations = ['total'=>0, 'customer'=>0, 'provider'=>0, 'platform'=>0, 'automated'=>0, 'unknown'=>0];
+        foreach ($groups as $group) {
+            $count = (int) $group->n;
+            $reservations['total'] += $count;
+            if ($group->activity_status === 'cancelled') {
+                $cancellations['total'] += $count;
+                $cancellations[$group->actor_type] += $count;
+            } else {
+                $key = in_array($group->activity_status, ['pending','confirmed','completed','no_show'], true)
+                    ? $group->activity_status : 'other';
+                $reservations[$key] += $count;
+            }
+        }
+
+        return compact('reservations', 'cancellations');
+    }
+
     public static function summarize($query, array $filters, bool $summaryOnly = false, $financialQuery = null): array
     {
         $source = (clone $query)->reorder()->setEagerLoads([])->select('bookings.*')
@@ -42,8 +101,7 @@ final class BookingActivity
             ->selectRaw(self::statusSql().' AS activity_status');
         $base = fn () => DB::query()->fromSub(clone $source->toBase(), 'activity');
         // Counts booking activity, including unpaid reservations; never claims these are visits or receipts.
-        $eligible = fn () => $base()->where('activity_purpose','booking')->whereIn('status',['pending','confirmed','completed'])
-            ->whereNull('refunded_at')->where(fn($q)=>$q->whereNull('payment_status')->orWhereNotIn('payment_status',['cancelled','refunded']));
+        $eligible = fn () => self::eligible($base());
         $matched = $base()->count();
         $count = $eligible()->count();
         $identifiedQuery=fn()=>$eligible()->whereNotNull('user_id')->whereNotIn('user_id',\App\Models\User::where('email','walkin@bookboll.local')->select('id'));
@@ -103,6 +161,7 @@ final class BookingActivity
             ])->all();
         return [
             'version'=>1,'matched'=>$matched,'active'=>$count,'customers'=>$customers,'identified_bookings'=>$identified,
+            ...self::reservationBreakdown($base()),
             'walk_in_bookings'=>$count-$identified,'per_customer'=>$customers ? round($identified/$customers,2) : null,
             'repeat_customers'=>$repeat,'repeat_pct'=>$customers ? round($repeat/$customers*100,1) : null,
             'slot_blocks'=>$base()->where('activity_purpose','provider_slot_block')->count(),

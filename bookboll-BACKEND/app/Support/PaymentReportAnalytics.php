@@ -31,7 +31,7 @@ final class PaymentReportAnalytics
     public function add(array $row): void
     {
         if ($row['row_kind'] === 'receipt' || in_array($row['category'], ['unclassified', 'cancelled_uncollected'], true)) return;
-        if ($kind = BookbollFeeType::kind($row)) {
+        if ($kind = BookbollFeeType::kind($row, groupByService: true)) {
             $feeRow = array_merge($row, ['fee_status'=>BookbollFeeType::feeStatus($row)]);
             if (!empty($row['retained_platform_fee'])) $feeRow['status'] = $feeRow['fee_status'];
             $this->bucket('fee_types', $kind, $feeRow, BookbollFeeType::LABELS[$kind]);

@@ -6,7 +6,8 @@ const s=computed(()=>props.busy ? null : props.data)
 </script>
 <template>
   <section class="bk-summary" aria-label="Booking activity totals" :aria-busy="busy">
-    <article><span>Matching records</span><strong>{{ activityCount(s?.matched) }}</strong><small>All statuses · includes slot blocks</small></article>
+    <article v-if="s?.cancellations"><span>Cancelled reservations</span><strong>{{ activityCount(s.cancellations.total) }}</strong><small>Excludes blocks and membership sessions</small></article>
+    <article v-else><span>Matching records</span><strong>{{ activityCount(s?.matched) }}</strong><small>All statuses · includes slot blocks</small></article>
     <article><span>Customer bookings</span><strong>{{ activityCount(s?.active) }}</strong><small>Pending, confirmed &amp; completed · excludes refunds &amp; blocks</small></article>
     <article><span>Booking customers</span><strong>{{ activityCount(s?.customers) }}</strong><small>Distinct customers in these bookings</small></article>
     <article><span>Bookings per customer</span><strong>{{ s?.per_customer == null ? '—' : `${s.per_customer.toFixed(2)}×` }}</strong><small v-if="s">{{ s.repeat_pct == null ? 'No identified booking customers' : `${s.repeat_pct}% booked more than once in this period` }}</small></article>

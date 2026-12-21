@@ -101,6 +101,47 @@ it('keeps refunded deposits pending and never revives cancelled or completed boo
     activityReport($this, ['status'=>'pending'])->assertOk()->assertJsonPath('data.pagination.total', 1);
 });
 
+it('reconciles scoped venue booking statuses and distinguishes cancellation actors without counting blocks or sessions', function () {
+    $provider = User::factory()->create();
+    $provider->assignRole('provider_admin', 'staff');
+    $ambiguous = User::factory()->create();
+    $ambiguous->assignRole('staff', 'super_admin');
+    $cancel = fn ($actor = null, $extra = []) => activityBooking($this, $extra + [
+        'status'=>'cancelled', 'cancelled_by'=>$actor?->id, 'cancelled_at'=>now(),
+    ]);
+    $cancel($provider);
+    $cancel($this->admin);
+    $cancel($this->customer);
+    $cancel($provider, ['user_id'=>$provider->id]); // Own customer booking.
+    $cancel()->forceFill(['creation_context'=>['event_moderator_id'=>$this->admin->id]])->saveQuietly();
+    $cancel()->forceFill(['creation_context'=>['customer_cancellation'=>true]])->saveQuietly();
+    $cancel()->history()->create(['action'=>'booking_cancelled', 'user_id'=>$this->customer->id,
+        'description'=>'Cancelled by System. Reason: Payment was not completed.']);
+    $cancel()->history()->create(['action'=>'booking_cancelled', 'user_id'=>$this->customer->id,
+        'description'=>'Booking cancelled during import']);
+    $cancel($ambiguous);
+    $cancel(User::factory()->create()); // No recognised team role, unrelated to customer.
+    $cancel($this->admin, ['record_purpose'=>'membership_session']);
+    $cancel($this->customer, ['payment_status'=>'payment_skipped']);
+    $cancel($provider, ['date'=>'2026-11-09']);
+    activityBooking($this, ['status'=>'pending', 'payment_status'=>'pending']);
+    activityBooking($this, ['status'=>'pending', 'payment_status'=>'deposit_paid']);
+    activityBooking($this, ['status'=>'completed']);
+
+    $filters = ['analytics_only'=>1, 'date_from'=>'2026-11-10'];
+    $report = activityReport($this, $filters)->assertOk()->json('data.activity');
+    expect($report['reservations'])->toEqual(['total'=>13, 'pending'=>1, 'confirmed'=>1, 'completed'=>1, 'no_show'=>0, 'other'=>0])
+        ->and($report['cancellations'])->toEqual(['total'=>10, 'customer'=>3, 'provider'=>1, 'platform'=>2, 'automated'=>1, 'unknown'=>3])
+        // The booking page already excludes class sessions but includes blocks.
+        ->and($report['cancelled'])->toBe(11)
+        ->and($report['matched'])->toBe(14);
+    $empty = activityReport($this, $filters + ['search'=>'missing-record'])->assertOk()->json('data.activity');
+    expect(array_sum($empty['reservations']))->toBe(0)->and(array_sum($empty['cancellations']))->toBe(0);
+    $confirmed = activityReport($this, $filters + ['status'=>'confirmed'])->assertOk()->json('data.activity');
+    // The existing Confirmed dashboard filter includes completed sessions.
+    expect($confirmed['reservations']['total'])->toBe(2)->and($confirmed['cancellations']['total'])->toBe(0);
+});
+
 it('uses the same records for table, charts and analytics and never multiplies a booking by its receipts',function(){
     $b=activityBooking($this);
     foreach([20,80] as $amount) Payment::create(['user_id'=>$b->user_id,'payment_id'=>'QA-'.Str::uuid(),'booking_id'=>$b->id,'amount'=>$amount,'currency'=>'QAR','status'=>'paid','method'=>'online','type'=>'full']);

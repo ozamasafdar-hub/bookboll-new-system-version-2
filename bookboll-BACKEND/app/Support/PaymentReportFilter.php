@@ -58,7 +58,11 @@ final class PaymentReportFilter
         foreach (self::FIELDS as $filter => $key) {
             $values = self::values($filters[$filter] ?? null);
             if (!$values) continue;
-            $actual = (string) ($key === 'fee_kind' ? BookbollFeeType::kind($row) : ($row[$key] ?? ''));
+            // A service filter must return the same commissions as its analytics
+            // row, even when following the link into the historical register.
+            $actual = (string) ($key === 'fee_kind'
+                ? BookbollFeeType::kind($row, groupByService: !in_array('retained_refund_fee', $values, true))
+                : ($row[$key] ?? ''));
             if ($key === 'method') $actual = self::method($actual);
             // Ownership follows the payment's historical snapshot, not today's
             // venue owner or the fee recipient (external fees also go to Bookboll).
