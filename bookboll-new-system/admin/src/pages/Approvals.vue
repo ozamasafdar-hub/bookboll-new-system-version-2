@@ -1,11 +1,13 @@
 <script setup>
 import {ref,computed,watch,nextTick} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {Check,X,Search,RefreshCw,ArrowUpRight,ArrowLeft,Building2,MapPin,GraduationCap,CalendarDays,Landmark,TriangleAlert,ShieldCheck,Plus,FilePenLine,History,UserRound,Clock3,MessageSquareText,ChevronRight,Image,Globe,Mail,Phone,RotateCcw} from 'lucide-vue-next'
+import {Inbox,ArrowDownWideNarrow,ArrowUpNarrowWide,ListFilter,ChevronDown,Wallet,Check,X,Search,RefreshCw,ArrowUpRight,ArrowLeft,Building2,MapPin,GraduationCap,CalendarDays,Landmark,TriangleAlert,ShieldCheck,Plus,FilePenLine,History,UserRound,Clock3,MessageSquareText,ChevronRight,Image,Globe,Mail,Phone,RotateCcw} from 'lucide-vue-next'
 import {useCurrentUser} from '../lib/currentUser.js'
 import {CAP} from '../lib/permissions.js'
 import {firstError,fetchApprovalsDashboard,approveContent,requestContentChanges,bulkApproveContent} from '../lib/approvals.js'
 import {reviewComparison,submissionKind,submissionLabel,groupLabels} from '../lib/approvalPresentation.js'
+import ReviewBanner from '../components/ReviewBanner.vue'
+import {walletMoney} from '../lib/walletDirectory.js'
 import ApprovalValue from '../components/ApprovalValue.vue'
 import {dialogFocus as vDialogFocus} from '../lib/dialogFocus.js'
 import {pushToast} from '../lib/toast.js'
@@ -52,7 +54,37 @@ const attention=computed(()=>[
   ...historyRows.value.filter(h=>h.status==='changes_requested'&&h._type!=='business'),
 ])
 const historyRows=computed(()=>history.value.map(h=>({...h.reviewed,id:`decision-${h.id}`,source_id:h.entity_id,_type:h.entity_type,status:h.decision,reason:h.reason,reviewer_name:h.reviewer_name,decided_at:h.created_at,readonly:true})))
-const rows=computed(()=>{const source=tab.value==='history'?historyRows.value:tab.value==='attention'?attention.value:items.value;return source.filter(i=>(!type.value||i._type===type.value)&&`${i.name} ${i.business_name||''} ${i.submitted_by_name||''}`.toLowerCase().includes(search.value.toLowerCase())).sort((a,b)=>new Date(b.decided_at||b.submitted_at||b.created_at||0)-new Date(a.decided_at||a.submitted_at||a.created_at||0))})
+const oldestFirst=ref(false), searchInput=ref(null)
+const timestamp = item => item.decided_at || item.submitted_at || item.created_at
+const dayFormat = new Intl.DateTimeFormat(undefined,{day:'numeric',month:'short',year:'numeric'})
+const timeFormat = new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',timeZoneName:'short'})
+function datePart(value) {
+  return value&&Number.isFinite(Date.parse(value)) ? dayFormat.format(new Date(value)) : 'Not recorded'
+}
+function timePart(value) {
+  return value&&Number.isFinite(Date.parse(value)) ? timeFormat.format(new Date(value)) : ''
+}
+function clearFilters() {
+  type.value=''
+  search.value=''
+  searchInput.value?.focus()
+}
+const rows=computed(()=>{
+  const source=tab.value==='history'?historyRows.value:tab.value==='attention'?attention.value:items.value
+  const query=search.value.trim().toLowerCase()
+  const order=oldestFirst.value?1:-1
+  return source.filter(item=>{
+    if(type.value&&item._type!==type.value)return false
+    return !query || [item.name,item.business_name,item.submitted_by_name,item.reviewer_name,item.pending_content?.name]
+      .filter(Boolean).join(' ').toLowerCase().includes(query)
+  }).sort((a,b)=>order*((Date.parse(timestamp(a))||0)-(Date.parse(timestamp(b))||0)))
+})
+function statusIcon(item) {
+  if(item.readonly)return item.status==='approved'?Check:MessageSquareText
+  if(item._type==='payout')return Clock3
+  if(item._type==='refund')return RotateCcw
+  return submissionKind(item)==='new'?Plus:FilePenLine
+}
 const canBulk=i=>['listing','program'].includes(i._type)&&i.approval_status==='approved'&&i.pending_content&&!i.readiness?.length&&!i.readonly
 const chosen=computed(()=>rows.value.filter(i=>selected.value.includes(`${i._type}:${i.id}`)&&canBulk(i)))
 const comparison=computed(()=>reviewComparison(review.value)),changes=computed(()=>comparison.value.filter(f=>f.changed))
@@ -74,11 +106,26 @@ function date(value){if(!value)return 'Not recorded';const d=new Date(value);ret
 function statusLabel(item){return item.readonly?(item.status==='approved'?'Approved':'Changes requested'):item._type==='payout'?(item.status==='processing'?'Processing':'Payout request'):item._type==='refund'?'Refund review':submissionLabel(item)}
 function tone(item){return item.readonly?(item.status==='approved'?'success':'warning'):['payout','refund'].includes(item._type)?'warning':submissionKind(item)==='new'?'info':'purple'}
 function changedSummary(item){const list=reviewComparison(item).filter(f=>f.changed);return list.length?`${list.length} ${list.length===1?'change':'changes'}: ${list.slice(0,3).map(f=>f.label.toLowerCase()).join(', ')}${list.length>3?'…':''}`:submissionKind(item)==='resubmission'?'Updated submission for another review':''}
-function setReview(item){review.value=item;needsRefresh.value=false;detailTab.value=submissionKind(item)==='new'?'overview':'changes';reason.value='';requesting.value=false;error.value=''}
+function setReview(item){review.value=item;needsRefresh.value=false;detailTab.value=item.readonly?'activity':submissionKind(item)==='new'?'overview':'changes';reason.value='';requesting.value=false;error.value=''}
 function open(item){reviewTrail.value=[];setReview(item);if(!item.readonly)router.replace({query:{...route.query,type:item._type,review:item.id}})}
 function escapeReview(){if(busy.value)return;if(requesting.value)requesting.value=false;else close()}
 watch([detailTab,review],async()=>{await nextTick();reviewBody.value?.scrollTo(0,0)})
-function close(){if(busy.value)return;review.value=null;needsRefresh.value=false;error.value='';requesting.value=false;const q={...route.query};delete q.review;router.replace({query:q})}
+function returnToQueue() {
+  const query={...route.query}
+  delete query.review
+  if(type.value)query.type=type.value
+  else delete query.type
+  router.replace({query})
+}
+function close(){
+  if(busy.value)return
+  const fromQueue=review.value?.readonly
+  review.value=null
+  needsRefresh.value=false
+  error.value=''
+  requesting.value=false
+  if(!fromQueue)returnToQueue()
+}
 function openRouteReview(){
   const k=String(route.query.type||'')
   if(k==='business'){
@@ -91,8 +138,10 @@ function openRouteReview(){
     return
   }
   if(!Object.hasOwn(filterTypes.value,k))return
-  type.value=k
+  // Opening a drawer adds its type to the URL. Keep the user's queue filter intact.
+  if(!review.value)type.value=k
   const item=items.value.find(i=>i._type===k&&String(i.id)===String(route.query.review||''))
+  if(item?.review_url){router.replace(item.review_url);return}
   if(item&&!(review.value?._type===k&&String(review.value.id)===String(item.id)&&review.value.review_version===item.review_version))setReview(item)
 }
 watch(()=>[route.query.type,route.query.review],openRouteReview)
@@ -116,7 +165,7 @@ async function decide(action){
     requesting.value=false
     await load(false)
     if(reviewTrail.value.length)returnToReview()
-    else{const q={...route.query};delete q.review;router.replace({query:q})}
+    else returnToQueue()
     pushToast(action==='approve'?'Submission approved':'Changes requested','success')
   }catch(e){error.value=e.message}
   finally{busy.value=false}
@@ -141,23 +190,94 @@ async function bulk(){
 </script>
 <template>
  <div class="page approval-workspace">
-  <header class="page-header"><div><h1>Approvals</h1><p>New submissions, proposed changes and review history.</p></div><button class="review-button secondary" :disabled="loading||busy" @click="load()"><RefreshCw :size="16" :class="{spinning:loading}"/>Refresh</button></header>
-  <p v-if="error&&!review" class="review-notice danger" role="alert">{{error}}</p>
-  <nav class="review-tabs" aria-label="Approval queues"><button :aria-current="tab==='review'?'page':undefined" @click="tab='review'"><FilePenLine :size="17"/>To review <span>{{items.length}}</span></button><button :aria-current="tab==='attention'?'page':undefined" @click="tab='attention'"><TriangleAlert :size="17"/>Needs attention <span>{{attention.length}}</span></button><button :aria-current="tab==='history'?'page':undefined" @click="tab='history'"><History :size="17"/>History</button></nav>
-  <section class="review-list" :aria-busy="loading">
-   <div class="review-tools"><label class="review-search"><Search :size="18"/><input v-model="search" aria-label="Search approvals" placeholder="Search submission, business or person"/></label><select v-model="type" aria-label="Submission type"><option value="">All types</option><option v-for="(name,key) in filterTypes" :key="key" :value="key">{{name}}</option></select></div>
-   <div class="review-list-caption"><span>{{rows.length}} {{rows.length===1?'submission':'submissions'}} <small>Latest first</small></span><button v-if="chosen.length" class="review-button approve" :disabled="busy" @click="bulk"><Check :size="16"/>Approve {{chosen.length}} selected updates</button></div>
-   <div v-if="loading&&!items.length" class="review-empty">Loading submissions…</div><div v-else-if="!rows.length" class="review-empty"><ShieldCheck :size="32"/><strong>{{search||type?'No matching submissions':'You’re all caught up'}}</strong><span>{{search||type?'Try another search or submission type.':'New submissions will appear here.'}}</span></div>
+  <ReviewBanner title="Approvals" variant="approvals">
+   <nav class="review-tabs" aria-label="Approval queues">
+    <button :aria-current="tab==='review'?'page':undefined" @click="tab='review'"><Inbox :size="17"/><b>To review</b><span>{{items.length}}</span></button>
+    <button :aria-current="tab==='attention'?'page':undefined" @click="tab='attention'"><TriangleAlert :size="17"/><b>Needs attention</b><span>{{attention.length}}</span></button>
+    <button :aria-current="tab==='history'?'page':undefined" @click="tab='history'"><History :size="17"/><b>History</b><span>{{historyRows.length}}</span></button>
+   </nav>
+  </ReviewBanner>
+
+  <section class="review-list" :aria-busy="loading" aria-label="Submissions">
+   <div class="review-tools">
+    <div class="review-search">
+     <Search :size="17"/>
+     <input ref="searchInput" v-model="search" aria-label="Search approvals" placeholder="Search submissions" @keydown.esc="search=''"/>
+     <button v-if="search" aria-label="Clear search" @click="search='';searchInput.focus()"><X :size="16"/></button>
+    </div>
+    <label class="review-filter">
+     <ListFilter :size="17"/>
+     <select v-model="type" aria-label="Submission type">
+      <option value="">All types</option>
+      <option v-for="(name,key) in filterTypes" :key="key" :value="key">{{name}}</option>
+     </select>
+     <ChevronDown :size="15"/>
+    </label>
+    <button class="review-button secondary review-sort" :title="oldestFirst?'Sort by latest first':'Sort by oldest first'" @click="oldestFirst=!oldestFirst">
+     <component :is="oldestFirst?ArrowUpNarrowWide:ArrowDownWideNarrow" :size="17"/>{{oldestFirst?'Oldest first':'Latest first'}}
+    </button>
+    <button class="review-button secondary review-refresh" aria-label="Refresh" title="Refresh" :disabled="loading||busy" @click="load(false)">
+     <RefreshCw :size="17" :class="{spinning:loading}"/><span>Refresh</span>
+    </button>
+   </div>
+   <p v-if="error&&!review" class="review-notice danger" role="alert"><TriangleAlert :size="18"/>{{error}}</p>
+   <div v-if="chosen.length" class="review-selection">
+    <button aria-label="Clear selection" @click="selected=[]"><X :size="16"/>Clear</button>
+    <button class="review-button approve" :disabled="busy||loading" @click="bulk"><Check :size="16"/>Approve {{chosen.length}} selected {{chosen.length===1?'update':'updates'}}</button>
+   </div>
+   <div class="review-list-caption">
+    <div>
+     <span aria-live="polite">{{loading?'Refreshing…':rows.length+' '+(tab==='history'?(rows.length===1?'decision':'decisions'):(rows.length===1?'submission':'submissions'))}}</span>
+     <button v-if="search||type" class="review-reset" @click="clearFilters">Clear filters</button>
+    </div>
+    <span>Type &amp; status</span>
+    <span>{{tab==='history'?'Reviewed':tab==='attention'?'Date':'Submitted'}}</span>
+   </div>
+   <div v-if="loading&&!rows.length" class="review-empty" role="status"><RefreshCw :size="27" class="spinning"/>Loading submissions…</div>
+   <div v-else-if="error&&!rows.length" class="review-empty">
+    <button class="review-button secondary" :disabled="busy" @click="load(false)">Try again</button>
+   </div>
+   <div v-else-if="!rows.length" class="review-empty">
+    <span class="review-empty-icon"><component :is="search||type?Search:tab==='history'?History:ShieldCheck" :size="31"/></span>
+    <strong>{{search||type?'No matching submissions':tab==='history'?'No decisions yet':tab==='attention'?'Nothing needs attention':'You’re all caught up'}}</strong>
+    <span>{{search||type?'Try a different name or submission type.':tab==='history'?'Completed reviews will appear here.':tab==='attention'?'Issues and change requests will appear here.':'New submissions will appear here.'}}</span>
+   </div>
    <article v-for="item in rows" :key="`${item._type}:${item.id}`" class="review-row">
-    <input v-if="canBulk(item)" v-model="selected" type="checkbox" :value="`${item._type}:${item.id}`" :aria-label="`Select ${item.name}`"/>
-    <span class="review-type-icon"><component :is="icons[item._type]||Building2" :size="21"/></span>
-    <div class="review-identity"><div class="review-row-labels"><span>{{types[item._type]}}</span><span class="review-badge" :data-tone="tone(item)"><component :is="item.readonly?(item.status==='approved'?Check:MessageSquareText):submissionKind(item)==='new'?Plus:FilePenLine" :size="12"/>{{statusLabel(item)}}</span></div><strong>{{item.name}}</strong><p>{{item.business_name||'Bookboll'}}</p><small class="review-row-time"><Clock3 :size="13"/>{{date(item.decided_at||item.submitted_at||item.created_at)}}</small><p v-if="changedSummary(item)" class="review-change-summary">{{changedSummary(item)}}</p><small v-if="item.readiness?.length" class="review-warning"><TriangleAlert :size="14"/>{{item.readiness[0]}}</small></div>
-    <router-link v-if="item.review_url" :to="item.review_url" class="review-button primary">Review <ArrowUpRight :size="16"/></router-link><button v-else class="review-button primary" @click="open(item)">{{item.readonly?'View decision':'Review'}}<ChevronRight :size="16"/></button>
+    <div class="review-subject">
+     <span class="review-type-icon" :data-type="item._type"><component :is="icons[item._type]||Building2" :size="21"/></span>
+     <div class="review-identity">
+      <strong>{{item.name}}</strong>
+      <p><span v-if="item._type==='payout' && item.currency==='AUD' && item.amount_minor!=null" class="review-amount">{{walletMoney(item.amount_minor,item.currency)}}</span>{{item.business_name||'Bookboll'}}</p>
+      <small v-if="item.readiness?.length&&!item.readonly" class="review-warning"><TriangleAlert :size="14"/>{{item.readiness[0]}}</small>
+      <p v-else-if="item.readonly&&item.reviewer_name" class="review-by"><UserRound :size="13"/>Reviewed by {{item.reviewer_name}}</p>
+      <p v-else-if="changedSummary(item)" class="review-change-summary">{{changedSummary(item)}}</p>
+     </div>
+    </div>
+    <div class="review-row-labels">
+     <span>{{types[item._type]}}</span>
+     <span class="review-badge" :data-tone="tone(item)">
+      <component :is="statusIcon(item)" :size="13"/>{{statusLabel(item)}}
+     </span>
+    </div>
+    <div class="review-row-time" :title="date(timestamp(item))">
+     <span>{{datePart(timestamp(item))}}</span>
+     <small v-if="timePart(timestamp(item))"><Clock3 :size="12"/>{{timePart(timestamp(item))}}</small>
+    </div>
+    <div class="review-row-actions">
+     <label v-if="canBulk(item)" class="review-select" title="Select for bulk approval">
+      <input v-model="selected" type="checkbox" :disabled="busy||loading" :value="`${item._type}:${item.id}`" :aria-label="`Select ${item.name}`"/>
+     </label>
+     <router-link v-if="item.review_url" :to="item.review_url" class="review-button primary">Review <ArrowUpRight :size="16"/></router-link>
+     <button v-else class="review-button primary" :disabled="busy||loading" @click="open(item)">{{item.readonly?'View decision':'Review'}}<ChevronRight :size="16"/></button>
+    </div>
    </article>
   </section>
-  <footer v-if="isSuperAdmin" class="review-links"><router-link to="/payment-setup?payouts=1"><Landmark :size="16"/>Provider payout requests <ArrowUpRight :size="14"/></router-link><router-link to="/bookboll-balance">Bookboll withdrawals <ArrowUpRight :size="14"/></router-link></footer>
+  <footer v-if="isSuperAdmin" class="review-links">
+   <router-link to="/payment-setup?payouts=1"><Landmark :size="16"/>Provider payout requests <ArrowUpRight :size="14"/></router-link>
+   <router-link to="/bookboll-balance"><Wallet :size="16"/>Bookboll withdrawals <ArrowUpRight :size="14"/></router-link>
+  </footer>
   <Teleport to="body"><div v-if="review" class="review-backdrop" @click.self="close"><section v-dialog-focus="escapeReview" role="dialog" aria-modal="true" aria-labelledby="approval-title" class="review-drawer">
-   <header><div class="review-title"><span class="review-type-icon"><component :is="icons[review._type]" :size="23"/></span><div><small>{{types[review._type]}}</small><h2 id="approval-title">{{review.name}}</h2><span class="review-badge" :data-tone="tone(review)">{{statusLabel(review)}}</span></div></div><button class="review-close" aria-label="Close review" :disabled="busy" @click="close"><X :size="21"/></button></header>
+   <header><div class="review-title"><span class="review-type-icon" :data-type="review._type"><component :is="icons[review._type]||Building2" :size="23"/></span><div><small>{{types[review._type]}}</small><h2 id="approval-title">{{review.name}}</h2><span class="review-badge" :data-tone="tone(review)"><component :is="statusIcon(review)" :size="13"/>{{statusLabel(review)}}</span></div></div><button class="review-close" aria-label="Close review" :disabled="busy" @click="close"><X :size="21"/></button></header>
    <nav v-if="!requesting" class="review-detail-tabs" aria-label="Review sections"><button v-for="entry in detailTabs" :key="entry.id" :aria-current="detailTab===entry.id?'page':undefined" @click="detailTab=entry.id"><component :is="entry.icon" :size="16"/>{{entry.label}}<span v-if="entry.count!=null">{{entry.count}}</span></button></nav>
    <div ref="reviewBody" class="review-body">
     <button v-if="reviewTrail.length&&!requesting" class="review-back-link" :disabled="busy" @click="returnToReview"><ArrowLeft :size="15"/>Back to {{types[reviewTrail.at(-1)._type].toLowerCase()}} review</button>

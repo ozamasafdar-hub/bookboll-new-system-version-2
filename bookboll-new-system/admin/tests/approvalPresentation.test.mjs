@@ -48,6 +48,36 @@ test('business decisions stay read-only in History and out of both active queues
   assert.equal(state.type.value,'')
 })
 
+test('opening and closing an approval preserves the mixed queue and its search', async t=>{
+  const query={}
+  const {state,redirects}=approvals(t,query)
+  await state.load()
+  state.search.value='Court'
+  state.open(state.items.value[0])
+  Object.assign(query,redirects.at(-1).query)
+  state.openRouteReview()
+  assert.equal(state.type.value,'')
+  state.close()
+  assert.deepEqual(redirects.at(-1).query,{})
+  assert.equal(state.search.value,'Court')
+  state.clearFilters()
+  assert.equal(state.rows.value.length,2)
+})
+
+test('queue sorting uses the submission date, and history opens a read-only decision', async t=>{
+  const {state}=approvals(t)
+  await state.load()
+  state.items.value[0].submitted_at='2026-01-01T13:00:00Z'
+  state.items.value[1].submitted_at='2026-01-02T13:00:00Z'
+  assert.equal(state.rows.value[0]._type,'program')
+  state.oldestFirst.value=true
+  assert.equal(state.rows.value[0]._type,'listing')
+  state.tab.value='history'
+  state.open(state.rows.value[0])
+  assert.equal(state.detailTab.value,'activity')
+  assert.equal(state.review.value.readonly,true)
+})
+
 test('old signup links open a permitted directory entry without exposing approval actions',async t=>{
   for(const team of [true,false]){
     const {state,redirects}=approvals(t,{type:'business',review:'7'},team)

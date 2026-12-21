@@ -25,8 +25,10 @@ import WhatsappIcon from '../components/WhatsappIcon.vue'
 import {
   Flag, Search, MapPin, CalendarDays, Users, Gift, Trophy, Eye, Trash2,
   RotateCcw, AlertTriangle, ShieldCheck, X, ChevronLeft, ChevronRight,
-  ImageOff, ExternalLink, RefreshCw,
+  ExternalLink, RefreshCw, Layers3, Ticket, UserRound, CreditCard, Clock3, MessageSquareText, Phone,
 } from 'lucide-vue-next'
+import ReviewBanner from '../components/ReviewBanner.vue'
+import { CAP } from '../lib/permissions.js'
 import FilterBar from '../components/FilterBar.vue'
 import EventPaymentDetails from '../components/EventPaymentDetails.vue'
 import EventCancellationDialog from '../components/EventCancellationDialog.vue'
@@ -48,15 +50,8 @@ import {
   firstError as commErr,
 } from '../lib/communityModeration.js'
 
-const { currentUser, isSuperAdmin, isCountryAdmin, currentOwnerUserId, role } = useCurrentUser()
-// Platform roles see events in their jurisdiction (super admin: everywhere);
-// providers see only events held at their own venues.
-const isPlatformAdmin = computed(() =>
-  isSuperAdmin.value
-  || isCountryAdmin.value
-  || role.value === 'platform_staff'
-  || role.value === 'admin'
-)
+const { currentUser, isSuperAdmin, can } = useCurrentUser()
+const canModerate = computed(() => can(CAP.MODERATE_EVENTS))
 const confirm = useConfirm()
 const inputPrompt = useInputPrompt()
 const toast = useToast()
@@ -71,8 +66,9 @@ const countries = ref([])
 const cid = v => (v === null || v === undefined || v === '') ? '' : String(v)
 // All venues (id, city_id) — loaded for country_admin / platform_staff so the
 // jurisdiction helper can map each venue to its country.
+const scopedIds = ids => ids && new Set(Array.from(ids, cid))
 const allLocations = ref([])
-const { allowedLocationIds, jurisdictionCountryIds, scopeCountries, scopeCities } = useJurisdiction({ locations: allLocations, cities })
+const { isPlatformRole: isPlatformAdmin, allowedLocationIds, jurisdictionCountryIds, scopeCountries, scopeCities } = useJurisdiction({ locations: allLocations, cities })
 // Filter dropdown options honour the jurisdiction too (a country admin's
 // filters must not advertise other countries).
 const jCountries = computed(() => scopeCountries(countries.value))
@@ -94,10 +90,51 @@ const lbList = ref([])
 const lbIdx = ref(0)
 const lbOpen = ref(false)
 
+const communities = computed(() => section.value === 'communities')
+const entries = computed(() => communities.value ? commFiltered.value : filtered.value)
+const statuses = [
+  { key: 'all', label: 'All', icon: Layers3 },
+  { key: 'active', label: 'Live', icon: ShieldCheck },
+  { key: 'flagged', label: 'Flagged', icon: Flag },
+  { key: 'removed', label: 'Removed', icon: Trash2 },
+]
+const statusOf = row => statuses.find(item => item.key === row.moderation_status) || { icon: AlertTriangle, label: 'Unknown' }
+const displayTitle = g => communities.value ? g.name : titleOf(g)
+const hasSearch = computed(() => Boolean(search.value.trim() || filterCountry.value.length || filterCity.value.length || paymentMode.value))
+const brokenImages = ref(new Set())
+const eventError = ref('')
+const communityError = ref('')
+const loadError = computed(() => communities.value ? communityError.value : eventError.value)
+function resetFilters() {
+  tab.value = 'all'
+  search.value = paymentMode.value = ''
+  filterCountry.value = []
+  filterCity.value = []
+}
+function switchSection(next) {
+  if (next === section.value) return
+  resetFilters()
+  section.value = next
+}
+function datePart(g, part) {
+  return new Date(g.game_date + 'T00:00:00').toLocaleDateString('en-US', { [part]: part === 'month' ? 'short' : 'numeric' })
+}
+
 // ── load ──────────────────────────────────────────────────────────────────────
 async function load() {
   loading.value = true
+  eventError.value = communityError.value = ''
+  brokenImages.value.clear()
+  try {
+    await loadQueues()
+  } catch {
+    eventError.value = communityError.value = 'Could not load moderation data.'
+  } finally {
+    loading.value = false
+  }
+}
 
+async function loadQueues() {
   // reference-data is already scoped by the API: a provider gets only the venues
   // their business owns, a platform admin gets their jurisdiction.
   const ref = await loadReferenceData()
@@ -109,7 +146,7 @@ async function load() {
   if (!isPlatformAdmin.value) {
     scopedLocationIds = ref.venues.map(l => String(l.id))
     if (!scopedLocationIds.length) {   // provider with no venues → nothing to moderate
-      rows.value = []; loading.value = false; return
+      rows.value = []; return
     }
   }
 
@@ -119,7 +156,7 @@ async function load() {
   let games = []
   const joinStats = dash.success ? (dash.data?.join_stats || {}) : {}
   if (!dash.success) {
-    toast.error(modErr(dash, 'Could not load events.'))
+    eventError.value = modErr(dash, 'Could not load events.')
   } else {
     games = dash.data?.games || []
   }
@@ -132,11 +169,11 @@ async function load() {
   // Jurisdiction (country_admin / platform_staff): only events at venues in scope,
   // plus custom-location events whose city is inside the jurisdiction's countries.
   if (isPlatformAdmin.value && !isSuperAdmin.value) {
-    const allowed = allowedLocationIds.value
-    const cSet = jurisdictionCountryIds.value
+    const allowed = scopedIds(allowedLocationIds.value)
+    const cSet = scopedIds(jurisdictionCountryIds.value)
     if (allowed) games = games.filter(x => x.location_id
-      ? allowed.has(x.location_id)
-      : cSet.has(cities.value.find(c => cid(c.id) === cid(x.city_id))?.country_id))
+      ? allowed.has(cid(x.location_id))
+      : cSet?.has(cid(cities.value.find(c => cid(c.id) === cid(x.city_id))?.country_id)))
   }
 
   const locName = id => allLocations.value.find(l => String(l.id) === String(id))?.name || ''
@@ -159,14 +196,14 @@ async function load() {
     try {
       const cDash = await fetchCommunityModerationDashboard()
       if (!cDash.success) {
-        toast.error(commErr(cDash, 'Could not load communities.'))
+        communityError.value = commErr(cDash, 'Could not load communities.')
         commRows.value = []
       } else {
         let comms = cDash.data?.communities || []
         const memberStats = cDash.data?.member_stats || {}
         if (!isSuperAdmin.value) {
-          const cSet = jurisdictionCountryIds.value
-          comms = comms.filter(x => !x.country_id || cSet.has(x.country_id))
+          const cSet = scopedIds(jurisdictionCountryIds.value)
+          if (cSet) comms = comms.filter(x => !x.country_id || cSet.has(cid(x.country_id)))
         }
         commRows.value = comms.map(x => {
           const stats = memberStats[x.id] || memberStats[String(x.id)] || {}
@@ -182,10 +219,10 @@ async function load() {
         fillMissingCities(commRows.value)
       }
     } catch {
+      communityError.value = 'Could not load communities.'
       commRows.value = []
     }
   }
-  loading.value = false
 }
 onMounted(load)
 onUnmounted(() => document.removeEventListener('keydown', onLbKey))
@@ -227,12 +264,13 @@ const filtered = computed(() => {
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 function imagesOf(g) {
+  if (communities.value) return g.cover_image ? [g.cover_image] : []
   let v = g?.images
   if (!v) return []
   if (typeof v === 'string') { try { v = JSON.parse(v) } catch { return v ? [v] : [] } }
   return Array.isArray(v) ? v.filter(Boolean) : []
 }
-const coverOf = g => imagesOf(g)[0] || ''
+const coverOf = g => imagesOf(g).find(url => !brokenImages.value.has(url)) || ''
 const typeLabel = g => (g.game_type === 'tournament' ? 'Tournament' : 'Game')
 // Reference data carries only cities that have a venue, so a community based in
 // a city with none (a Lahore cricket club, say) resolves its country but not its
@@ -259,7 +297,7 @@ const firstName = g => (g.host_name || 'there').trim().split(' ')[0]
 
 function whenLabel(g) {
   if (!g.game_date) return 'Flexible date'
-  const d = new Date(g.game_date + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+  const d = new Date(g.game_date + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
   const t = g.start_time ? ` · ${g.end_time ? fmtRange12(g.start_time, g.end_time) : fmt12(g.start_time)}` : ''
   return d + t
 }
@@ -308,8 +346,7 @@ function closeLb() { lbOpen.value = false; document.removeEventListener('keydown
 function lbPrev() { lbIdx.value = (lbIdx.value - 1 + lbList.value.length) % lbList.value.length }
 function lbNext() { lbIdx.value = (lbIdx.value + 1) % lbList.value.length }
 function onLbKey(e) {
-  if (e.key === 'Escape') closeLb()
-  else if (e.key === 'ArrowLeft') lbPrev()
+  if (e.key === 'ArrowLeft') lbPrev()
   else if (e.key === 'ArrowRight') lbNext()
 }
 
@@ -318,7 +355,7 @@ function openDetail(g) { detail.value = g }
 function closeDetail() { detail.value = null }
 function openRequestedEvent() {
   const event = rows.value.find(row => String(row.id) === String(route.query.event || ''))
-  if (event) { section.value = 'events'; detail.value = event }
+  if (event) { switchSection('events'); detail.value = event }
 }
 watch(() => route.query.event, openRequestedEvent)
 const canRestore = event => event.moderation_status !== 'active' && !(Number(event.payment_model_version)>=2 && event.status==='cancelled')
@@ -390,9 +427,9 @@ async function removeEvent(g) {
 
 async function restoreEvent(g) {
   if (!(await confirm({
-    title: `Restore “${titleOf(g)}”?`,
-    message: 'The event will be visible on the customer storefront again.',
-    danger: false, confirmText: 'Restore event',
+    title: g.moderation_status === 'flagged' ? 'Clear the flag on this event?' : `Restore “${titleOf(g)}”?`,
+    message: g.moderation_status === 'flagged' ? 'The event will stay visible to players.' : 'The event will be visible on the customer storefront again.',
+    danger: false, confirmText: g.moderation_status === 'flagged' ? 'Clear flag' : 'Restore event',
   }))) return
   if (await applyModeration(g, 'active', null)) toast.success('Event restored — it’s live again.')
 }
@@ -438,7 +475,12 @@ async function removeCommunity(c) {
   if (await applyCommunityMod(c, 'removed', reason)) toast.success('Community removed from the site.')
 }
 async function restoreCommunity(c) {
-  if (!(await confirm({ title: `Restore “${c.name}”?`, message: 'The community will be visible on the marketplace again.', danger: false, confirmText: 'Restore community' }))) return
+  const flagged = c.moderation_status === 'flagged'
+  if (!(await confirm({
+    title: flagged ? 'Clear the flag on this community?' : `Restore “${c.name}”?`,
+    message: flagged ? 'The community will stay visible to players.' : 'The community will be visible on the marketplace again.',
+    danger: false, confirmText: flagged ? 'Clear flag' : 'Restore community',
+  }))) return
   if (await applyCommunityMod(c, 'active', null)) toast.success('Community restored — it’s live again.')
 }
 </script>
@@ -446,187 +488,155 @@ async function restoreCommunity(c) {
 <template>
   <div class="page moderation-page">
     <EventCancellationDialog v-if="cancelling" :event="cancelling" @close="cancelling = null" @done="cancellationDone" />
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">Event moderation</h1>
-        <div class="page-subtitle">{{ isPlatformAdmin ? 'Review player-hosted events and take down inappropriate or spam events' : 'Review player-hosted events at your venues and take down anything inappropriate' }}</div>
+    <ReviewBanner title="Event moderation" variant="moderation">
+      <nav v-if="isPlatformAdmin" class="mod-sections" aria-label="Moderation areas">
+        <button type="button" class="mod-section" :aria-current="!communities ? 'page' : undefined" @click="switchSection('events')">
+          <CalendarDays :size="17" /><b>Events</b><span>{{ loading ? '…' : rows.length }}</span>
+        </button>
+        <button type="button" class="mod-section" :aria-current="communities ? 'page' : undefined" @click="switchSection('communities')">
+          <Users :size="17" /><b>Communities</b><span>{{ loading ? '…' : commRows.length }}</span>
+        </button>
+      </nav>
+    </ReviewBanner>
+
+    <section class="mod-inbox" :aria-label="communities ? 'Communities' : 'Events'" :aria-busy="loading">
+      <FilterBar
+        v-model:search="search"
+        v-model:country="filterCountry"
+        v-model:city="filterCity"
+        :countries="jCountries"
+        :cities="jCities"
+        :search-placeholder="communities ? 'Search communities' : 'Search events or hosts'"
+        :extra-count="paymentMode ? 1 : 0"
+        @clear="paymentMode = ''"
+      >
+        <label v-if="!communities" class="mod-payment-filter">Payment option
+          <select v-model="paymentMode">
+            <option value="">All payment options</option>
+            <option v-for="[value,label] in eventPaymentModes" :key="value" :value="value">{{ label }}</option>
+          </select>
+        </label>
+        <template #actions>
+          <button type="button" class="mod-btn mod-refresh" :disabled="loading" @click="load" aria-label="Refresh" title="Refresh">
+            <RefreshCw :size="16" :class="{ spin: loading }"/><span>Refresh</span>
+          </button>
+        </template>
+      </FilterBar>
+
+      <div class="mod-stats" role="group" aria-label="Filter by moderation status">
+        <button v-for="status in statuses" :key="status.key" type="button"
+          :class="['mod-stat', status.key]" :aria-pressed="tab === status.key" @click="tab = status.key">
+          <component :is="status.icon" :size="16" aria-hidden="true" />
+          <span class="mod-stat-l">{{ status.label }}</span>
+          <span class="mod-stat-n">{{ loading ? '…' : counts[status.key] }}</span>
+        </button>
+        <span class="mod-count" aria-live="polite">{{ loading ? 'Loading…' : entries.length + (entries.length === 1 ? ' result' : ' results') }}</span>
       </div>
-      <button class="mod-refresh" :disabled="loading" @click="load" aria-label="Refresh events" title="Refresh"><RefreshCw :size="17" :class="{ spin: loading }" /></button>
-    </div>
-
-    <!-- section toggle: user-hosted events vs communities (platform admins) -->
-    <div v-if="isPlatformAdmin" class="mod-sections">
-      <button class="mod-section" :class="{ on: section === 'events' }" @click="section = 'events'; tab = 'all'">Events</button>
-      <button class="mod-section" :class="{ on: section === 'communities' }" @click="section = 'communities'; tab = 'all'">Communities<span v-if="commRows.length" class="mod-section-n">{{ commRows.length }}</span></button>
-    </div>
-
-    <!-- stat chips double as quick filters -->
-    <div class="mod-stats" role="group" aria-label="Filter by moderation status">
-      <button class="mod-stat" :aria-pressed="tab === 'all'" :class="{ on: tab === 'all' }" @click="tab = 'all'">
-        <span class="mod-stat-n">{{ counts.all }}</span><span class="mod-stat-l">{{ section === 'communities' ? 'All communities' : 'All events' }}</span>
-      </button>
-      <button class="mod-stat active" :aria-pressed="tab === 'active'" :class="{ on: tab === 'active' }" @click="tab = 'active'">
-        <span class="mod-stat-n">{{ counts.active }}</span><span class="mod-stat-l">Live</span>
-      </button>
-      <button class="mod-stat flagged" :aria-pressed="tab === 'flagged'" :class="{ on: tab === 'flagged' }" @click="tab = 'flagged'">
-        <span class="mod-stat-n">{{ counts.flagged }}</span><span class="mod-stat-l">Flagged</span>
-      </button>
-      <button class="mod-stat removed" :aria-pressed="tab === 'removed'" :class="{ on: tab === 'removed' }" @click="tab = 'removed'">
-        <span class="mod-stat-n">{{ counts.removed }}</span><span class="mod-stat-l">Removed</span>
-      </button>
-    </div>
-
-    <FilterBar
-      v-model:search="search"
-      v-model:country="filterCountry"
-      v-model:city="filterCity"
-      :countries="jCountries"
-      :cities="jCities"
-      search-placeholder="Search event, host, sport or venue…"
-    />
-    <label v-if="section==='events'" class="mod-payment-filter">Payment option<select v-model="paymentMode"><option value="">All payment options</option><option v-for="[value,label] in eventPaymentModes" :key="value" :value="value">{{ label }}</option></select></label>
-
-    <div class="mod-results-heading"><h2>{{ section === 'communities' ? 'Communities' : 'Events' }}</h2><span aria-live="polite">{{ loading ? 'Loading…' : (section === 'communities' ? commFiltered.length : filtered.length) + ' results' }}</span><button v-if="search || filterCountry.length || filterCity.length || paymentMode || tab !== 'all'" type="button" @click="search = ''; filterCountry = []; filterCity = []; paymentMode = ''; tab = 'all'">Clear filters</button></div>
-
-    <!-- states -->
-    <div v-if="loading" class="mod-msg">Loading events…</div>
-
-    <!-- COMMUNITIES section -->
-    <template v-else-if="section === 'communities'">
-      <div v-if="!commFiltered.length" class="mod-empty">
-        <Flag :size="32" />
-        <div class="mod-empty-title">{{ tab === 'removed' ? 'Nothing removed' : tab === 'flagged' ? 'Nothing flagged' : 'No communities to review' }}</div>
-        <div class="mod-empty-sub">Customer-created communities will appear here as they’re created.</div>
+      <div v-if="loading" class="mod-empty" role="status">
+        <RefreshCw class="spin" :size="25"/>Loading {{ section }}…
+      </div>
+      <div v-else-if="loadError" class="mod-empty" role="alert">
+        <AlertTriangle :size="32" /><strong>{{ loadError }}</strong>
+        <button class="mod-btn ghost" type="button" @click="load">Try again</button>
+      </div>
+      <div v-else-if="!entries.length" class="mod-empty">
+        <span><component :is="hasSearch ? Search : ShieldCheck" :size="30"/></span>
+        <strong>{{ hasSearch ? 'No matching ' + section : tab === 'flagged' ? 'Nothing flagged' : tab === 'removed' ? 'Nothing removed' : 'No ' + (tab === 'active' ? 'live ' : '') + section }}</strong>
+        <button v-if="hasSearch || tab !== 'all'" type="button" class="mod-btn ghost" @click="resetFilters">
+          <RotateCcw :size="15" />{{ hasSearch ? 'Clear filters' : 'Show all ' + section }}
+        </button>
       </div>
       <div v-else class="mod-list">
-        <div v-for="c in commFiltered" :key="c.id" class="mod-card card" :class="'is-' + c.moderation_status">
-          <div class="mod-cover" :class="{ clickable: c.cover_image }" @click="c.cover_image && openLightbox([c.cover_image], 0)">
-            <img v-if="c.cover_image" :src="c.cover_image" :alt="c.name" />
-            <div v-else class="mod-cover-blank"><Users :size="22" /></div>
-          </div>
-          <div class="mod-body">
-            <div class="mod-row1">
-              <span class="mod-type">Community</span>
-              <h3 class="mod-title">{{ c.name }}</h3>
-              <span class="mod-status" :class="c.moderation_status">
-                <ShieldCheck v-if="c.moderation_status === 'active'" :size="12" />
-                <AlertTriangle v-else-if="c.moderation_status === 'flagged'" :size="12" />
-                <Trash2 v-else :size="12" />
-                {{ c.moderation_status === 'removed' ? 'Removed' : c.moderation_status === 'flagged' ? 'Flagged' : 'Live' }}
-              </span>
-            </div>
-            <div class="mod-meta">
-              <span v-if="c.sport"><Trophy :size="13" /> {{ c.sport }}</span>
-              <span><Users :size="13" /> {{ c.memberCount }} member{{ c.memberCount === 1 ? '' : 's' }}</span>
-              <span v-if="c.cityName || c.countryName" class="mod-dim"><MapPin :size="13" /> {{ [c.cityName, c.countryName].filter(Boolean).join(', ') }}</span>
-              <span v-else class="mod-dim mod-warn">No location set</span>
-              <span class="mod-dim">by {{ c.ownerName }}</span>
-              <span class="mod-dim">{{ timeAgo(c.created_at) }}</span>
-            </div>
-            <p v-if="c.description" class="mod-desc">{{ c.description }}</p>
-            <div v-if="c.moderation_status !== 'active' && c.moderation_reason" class="mod-flagbox" :class="c.moderation_status">
-              <AlertTriangle :size="14" /><span>{{ c.moderation_reason }}</span>
-            </div>
-            <div class="mod-actions">
-              <a v-if="c.uuid" :href="communityHref(c)" target="_blank" rel="noopener" class="mod-btn"><ExternalLink :size="14" /> View</a>
-              <button v-if="c.moderation_status === 'active'" class="mod-btn warn" @click="flagCommunity(c)"><AlertTriangle :size="14" /> Flag</button>
-              <button v-if="c.moderation_status !== 'removed'" class="mod-btn danger" @click="removeCommunity(c)"><Trash2 :size="14" /> Remove</button>
-              <button v-else class="mod-btn ok" @click="restoreCommunity(c)"><RotateCcw :size="14" /> Restore</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </template>
+        <article v-for="g in entries" :key="section + g.id" class="mod-card" :class="'is-' + g.moderation_status">
+          <button v-if="coverOf(g)" class="mod-cover photo" type="button" :aria-label="'View photos of ' + displayTitle(g)"
+            @click="openLightbox(imagesOf(g), 0)">
+            <img :src="coverOf(g)" alt="" loading="lazy" @error="brokenImages.add(coverOf(g))" />
+            <span v-if="imagesOf(g).length > 1" class="mod-cover-n">+{{ imagesOf(g).length - 1 }}</span>
+          </button>
+          <time v-else-if="!communities && g.game_date" class="mod-cover event-date" :datetime="g.game_date" :title="whenLabel(g)">
+            <span>{{ datePart(g, 'month') }}</span><b>{{ datePart(g, 'day') }}</b>
+          </time>
+          <span v-else class="mod-cover mod-symbol"><component :is="communities ? Users : Trophy" :size="26" /></span>
 
-    <div v-else-if="!filtered.length" class="mod-empty">
-      <Flag :size="32" />
-      <div class="mod-empty-title">
-        {{ tab === 'removed' ? 'Nothing removed' : tab === 'flagged' ? 'Nothing flagged' : 'No events to review' }}
-      </div>
-      <div class="mod-empty-sub">
-        {{ search || filterCountry.length || filterCity.length
-          ? 'No events match your search. Try clearing the filters.'
-          : tab === 'flagged' ? 'Flag an event to keep an eye on it before deciding.'
-          : tab === 'removed' ? 'Events you take down will be listed here so you can restore them.'
-          : 'Player-hosted events will appear here as they’re created.' }}
-      </div>
-    </div>
-
-    <!-- list -->
-    <div v-else class="mod-list">
-      <div v-for="g in filtered" :key="g.id" class="mod-card card" :class="'is-' + g.moderation_status">
-        <div class="mod-cover" :class="{ clickable: imagesOf(g).length }" @click="imagesOf(g).length && openLightbox(imagesOf(g), 0)">
-          <img v-if="coverOf(g)" :src="coverOf(g)" :alt="titleOf(g)" />
-          <div v-else class="mod-cover-blank"><Trophy :size="22" /></div>
-          <span v-if="imagesOf(g).length > 1" class="mod-cover-n">+{{ imagesOf(g).length - 1 }}</span>
-        </div>
-
-        <div class="mod-body">
           <div class="mod-row1">
-            <span class="mod-type" :class="{ tourn: g.game_type === 'tournament' }">{{ typeLabel(g) }}</span>
-            <h3 class="mod-title">{{ titleOf(g) }}</h3>
             <span class="mod-status" :class="g.moderation_status">
-              <ShieldCheck v-if="g.moderation_status === 'active'" :size="12" />
-              <AlertTriangle v-else-if="g.moderation_status === 'flagged'" :size="12" />
-              <Trash2 v-else :size="12" />
-              {{ g.moderation_status === 'removed' ? 'Removed' : g.moderation_status === 'flagged' ? 'Flagged' : 'Live' }}
+              <component :is="statusOf(g).icon" :size="13" />{{ statusOf(g).label }}
             </span>
+            <span class="mod-type" v-if="!communities">
+              <component :is="g.game_type === 'tournament' ? Trophy : Ticket" :size="14"/>{{ typeLabel(g) }}
+            </span>
+            <span v-if="g.sport && g.sport !== displayTitle(g)" class="mod-sport">{{ g.sport }}</span>
+            <span v-if="communities" class="mod-sport">{{ timeAgo(g.created_at) }}</span>
           </div>
+          <h2 class="mod-title">{{ displayTitle(g) }}</h2>
 
-          <div class="mod-meta">
-            <span><CalendarDays :size="13" /> {{ whenLabel(g) }}</span>
-            <span><MapPin :size="13" /> {{ placeLabel(g) }}</span>
-            <span v-if="g.cityName" class="mod-dim">{{ g.cityName }}</span>
-            <span><Users :size="13" /> {{ spotsLabel(g) }}</span>
-            <span v-if="g.pendingCount" class="mod-dim">{{ g.pendingCount }} pending</span>
-            <span v-if="Number(g.prize_pot) > 0"><Gift :size="13" /> {{ g.currency }} {{ Number(g.prize_pot).toLocaleString() }}</span>
-          </div>
-
-          <div class="mod-host">
-            Hosted by
-            <a v-if="g.host_customer_id" :href="profileHref(g.host_customer_id)" target="_blank" rel="noopener" class="mod-host-link">
-              {{ g.host_name || 'A player' }} <ExternalLink :size="11" />
-            </a>
-            <b v-else>{{ g.host_name || 'A player' }}</b>
-            <a v-if="g.host_whatsapp" :href="waLink(g.host_whatsapp, hostMsg(g))" target="_blank" rel="noopener" class="mod-wa" title="Message host on WhatsApp"><WhatsappIcon :size="14" /></a>
-          </div>
-
-          <div class="mod-payment-line"><span class="mod-payment-badge" :class="eventPaymentTerms(g).mode">{{ eventPaymentTerms(g).label }}</span><b>{{ eventMoney(g.price_per_person,g.currency) }} / spot</b><span v-if="eventPaymentTerms(g).mode==='deposit'" class="mod-risk"><AlertTriangle :size="13"/> Host collects the remainder</span><span v-else-if="eventPaymentTerms(g).mode==='full_online'">80% host booking credit</span></div>
-
-          <p v-if="g.description" class="mod-desc">{{ g.description }}</p>
-
-          <div v-if="g.moderation_status !== 'active' && g.moderation_reason" class="mod-flagbox" :class="g.moderation_status">
-            <AlertTriangle :size="14" />
-            <div>
-              <b>{{ g.moderation_status === 'removed' ? 'Removed' : 'Flagged' }}</b>
-              <span>{{ g.moderation_reason }}</span>
-              <small v-if="g.moderated_at">{{ timeAgo(g.moderated_at) }} · by a Bookboll admin</small>
+          <div class="mod-body">
+            <template v-if="communities">
+              <div class="mod-meta">
+                <span><UserRound :size="14"/>{{ g.ownerName }}</span>
+                <span><Users :size="14"/>{{ g.memberCount }} {{ g.memberCount === 1 ? 'member' : 'members' }}</span>
+                <span :class="{ 'mod-warn': !g.cityName && !g.countryName }"><MapPin :size="14"/>{{ [g.cityName, g.countryName].filter(Boolean).join(', ') || 'No location set' }}</span>
+              </div>
+              <p v-if="g.description" class="mod-desc">{{ g.description }}</p>
+            </template>
+            <template v-else>
+              <div class="mod-meta">
+                <span><Clock3 :size="14" />{{ whenLabel(g) }}</span>
+                <span><MapPin :size="14" />{{ [placeLabel(g), g.cityName !== placeLabel(g) && g.cityName].filter(Boolean).join(', ') }}</span>
+                <span><Users :size="14"/>{{ spotsLabel(g) }}{{ g.pendingCount ? ', ' + g.pendingCount + ' pending' : '' }}</span>
+                <span v-if="Number(g.prize_pot) > 0"><Gift :size="14" /> {{ g.currency }} {{ Number(g.prize_pot).toLocaleString() }}</span>
+              </div>
+              <div class="mod-meta mod-payment-line">
+                <span class="mod-host">
+                  <UserRound :size="14" />
+                  <a v-if="g.host_customer_id" :href="profileHref(g.host_customer_id)" target="_blank" rel="noopener" class="mod-host-link">
+                    {{ g.host_name || 'A player' }} <ExternalLink :size="11" />
+                  </a>
+                  <template v-else>{{ g.host_name || 'A player' }}</template>
+                  <a v-if="g.host_whatsapp" :href="waLink(g.host_whatsapp, hostMsg(g))" target="_blank" rel="noopener" class="mod-wa"
+                     aria-label="Message host on WhatsApp" title="Message host on WhatsApp"><WhatsappIcon :size="17"/></a>
+                </span>
+                <span><CreditCard :size="14" />{{ eventMoney(g.price_per_person,g.currency) }} / spot</span>
+                <span class="mod-payment-badge" :class="eventPaymentTerms(g).mode">{{ eventPaymentTerms(g).label }}</span>
+              </div>
+            </template>
+            <div v-if="g.moderation_status !== 'active' && g.moderation_reason" class="mod-flagbox" :class="g.moderation_status">
+              <MessageSquareText :size="14" /><span>{{ g.moderation_reason }}</span>
             </div>
           </div>
-
           <div class="mod-actions">
-            <button class="mod-btn ghost" @click="openDetail(g)"><Eye :size="14" /> View details</button>
-            <button v-if="g.moderation_status === 'active'" class="mod-btn warn" @click="flagEvent(g)"><Flag :size="14" /> Flag</button>
-            <button v-if="g.moderation_status !== 'removed'" class="mod-btn danger" @click="removeEvent(g)"><Trash2 :size="14" /> {{ canCancel(g) ? 'Cancel event' : 'Remove' }}</button>
-            <button v-if="canRestore(g)" class="mod-btn ok" @click="restoreEvent(g)"><RotateCcw :size="14" /> Restore</button>
+            <a v-if="communities && g.uuid" :href="communityHref(g)" target="_blank" rel="noopener" class="mod-btn ghost">View community <ExternalLink :size="15" /></a>
+            <button v-if="!communities" class="mod-btn ghost" @click="openDetail(g)">View details <ChevronRight :size="16" /></button>
+            <div v-if="canModerate" class="mod-decisions">
+              <button v-if="g.moderation_status === 'active'" class="mod-btn warn" @click="communities ? flagCommunity(g) : flagEvent(g)">
+                <Flag :size="15"/>Flag
+              </button>
+              <button v-if="communities ? g.moderation_status !== 'active' : canRestore(g)" class="mod-btn ok"
+                @click="communities ? restoreCommunity(g) : restoreEvent(g)">
+                <RotateCcw :size="15"/>{{ g.moderation_status === 'flagged' ? 'Clear flag' : 'Restore' }}
+              </button>
+              <button v-if="g.moderation_status !== 'removed'" class="mod-btn danger" @click="communities ? removeCommunity(g) : removeEvent(g)">
+                <Trash2 :size="15"/>{{ !communities && canCancel(g) ? 'Cancel event' : 'Remove' }}
+              </button>
+            </div>
           </div>
-        </div>
+        </article>
       </div>
-    </div>
+    </section>
 
     <!-- detail modal -->
     <Teleport to="body">
       <div v-if="detail && !cancelling" class="mod-overlay" @click.self="closeDetail">
-        <div class="mod-modal" v-dialog="closeDetail">
-          <button class="mod-modal-x" @click="closeDetail" aria-label="Close"><X :size="18" /></button>
+        <div class="mod-modal" v-dialog="closeDetail" role="dialog" aria-modal="true" aria-labelledby="event-title">
+          <button type="button" class="mod-modal-x" @click="closeDetail" aria-label="Close"><X :size="18" /></button>
 
           <div class="mod-modal-head">
-            <span class="mod-type" :class="{ tourn: detail.game_type === 'tournament' }">{{ typeLabel(detail) }}</span>
+            <span class="mod-type"><Trophy :size="15" />{{ typeLabel(detail) }}{{ detail.sport ? ' · ' + detail.sport : '' }}</span>
             <span class="mod-status" :class="detail.moderation_status">
-              {{ detail.moderation_status === 'removed' ? 'Removed' : detail.moderation_status === 'flagged' ? 'Flagged' : 'Live' }}
+              <component :is="statusOf(detail).icon" :size="13"/>{{ statusOf(detail).label }}
             </span>
           </div>
-          <h2 class="mod-modal-title">{{ titleOf(detail) }}</h2>
+          <h2 id="event-title" class="mod-modal-title">{{ titleOf(detail) }}</h2>
 
           <!-- gallery -->
           <div v-if="imagesOf(detail).length" class="mod-gallery">
@@ -634,20 +644,18 @@ async function restoreCommunity(c) {
               <img :src="img" :alt="`Photo ${i + 1}`" />
             </button>
           </div>
-          <div v-else class="mod-noimg"><ImageOff :size="18" /> No photos uploaded</div>
 
           <dl class="mod-facts">
-            <div><dt>When</dt><dd>{{ whenLabel(detail) }}</dd></div>
-            <div><dt>Where</dt><dd>{{ placeLabel(detail) }}<template v-if="detail.custom_location_address"> — {{ detail.custom_location_address }}</template></dd></div>
-            <div v-if="detail.cityName"><dt>City</dt><dd>{{ detail.cityName }}</dd></div>
-            <div><dt>Players</dt><dd>{{ spotsLabel(detail) }}<span v-if="detail.pendingCount"> · {{ detail.pendingCount }} pending</span></dd></div>
-            <div v-if="Number(detail.prize_pot) > 0"><dt>Prize</dt><dd>{{ detail.currency }} {{ Number(detail.prize_pot).toLocaleString() }}<span v-if="detail.prize_note"> — {{ detail.prize_note }}</span></dd></div>
-            <div><dt>Host</dt><dd>
+            <div><dt><CalendarDays :size="14"/>When</dt><dd>{{ whenLabel(detail) }}</dd></div>
+            <div><dt><MapPin :size="14"/>Where</dt><dd>{{ [placeLabel(detail), detail.cityName !== placeLabel(detail) && detail.cityName].filter(Boolean).join(', ') }}<template v-if="detail.custom_location_address"> — {{ detail.custom_location_address }}</template></dd></div>
+            <div><dt><Users :size="14"/>Players</dt><dd>{{ spotsLabel(detail) }}<span v-if="detail.pendingCount"> · {{ detail.pendingCount }} pending</span></dd></div>
+            <div v-if="Number(detail.prize_pot) > 0"><dt><Gift :size="14"/>Prize</dt><dd>{{ detail.currency }} {{ Number(detail.prize_pot).toLocaleString() }}<span v-if="detail.prize_note"> — {{ detail.prize_note }}</span></dd></div>
+            <div><dt><UserRound :size="14"/>Host</dt><dd>
               <a v-if="detail.host_customer_id" :href="profileHref(detail.host_customer_id)" target="_blank" rel="noopener" class="mod-host-link">{{ detail.host_name || 'A player' }} <ExternalLink :size="11" /></a>
               <template v-else>{{ detail.host_name || 'A player' }}</template>
             </dd></div>
-            <div v-if="detail.host_whatsapp"><dt>Contact</dt><dd>{{ detail.host_whatsapp }} <a :href="waLink(detail.host_whatsapp, hostMsg(detail))" target="_blank" rel="noopener" class="mod-wa inline"><WhatsappIcon :size="13" /> WhatsApp</a></dd></div>
-            <div><dt>Created</dt><dd>{{ fmtDate(detail.created_at) }}</dd></div>
+            <div v-if="detail.host_whatsapp"><dt><Phone :size="14"/>Contact</dt><dd>{{ detail.host_whatsapp }} <a :href="waLink(detail.host_whatsapp, hostMsg(detail))" target="_blank" rel="noopener" class="mod-wa inline"><WhatsappIcon :size="13" /> WhatsApp</a></dd></div>
+            <div><dt><Clock3 :size="14"/>Created</dt><dd>{{ fmtDate(detail.created_at) }}</dd></div>
           </dl>
 
           <EventPaymentDetails :event="detail" :financials="financialsVisible" />
@@ -667,9 +675,9 @@ async function restoreCommunity(c) {
           </div>
 
           <div class="mod-modal-actions">
-            <button v-if="detail.moderation_status === 'active'" class="mod-btn warn" @click="flagEvent(detail)"><Flag :size="14" /> Flag for review</button>
-            <button v-if="detail.moderation_status !== 'removed'" class="mod-btn danger" @click="removeEvent(detail)"><Trash2 :size="14" /> {{ canCancel(detail) ? 'Cancel event' : 'Remove & notify host' }}</button>
-            <button v-if="canRestore(detail)" class="mod-btn ok" @click="restoreEvent(detail)"><RotateCcw :size="14" /> Restore</button>
+            <button v-if="canModerate && detail.moderation_status === 'active'" class="mod-btn warn" @click="flagEvent(detail)"><Flag :size="14" /> Flag for review</button>
+            <button v-if="canModerate && detail.moderation_status !== 'removed'" class="mod-btn danger" @click="removeEvent(detail)"><Trash2 :size="14" /> {{ canCancel(detail) ? 'Cancel event' : 'Remove & notify host' }}</button>
+            <button v-if="canModerate && canRestore(detail)" class="mod-btn ok" @click="restoreEvent(detail)"><RotateCcw :size="14" /> {{ detail.moderation_status === 'flagged' ? 'Clear flag' : 'Restore' }}</button>
             <button class="mod-btn ghost" @click="closeDetail">Close</button>
           </div>
         </div>
@@ -678,11 +686,11 @@ async function restoreCommunity(c) {
 
     <!-- fullscreen image lightbox -->
     <Teleport to="body">
-      <div v-if="lbOpen" class="mod-lb" @click.self="closeLb">
+      <div v-if="lbOpen" class="mod-lb" role="dialog" aria-modal="true" aria-label="Photo viewer" v-dialog="closeLb" @click.self="closeLb">
         <button class="mod-lb-x" @click="closeLb" aria-label="Close"><X :size="22" /></button>
-        <button v-if="lbList.length > 1" class="mod-lb-nav left" @click.stop="lbPrev"><ChevronLeft :size="28" /></button>
+        <button v-if="lbList.length > 1" class="mod-lb-nav left" aria-label="Previous photo" @click.stop="lbPrev"><ChevronLeft :size="28" /></button>
         <img :src="lbList[lbIdx]" class="mod-lb-img" :alt="`Photo ${lbIdx + 1}`" />
-        <button v-if="lbList.length > 1" class="mod-lb-nav right" @click.stop="lbNext"><ChevronRight :size="28" /></button>
+        <button v-if="lbList.length > 1" class="mod-lb-nav right" aria-label="Next photo" @click.stop="lbNext"><ChevronRight :size="28" /></button>
         <div v-if="lbList.length > 1" class="mod-lb-count">{{ lbIdx + 1 }} / {{ lbList.length }}</div>
       </div>
     </Teleport>
@@ -690,86 +698,170 @@ async function restoreCommunity(c) {
 </template>
 
 <style scoped>
-.mod-refresh { width: 38px; height: 38px; border: 1px solid var(--border); background: var(--surface, #ffffff); border-radius: 9px; color: var(--text-muted); cursor: pointer; display: flex; align-items: center; justify-content: center; }
-.mod-refresh:hover:not(:disabled) { border-color: #14b8a6; color: var(--primary-ink, #0f766e); }
-.spin { animation: modspin 1s linear infinite; }
-@keyframes modspin { to { transform: rotate(360deg); } }
-
-/* stat chips */
-.mod-stats { display: flex; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
-.mod-stat { display: flex; flex-direction: column; align-items: flex-start; min-width: 92px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface, #ffffff); cursor: pointer; transition: all .15s; }
-.mod-stat:hover { border-color: var(--border-strong, #cbd5e1); }
-.mod-stat.on { border-color: #0f766e; box-shadow: 0 0 0 1px #0f766e inset; }
-.mod-stat-n { font-size: 22px; font-weight: 800; color: var(--text); line-height: 1; }
-.mod-stat-l { font-size: 12px; font-weight: 600; color: var(--text-muted); margin-top: 4px; }
-.mod-stat.active .mod-stat-n { color: var(--positive-ink, #059669); }
-.mod-stat.flagged .mod-stat-n { color: var(--warning-ink, #d97706); }
-.mod-stat.removed .mod-stat-n { color: var(--danger-ink, #dc2626); }
-
-/* toolbar */
-.mod-toolbar { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 18px; }
-.mod-toolbar .search { flex: 1; max-width: 380px; }
-.mod-city { font: inherit; font-size: 13.5px; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface, #ffffff); color: var(--text); }
-.mod-city:focus { outline: none; border-color: #14b8a6; }
-
-.mod-msg { text-align: center; padding: 44px; color: var(--text-muted); }
-.mod-sections { display: flex; gap: 8px; margin-bottom: 14px; }
-.mod-section { display: inline-flex; align-items: center; gap: 7px; font: inherit; font-size: 13.5px; font-weight: 800; padding: 9px 18px; border-radius: 999px; border: 1.5px solid var(--border); background: var(--surface, #ffffff); color: var(--text-muted, #64748b); cursor: pointer; }
-.mod-section.on { background: var(--text, #0f172a); color: var(--surface, #ffffff); border-color: var(--text, #0f172a); }
-.mod-section-n { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; font-size: 11px; background: var(--danger-bg, #fee2e2); color: var(--danger-ink, #be123c); }
-.mod-section.on .mod-section-n { background: rgba(255,255,255,.25); color: inherit; }
-
-/* list */
-.mod-list { display: flex; flex-direction: column; gap: 14px; }
-.mod-card { display: flex; gap: 16px; padding: 16px; margin-bottom: 0; align-items: stretch; }
-.mod-card.is-removed { opacity: .82; }
-.mod-card.is-removed .mod-cover img { filter: grayscale(.5); }
-
-.mod-cover { position: relative; width: 132px; flex-shrink: 0; border-radius: 12px; overflow: hidden; background: var(--bg, #f1f5f9); }
-.mod-cover.clickable { cursor: zoom-in; }
-.mod-cover img { width: 100%; height: 100%; object-fit: cover; display: block; min-height: 120px; }
-.mod-cover-blank { width: 100%; height: 100%; min-height: 120px; display: flex; align-items: center; justify-content: center; color: var(--text-light, #94a3b8); }
-.mod-cover-n { position: absolute; bottom: 6px; right: 6px; background: rgba(15,23,42,.78); color: #fff; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
-
-.mod-body { flex: 1; min-width: 0; }
-.mod-row1 { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-.mod-type { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--primary-ink, #0f766e); background: var(--primary-soft, #ccfbf1); padding: 2px 9px; border-radius: 999px; }
-.mod-type.tourn { color: var(--purple-ink, #7c3aed); background: var(--purple-bg, #ede9fe); }
-.mod-title { font-size: 16px; font-weight: 700; color: var(--text); margin: 0; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mod-status { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .03em; padding: 3px 9px; border-radius: 999px; }
-.mod-status.active { color: var(--positive-ink, #166534); background: var(--positive-bg, #dcfce7); }
-.mod-status.flagged { color: var(--warning-ink, #9a3412); background: var(--warning-bg, #ffedd5); }
-.mod-status.removed { color: var(--danger-ink, #991b1b); background: var(--danger-bg, #fee2e2); }
-
-.mod-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 12.5px; color: var(--text); margin-top: 9px; }
-.mod-meta span { display: inline-flex; align-items: center; gap: 5px; }
-.mod-meta .mod-dim { color: var(--text-muted); }
-
-.mod-host { font-size: 13px; color: var(--text-muted); margin-top: 9px; display: flex; align-items: center; gap: 7px; }
-.mod-host-link { color: var(--primary-ink, #0f766e); font-weight: 700; text-decoration: none; display: inline-flex; align-items: center; gap: 3px; }
+/* Both queues use the same controls and align each action with its item. */
+.mod-inbox {
+  container: inbox / inline-size;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm);
+}
+.mod-inbox :deep(.lf-shell) { padding: 18px 20px 0; margin: 0; }
+.mod-inbox :deep(.lf-bar) { margin-top: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
+.mod-inbox :deep(.lf-search-wrap), .mod-inbox :deep(.lf-search) { min-width: 0; width: 100%; max-width: none; }
+.mod-inbox :deep(.lf-search input) { min-height: 42px; font-size: 14px; border-color: var(--border); background: var(--surface); }
+.mod-inbox :deep(.lf-toggle), .mod-btn.mod-refresh { min-height: 42px; color: var(--text-secondary); font-size: 13px; border-color: var(--border); }
+.mod-refresh svg { color: var(--primary-ink); }
+.mod-inbox :deep(.lf-spacer) { display: none; }
+.mod-inbox :deep(.lf-panel) { margin-block: 14px; }
+.mod-payment-filter { display: grid; gap: 5px; font-size: 13px; color: var(--text-secondary); font-weight: 600; }
+.mod-inbox :deep(.lf-panel-body) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 14px; align-items: end; }
+.mod-inbox :deep(.lf-panel-body .lf-selects) { display: contents; }
+.mod-inbox :deep(.lf-panel-head strong), .mod-inbox :deep(.lf-field > label) { text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--text-secondary); font-weight: 600; }
+.mod-inbox :deep(.lf-field button.ms-trigger) { min-height: 42px; }
+.mod-payment-filter select {
+  font: inherit; font-weight: 400; color: var(--text); background: var(--surface); padding-inline: 10px;
+  border: 1px solid var(--border-strong); border-radius: 9px; min-height: 42px; width: 100%;
+}
+.mod-stats {
+  display: flex; align-items: stretch; padding: 0 20px; gap: 22px; margin-top: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.mod-stat {
+  display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 54px;
+  padding: 0 3px; background: transparent; border: 0; color: var(--text-secondary);
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  --tone: var(--primary-ink); --tint: var(--primary-soft);
+}
+.active { --tone: var(--positive-ink); --tint: var(--positive-bg); }
+.flagged { --tone: var(--warning-ink); --tint: var(--warning-bg); }
+.removed { --tone: var(--danger-ink); --tint: var(--danger-bg); }
+.mod-stat svg, .mod-stat:hover, .mod-stat[aria-pressed="true"] { color: var(--tone); }
+.mod-stat[aria-pressed="true"] { box-shadow: inset 0 -3px var(--tone); }
+.mod-stat-n {
+  border-radius: 7px; padding: 2px 6px; min-width: 22px; font-size: 12px; font-weight: 700;
+  font-variant-numeric: tabular-nums; color: var(--tone); background: var(--tint);
+}
+.mod-count { align-self: center; margin-inline-start: auto; font-size: 12px; color: var(--text-muted); }
+.mod-empty {
+  min-height: 260px; padding: 34px 18px; display: flex; flex-direction: column;
+  justify-content: center; align-items: center; gap: 15px; text-align: center; color: var(--text-secondary);
+}
+.mod-empty > span { width: 62px; height: 62px; border-radius: 50%; background: var(--positive-bg); color: var(--positive-ink); display: grid; place-items: center; }
+.mod-empty[role="alert"] svg { color: var(--danger-ink); }
+.mod-empty strong { font-size: 17px; font-weight: 650; color: var(--text); }
+@media (prefers-reduced-motion: no-preference) {
+  .spin { animation: modspin 1s linear infinite; }
+  @keyframes modspin { to { transform: rotate(360deg); } }
+}
+.mod-card {
+  display: grid;
+  grid-template-columns: 64px minmax(0,1fr) 184px;
+  grid-template-areas: "image status actions" "image title actions" "image body actions";
+  gap: 6px 18px; align-items: center;
+  padding: 20px 22px;
+  font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
+}
+.mod-card:last-child { border-radius: 0 0 16px 16px; }
+.mod-card + .mod-card { border-top: 1px solid var(--border); }
+.mod-card:focus-within, .mod-card:hover { background: color-mix(in srgb, var(--primary-soft) 32%, var(--surface)); }
+.mod-cover {
+  grid-area: image; align-self: start;
+  display: grid; place-items: center; width: 64px; height: 68px; padding: 0;
+  border-radius: 12px; overflow: hidden; background: var(--primary-soft);
+  color: var(--primary-ink); border: 1px solid var(--primary-border);
+}
+.mod-cover.photo { border-color: var(--border); position: relative; cursor: zoom-in; }
+.mod-cover img { object-fit: cover; width: 100%; height: 100%; min-height: 0; }
+.mod-cover-n { position: absolute; inset-inline-end: 3px; bottom: 3px; background: #122348cc; font-size: 11px; border-radius: 5px; color: white; padding: 1px 5px; }
+.mod-symbol { background: var(--purple-bg); color: var(--purple-ink); border-color: var(--purple-border); }
+.event-date { grid-template-rows: 24px 1fr; background: var(--surface); }
+.event-date span { background: var(--primary-soft); width: 100%; color: var(--primary-ink); font-weight: 700; text-align: center; line-height: 24px; }
+.event-date b { font-size: 24px; font-weight: 700; color: var(--text); letter-spacing: -.04em; line-height: 1; }
+.mod-row1 { grid-area: status; display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; }
+.mod-status, .mod-type, .mod-sport { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 550; color: var(--text-muted); line-height: 1.35; }
+.mod-status { padding: 4px 9px; border-radius: 20px; color: var(--tone); background: var(--tint); font-weight: 650; }
+.mod-title { grid-area: title; font-size: 16px; letter-spacing: -.02em; font-weight: 680; line-height: 1.4; margin: 0; }
+.mod-body { grid-area: body; display: grid; gap: 6px; min-width: 0; }
+.mod-meta, .mod-meta > span, .mod-host-link, .mod-wa { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.mod-meta { flex-wrap: wrap; gap: 6px 17px; font-size: 12.5px; color: var(--text-secondary); }
+.mod-meta svg, .mod-flagbox svg, .mod-btn svg { flex-shrink: 0; }
+.mod-meta > span > svg { color: var(--text-muted); }
+.mod-warn { color: var(--warning-ink); }
+.mod-host-link { color: var(--primary-ink); text-decoration: none; font-weight: 550; }
 .mod-host-link:hover { text-decoration: underline; }
-.mod-wa { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 7px; background: #25d366; color: #fff; }
-.mod-wa.inline { width: auto; height: auto; gap: 5px; padding: 4px 9px; border-radius: 7px; font-size: 12.5px; font-weight: 700; text-decoration: none; }
-
-.mod-desc { font-size: 13px; color: var(--text); line-height: 1.5; margin: 9px 0 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-
-.mod-flagbox { display: flex; gap: 9px; align-items: flex-start; margin-top: 11px; padding: 10px 12px; border-radius: 10px; font-size: 12.5px; }
-.mod-flagbox.flagged { background: var(--warning-bg, #fff7ed); color: var(--warning-ink, #9a3412); }
-.mod-flagbox.removed { background: var(--danger-bg, #fef2f2); color: var(--danger-ink, #991b1b); }
-.mod-flagbox b { display: block; font-weight: 800; }
-.mod-flagbox span { display: block; margin-top: 1px; }
-.mod-flagbox small { display: block; margin-top: 3px; opacity: .8; }
-
-.mod-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-.mod-btn { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; font-weight: 700; padding: 8px 13px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface, #ffffff); color: var(--text); cursor: pointer; transition: all .15s; }
-.mod-btn:hover { background: var(--bg); }
-.mod-btn.ghost { color: var(--text-muted); }
-.mod-btn.warn { border-color: var(--warning-border, #fed7aa); color: var(--warning-ink, #c2410c); background: var(--warning-bg, #fff7ed); }
-.mod-btn.warn:hover { background: var(--warning-bg, #ffedd5); }
-.mod-btn.danger { border-color: var(--danger-border, #fecaca); color: var(--danger-ink, #dc2626); background: var(--danger-bg, #fef2f2); }
-.mod-btn.danger:hover { background: var(--danger-bg, #fee2e2); }
-.mod-btn.ok { border-color: var(--positive-border, #bbf7d0); color: var(--positive-ink, #15803d); background: var(--positive-bg, #f0fdf4); }
-.mod-btn.ok:hover { background: var(--positive-bg, #dcfce7); }
+.mod-wa { color: var(--positive-ink); justify-content: center; border-radius: 7px; background: var(--positive-bg); padding: 5px; }
+.mod-wa.inline { padding-inline: 8px; }
+.mod-payment-badge { font-size: 12px; color: var(--text-muted); }
+.mod-payment-badge.deposit { color: var(--warning-ink); }
+.mod-payment-badge.full_online { color: var(--positive-ink); }
+.mod-desc { margin: 0; line-height: 1.55; color: var(--text-secondary); white-space: pre-line; }
+.mod-flagbox {
+  display: flex; gap: 7px; align-items: flex-start; width: fit-content;
+  background: var(--tint); color: var(--tone); line-height: 1.5; font-size: 12.5px;
+  padding: 7px 10px; border-radius: 8px; margin-top: 3px;
+}
+.mod-flagbox svg { margin-top: 2px; }
+.mod-flagbox small, .mod-flagbox b { display: block; }
+.mod-actions { grid-area: actions; display: flex; flex-direction: column; justify-self: end; align-items: end; gap: 8px; }
+.mod-decisions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: end; }
+.mod-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 39px; border: 1px solid var(--border); border-radius: 9px; padding: 8px 14px;
+  color: var(--text); background: var(--surface); font: inherit; font-weight: 600; font-size: 13px;
+  text-decoration: none; cursor: pointer; line-height: 1.25;
+}
+.mod-btn.ghost { color: var(--primary-ink); background: var(--primary-soft); border-color: transparent; }
+.mod-btn.warn { color: var(--warning-ink); --highlight: var(--warning-bg); }
+.mod-btn.danger { color: var(--danger-ink); --highlight: var(--danger-bg); }
+.mod-btn.ok { color: var(--positive-ink); --highlight: var(--positive-bg); }
+.mod-decisions .mod-btn { padding: 6px 7px; font-size: 12px; min-height: 34px; background: transparent; border-color: transparent; }
+.mod-btn:hover:not(:disabled) { background: var(--highlight, var(--bg-subtle)); border-color: currentColor; }
+.mod-btn.ghost:hover { background: #225deb; color: white; border-color: #225deb; }
+@container inbox (max-width: 850px) {
+  .mod-card { grid-template-columns: 58px minmax(0,1fr) 160px; gap: 6px 14px; padding: 18px; }
+  .mod-cover { width: 58px; height: 64px; }
+  .mod-stats { gap: 17px; }
+}
+@container inbox (max-width: 700px) {
+  .mod-inbox :deep(.lf-shell) { padding: 14px 14px 0; }
+  .mod-refresh span, .mod-count { display: none; }
+  .mod-card {
+    grid-template-columns: 55px minmax(0,1fr); padding: 16px; gap: 8px 14px;
+    grid-template-areas: "image status" "image title" "body body" "actions actions";
+  }
+  .mod-cover { width: 55px; height: 62px; }
+  .mod-title { align-self: start; font-size: 15px; }
+  .mod-row1 { gap: 6px 10px; align-self: end; }
+  .mod-actions { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; justify-self: stretch; margin-top: 4px; }
+  .mod-stats { padding-inline: 12px; justify-content: space-between; gap: 5px; }
+  .mod-btn, .mod-decisions .mod-btn { min-height: 42px; }
+  .mod-decisions .mod-btn { background: var(--highlight); }
+  .mod-wa { min-width: 34px; min-height: 34px; }
+  .mod-meta { column-gap: 12px; }
+}
+@container inbox (max-width: 500px) {
+  .mod-inbox :deep(.lf-bar) { grid-template-columns: minmax(0,1fr) auto; }
+  .mod-inbox :deep(.lf-search-wrap) { grid-column: 1 / -1; }
+  .mod-inbox :deep(.lf-toggle) { justify-content: center; }
+  .mod-inbox :deep(.lf-search input), .mod-payment-filter select { font-size: 16px; }
+  .mod-btn.mod-refresh span { display: inline; }
+  .mod-stats { padding-inline: 4px; gap: 0; }
+  .mod-stat { display: grid; grid-template-columns: auto auto; align-content: center; flex: auto; gap: 4px; min-height: 64px; }
+  .mod-stat svg { justify-self: end; }
+  .mod-stat-n { justify-self: start; }
+  .mod-stat-l { grid-row: 2; grid-column: 1 / -1; font-size: 12px; }
+  .mod-payment-line { margin-top: -2px; gap: 3px 12px; }
+  .mod-card { padding-inline: 14px; }
+  .mod-inbox :deep(.lf-panel-body) { grid-template-columns: minmax(0,1fr); }
+  .mod-meta > .mod-host { flex-basis: 100%; }
+  .mod-actions > .mod-btn { font-size: 12px; padding-inline: 10px; }
+}
+@container inbox (max-width: 335px) {
+  .mod-actions > .mod-btn { flex: 1 1 100%; }
+  .mod-decisions { flex: auto; }
+  .mod-decisions .mod-btn { flex: auto; }
+}
 
 /* detail modal */
 .mod-overlay { position: fixed; inset: 0; background: rgba(15,23,42,.55); display: flex; align-items: flex-start; justify-content: center; padding: 40px 16px; z-index: 1000; overflow-y: auto; }
@@ -782,13 +874,17 @@ async function restoreCommunity(c) {
 .mod-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; margin-bottom: 18px; }
 .mod-thumb { padding: 0; border: none; border-radius: 10px; overflow: hidden; cursor: zoom-in; aspect-ratio: 4/3; background: var(--bg, #f1f5f9); }
 .mod-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.mod-noimg { display: flex; align-items: center; gap: 7px; color: var(--text-muted); font-size: 13px; background: var(--bg); padding: 12px; border-radius: 10px; margin-bottom: 18px; }
 
-.mod-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 18px; margin: 0; }
+.mod-facts {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px;
+  padding: 16px; background: var(--bg-subtle); border-radius: 13px; margin: 0;
+}
 .mod-facts > div { min-width: 0; }
-.mod-facts dt { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); margin-bottom: 3px; }
-.mod-facts dd { margin: 0; font-size: 13.5px; color: var(--text); }
-.mod-facts-h { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); margin-bottom: 5px; }
+.mod-facts dt { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 5px; }
+.mod-facts svg { color: var(--primary-ink); flex-shrink: 0; }
+.mod-facts .mod-wa svg { color: inherit; }
+.mod-facts dd { margin: 0; font-size: 13.5px; color: var(--text); line-height: 1.5; }
+.mod-facts-h { font-size: 12px; font-weight: 650; color: var(--text-muted); margin-bottom: 5px; }
 .mod-modal-desc { margin-top: 16px; }
 .mod-modal-desc p { font-size: 13.5px; color: var(--text); line-height: 1.55; margin: 0; white-space: pre-wrap; }
 
@@ -806,8 +902,6 @@ async function restoreCommunity(c) {
 .mod-lb-count { position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%); color: #fff; font-size: 13px; font-weight: 600; background: rgba(255,255,255,.14); padding: 5px 14px; border-radius: 999px; }
 
 @media (max-width: 640px) {
-  .mod-card { flex-direction: column; }
-  .mod-cover { width: 100%; height: 160px; }
   .mod-facts { grid-template-columns: 1fr; }
 }
 
@@ -820,6 +914,9 @@ async function restoreCommunity(c) {
   /* 44px tap targets; sheet footer buttons stack full-width */
   .mod-btn { min-height: 44px; padding: 10px 14px; }
   .mod-modal-actions .mod-btn { flex: 1 1 100%; justify-content: center; }
+  .mod-facts { padding: 14px; gap: 13px; }
+  .mod-modal-head { flex-wrap: wrap; }
+  .mod-modal-title { font-size: 19px; padding-right: 0; }
 
   /* lightbox controls off the photo edges */
   .mod-lb-nav { width: 40px; height: 40px; }
@@ -831,40 +928,11 @@ async function restoreCommunity(c) {
   /* long unbroken strings (URLs, numbers, reasons) must wrap */
   .mod-flagbox span, .mod-desc, .mod-modal-desc p, .mod-facts dd { overflow-wrap: anywhere; }
 
-  /* stat chips: even 2x2 grid down to 344px */
-  .mod-stat { flex: 1 1 calc(50% - 5px); min-width: 0; }
-
-  /* card header: title gets its own full-width top line; the type + status
-     pills wrap onto a line below so both stay visible (no title truncation) */
-  .mod-row1 { align-items: flex-start; }
-  .mod-title { flex-basis: 100%; order: -1; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
-  .mod-type, .mod-status { order: 1; }
-
-  /* WhatsApp icon → 40px tap target (labelled .inline variant untouched) */
-  .mod-wa { width: 40px; height: 40px; border-radius: 9px; }
-
-  /* refresh button → 40px tap target */
-  .mod-refresh { width: 40px; height: 40px; }
 }
-
-.moderation-page { max-width:1280px; margin-inline:auto; }
-.moderation-page .page-header { display:grid; grid-template-columns:minmax(0,1fr) 44px; align-items:start; gap:16px; }
-.moderation-page .page-subtitle { max-width:680px; line-height:1.6; }
-.moderation-page .mod-refresh { width:44px; height:44px; flex:none; }
-.moderation-page .mod-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:24px 0; }
-.moderation-page .mod-stat { min-width:0; padding:18px; border-radius:10px; gap:6px; }
-.moderation-page .mod-stat.on { border-color:var(--primary); box-shadow:0 0 0 1px var(--primary) inset; background:var(--primary-soft); }
-.moderation-page .mod-stat-l { font-size:13px; }
-.mod-results-heading { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:20px 0 14px; border-bottom:1px solid var(--border); margin-bottom:16px; }
-.mod-results-heading h2 { font-size:17px; color:var(--text); margin:0; }
-.mod-results-heading span { color:var(--text-muted); font-size:13px; }
-.mod-results-heading button { margin-inline-start:auto; min-height:44px; padding:8px 12px; border:1px solid var(--border); background:var(--surface); border-radius:8px; color:var(--primary-ink); }
-.mod-empty { min-height:300px; padding:48px 24px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; text-align:center; border:1px solid var(--border); border-radius:12px; background:var(--surface); }
-.mod-empty > svg { color:var(--primary-ink); width:40px; height:40px; }
-.mod-empty-title { font-size:18px; font-weight:600; color:var(--text); }
-.mod-empty-sub { color:var(--text-muted); font-size:14px; line-height:1.7; max-width:420px; }
-@media(max-width:600px) { .moderation-page .mod-stats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; } .moderation-page .mod-stat { padding:16px; } .mod-empty { min-height:260px; padding:32px 20px; } }
-.mod-warn { color: var(--warning-ink, #b45309); }
-.mod-payment-filter{display:flex;flex-wrap:wrap;align-items:center;gap:10px;font-size:12px;font-weight:600;margin-top:12px}.mod-payment-filter select{background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:9px 12px;min-height:42px;font:inherit}.mod-payment-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-top:12px;font-size:12px;color:var(--text-muted)}.mod-payment-line b{color:var(--text)}.mod-payment-badge{padding:4px 8px;border-radius:6px;background:var(--bg);color:var(--text-muted);font-weight:650}.mod-payment-badge.full_online{background:var(--success-bg,#edf9f4);color:var(--success-ink,#087f69)}.mod-payment-badge.deposit{background:var(--warning-bg,#fff7e6);color:var(--warning-ink,#a15c12)}.mod-risk{display:inline-flex;align-items:center;gap:4px;color:var(--warning-ink,#a15c12)}
-@media(max-width:600px){.mod-payment-filter{display:grid;gap:6px}.mod-payment-filter select{width:100%;font-size:16px;min-height:44px}.mod-modal{box-sizing:border-box}.mod-modal-x{width:44px;height:44px}.mod-modal-head{padding-right:42px}.mod-host{flex-wrap:wrap}.mod-facts{grid-template-columns:1fr}.mod-payment-line{line-height:1.6}}
+.mod-modal { color: var(--text); overflow-wrap: anywhere; }
+.mod-modal button:focus-visible, .mod-lb button:focus-visible { outline: 2px solid var(--primary-ink); outline-offset: 2px; }
+.mod-modal-actions .mod-btn.danger, .mod-modal-actions .mod-btn.warn { background: var(--highlight); border-color: transparent; }
+.mod-modal-head { padding-inline-end: 44px; flex-wrap: wrap; }
+.mod-modal-x { width: 40px; height: 40px; }
+.mod-modal-actions .mod-btn:last-child { margin-inline-start: auto; }
 </style>
