@@ -246,7 +246,7 @@ export function canAccessPage(path, role, overrides = null) {
   if (role==='data_room') return path==='/dashboard'
   // Home renders only the current user's navigation and authorised summaries.
   if (path === '/admin') return !!ROLE_CAPS[role]
-  if (['/tracking','/email-sender','/whatsapp','/roles'].includes(path) && PLATFORM_ROLES.includes(role)) return role==='super_admin'
+  if (['/tracking','/email-sender','/whatsapp','/roles'].includes(path) && (PLATFORM_ROLES.includes(role) || role === 'country_admin')) return role==='super_admin'
   if (path === '/customer-wallets') return PLATFORM_ROLES.includes(role) && can(CAP.VIEW_CUSTOMER_WALLETS, role, overrides)
   if (path === '/bookboll-fees') return PLATFORM_ROLES.includes(role) && can(CAP.ACCEPT_PAYMENTS, role, overrides)
   if (path === '/team/platform' || path === '/team/businesses') return PLATFORM_ROLES.includes(role) && can(CAP.MANAGE_TEAM, role, overrides)

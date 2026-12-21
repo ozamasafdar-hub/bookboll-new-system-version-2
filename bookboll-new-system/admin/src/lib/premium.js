@@ -74,6 +74,9 @@ export async function loadPlan({ force = false } = {}) {
 
 /** Called by every gated page's setup(); a no-op once the plan is in hand. */
 export function ensurePlan() {
+  const actor = useCurrentUser().currentUser.value
+  // Scoped platform sessions cannot read a provider subscription.
+  if (!actor || (!actor.platform_scope_all && ['admin', 'country_admin', 'platform_staff', 'platform_viewer', 'data_room'].includes(actor.role))) return
   if (!planState.value.loaded && !inflight) loadPlan()
 }
 

@@ -30,7 +30,7 @@ test('one blog and one wallet entry per audience, with scoped administration', (
   }
   for (const role of ['admin','country_admin','platform_staff','platform_viewer']) {
     const scoped = destinations({role,platform_scope_all:false})
-    assert.ok(!scoped.some(path=>['/brand','/website-domain','/tracking','/payout-requests','/bookboll-balance','/payment-setup'].includes(path)),role)
+    assert.ok(!scoped.some(path=>['/brand','/website-domain','/tracking','/whatsapp','/payout-requests','/bookboll-balance','/payment-setup'].includes(path)),role)
   }
   const restricted = destinations({role:'facility_admin',owner_user_id:2,custom_permissions:{revoke:[CAP.MANAGE_WEBSITE,CAP.MANAGE_TEAM]}})
   assert.ok(!restricted.includes('/brand') && !restricted.includes('/team'))
