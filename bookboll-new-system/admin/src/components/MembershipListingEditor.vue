@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch, nextTick, onMounted } from 'vue'
-import { ArrowLeft, Clock3, Globe, Pencil, Plus, Store, Trash2, X } from 'lucide-vue-next'
+import { ArrowLeft, MapPin, Save, Search, Clock3, Globe, Pencil, Plus, Store, Trash2, X } from 'lucide-vue-next'
 import { askConfirm } from '../lib/confirm.js'
 import { MEMBERSHIP_CATEGORIES } from '../lib/membershipCategories.js'
 import { SPORTS, subcategoriesFor } from '../lib/venueCategories.js'
@@ -15,7 +15,8 @@ import { calendarDateLabel, chronologicalSessions, datedFormats, finalInstalment
 import MembershipCoachesEditor from './MembershipCoachesEditor.vue'
 import MembershipCoachProfiles from '../../../shared/MembershipCoachProfiles.vue'
 import { useListingPaymentPermission } from '../lib/listingPaymentPermission.js'
-import SetupThemeToggle from './SetupThemeToggle.vue'
+import SetupListingBar from './SetupListingBar.vue'
+import SetupListingScene from './SetupListingScene.vue'
 import { setupAvailability } from '../lib/providerSetup.js'
 import { membershipFeeRows, membershipFeePayload } from '../lib/membershipFees.js'
 import { createProgram, updateProgram, firstError } from '../lib/subscriptions.js'
@@ -98,7 +99,6 @@ const trialLength = computed({
 const limitedVisits = ref(Boolean(terms.value.session_count) || form.value.billing_interval === 'session')
 const hasCommitment = ref(Boolean(terms.value.commitment_months))
 const includeSchedule = ref(terms.value.schedule.length > 0)
-const initialChoices = [limitedVisits.value, hasCommitment.value, includeSchedule.value].join()
 const trialMaximum = computed(() => ({days:90,weeks:12,months:3})[trialUnit.value])
 const newActivity = ref(null), activityAdded = ref('')
 const catalogActivities = computed(() => [...SPORTS, ...subcategoriesFor('sports'), ...MEMBERSHIP_CATEGORIES.flatMap(c=>c.subcategories), ...approvedTypesFor('venue').filter(t=>t.category==='sports').map(t=>t.name), ...approvedTypesFor('program').map(t=>t.name)])
@@ -106,6 +106,8 @@ const sportOptions = computed(() => [...new Set([...catalogActivities.value,prop
 const canChooseOnline = useListingPaymentPermission(() => form.value.location_id, () => props.canManageFees)
 const callToSubscribe = ref(!!props.program.call_to_subscribe)
 const subscriptionPhone = ref(props.program.contact_phone || '')
+const currentChoices = () => JSON.stringify([limitedVisits.value, hasCommitment.value, includeSchedule.value, callToSubscribe.value, subscriptionPhone.value])
+const initialChoices = currentChoices()
 watch(() => form.value.location_id, () => { subscriptionPhone.value = venue.value?.phone || '' })
 const venueOptions = computed(() => availableVenues.value.map(v=>({value:String(v.id), label:v.name})))
 const knownAgeOptions = computed(() => [...new Set([...ageGroups, props.program.listing_details?.age_group].filter(Boolean))])
@@ -350,7 +352,7 @@ function next() {
 }
 async function close() {
   if (busy.value || discard.value) return
-  if (initial===JSON.stringify(form.value) && initialChoices===[limitedVisits.value,hasCommitment.value,includeSchedule.value].join()) emit('close')
+  if (initial===JSON.stringify(form.value) && initialChoices===currentChoices()) emit('close')
   else {
     discard.value=true
     try {
@@ -382,7 +384,7 @@ async function save(draft) {
       if(issue){go(index);showIssue(issue);return}
     }
   }
-  if (!form.value.name.trim()) {go(0);error.value='Enter a membership name to save this listing.';return}
+  if (!form.value.name.trim()) {go(0);showIssue('Enter a membership name to save this listing.');return}
   saving.value=true;error.value=''
   try {
     if(!draft && (activityAdded.value===body.sport_category || props.program.is_draft) && !catalogActivities.value.some(name=>name.toLowerCase()===body.sport_category.toLowerCase())) {
@@ -391,14 +393,16 @@ async function save(draft) {
     const result=form.value.id ? await updateProgram(form.value.id,body) : await createProgram(body)
     if (!result.success) throw Error(firstError(result))
     emit('saved',draft,{...body, id:result.data?.program?.id || form.value.id})
-  } catch(e) {error.value=e.message} finally {saving.value=false}
+  } catch(e) {showIssue(e.message)} finally {saving.value=false}
 }
 </script>
 <template>
   <Teleport to="body">
-    <div class="me-overlay" :class="{'ps-member':guided}" @click.self="!guided && close()">
+    <div class="me-overlay" :class="{'ps-member sl-editor':guided}" @click.self="!guided && close()">
       <section v-dialog="createVenueOpen ? false : close" class="me-dialog" role="dialog" aria-modal="true" aria-labelledby="membership-editor-title">
-        <header class="me-title"><div><h2 id="membership-editor-title">{{ guided ? 'Membership' : form.id ? 'Edit membership listing' : 'New membership listing' }}</h2><p v-if="venue">{{ venue.name }}</p></div><SetupThemeToggle v-if="guided" /><button class="btn btn-secondary btn-icon" type="button" aria-label="Close editor" @click="close"><X :size="17"/></button></header>
+        <SetupListingBar v-if="guided" close-label="Close editor" :busy="busy" @close="close" />
+        <header v-else class="me-title"><div><h2 id="membership-editor-title">{{ form.id ? 'Edit membership listing' : 'New membership listing' }}</h2><p v-if="venue">{{ venue.name }}</p></div><button class="btn btn-secondary btn-icon" type="button" aria-label="Close editor" @click="close"><X :size="17"/></button></header>
+        <div class="sl-frame">
         <div class="me-shell">
           <nav v-if="!guided" ref="progress" aria-label="Membership setup steps" class="me-steps">
             <button v-for="(item,index) in steps" :key="item.id" type="button" :aria-current="active===index ? 'step' : undefined" :class="{current:active===index}" @click="go(index)">
@@ -406,7 +410,16 @@ async function save(draft) {
             </button>
           </nav>
           <form id="membership-form" class="me-body" novalidate @submit.prevent="next">
-            <h3 ref="heading" tabindex="-1"><component v-if="guided" :is="({details:Tickets,pricing:Banknote,access:Users,schedule:CalendarDays,review:ListChecks})[step.id]" :size="19" aria-hidden="true"/>{{ guided && step.id==='review' ? 'Review membership' : step.title }}</h3>
+            <h3 v-if="guided" id="membership-editor-title" ref="heading" class="sl-heading" :class="{ 'sl-intro': step.id==='details' }" tabindex="-1">
+              <template v-if="step.id==='details'">
+                <span>{{ form.id ? 'Edit your membership' : 'Add your membership' }}</span><SetupListingScene membership />
+              </template>
+              <template v-else>
+                <component :is="({pricing:Banknote,access:Users,schedule:CalendarDays,review:ListChecks})[step.id]" class="sl-icon" :size="22" aria-hidden="true"/>
+                <span>{{ step.id==='review' ? 'Review membership' : step.title }}<small v-if="step.id!=='review'">{{ form.name || venue?.name }}</small></span>
+              </template>
+            </h3>
+            <h3 v-else ref="heading" tabindex="-1">{{ step.title }}</h3>
             <div v-if="step.id==='details'" class="me-fields">
               <section class="wide me-format" aria-label="Membership format and access">
                 <IconSelect label="Membership format" :model-value="formatPending || format" :options="formatOptions" required placeholder="Choose what you want to sell" @update:model-value="requestFormat">
@@ -428,9 +441,9 @@ async function save(draft) {
                   <p class="wide me-help">{{prepaidWindow}} The customer pays once.</p>
                 </div>
               </section>
-              <label>Membership name<input v-model.trim="form.name" required maxlength="150" placeholder="e.g. Junior tennis academy"/></label>
-              <div class="me-field"><span>Venue / location</span><PickerSelect aria-label="Venue / location" v-model="form.location_id" :options="venueOptions" searchable placeholder="Choose a venue" create-label="Create a new venue / location" @create="createVenueOpen=true"/></div>
-              <div class="me-field"><span>Sport or activity</span><PickerSelect aria-label="Sport or activity" v-model="form.sport_category" :options="sportOptions" searchable create-from-query placeholder="Search activities" create-label="Add a new activity" @create="newActivity=$event"/>
+              <label><span>Membership name<span v-if="guided" class="req" aria-hidden="true"> *</span></span><span class="sl-input"><Tickets v-if="guided" :size="18" aria-hidden="true"/><input v-model.trim="form.name" required maxlength="150" placeholder="e.g. Junior tennis academy"/></span></label>
+              <div class="me-field"><span>Venue / location<span v-if="guided" class="req" aria-hidden="true"> *</span></span><PickerSelect aria-label="Venue / location" v-model="form.location_id" :options="venueOptions" searchable placeholder="Choose a venue" create-label="Create a new venue / location" @create="createVenueOpen=true"><template v-if="guided" #icon><MapPin :size="18" aria-hidden="true"/></template></PickerSelect></div>
+              <div class="me-field"><span>Sport or activity<span v-if="guided" class="req" aria-hidden="true"> *</span></span><PickerSelect aria-label="Sport or activity" v-model="form.sport_category" :options="sportOptions" searchable create-from-query placeholder="Search activities" create-label="Add a new activity" @create="newActivity=$event"><template v-if="guided" #icon><Search :size="18" aria-hidden="true"/></template></PickerSelect>
                 <div v-if="newActivity!==null" class="me-inline-add"><label>New activity name<input v-model.trim="newActivity" maxlength="100" @keydown.enter.prevent="addActivity"/></label><button type="button" class="btn btn-primary btn-sm" :disabled="!newActivity" @click="addActivity">Use activity</button><button type="button" class="btn btn-secondary btn-sm" @click="newActivity=null">Cancel</button></div>
               </div>
               <IconSelect label="Category" v-model="form.category" :options="categoryOptions"/>
@@ -439,7 +452,7 @@ async function save(draft) {
                 <button v-for="colour in calendarColours" :key="colour" type="button" :style="{'--swatch':colour}" :aria-label="'Calendar colour ' + colour" :aria-pressed="form.color===colour" @click="form.color=colour"><span v-if="form.color===colour">✓</span></button>
                 <label class="me-custom-colour" title="Custom calendar colour"><Palette :size="18"/><input v-model="form.color" type="color" aria-label="Custom calendar colour"/></label>
               </div></fieldset>
-              <div class="wide me-field"><span>Listing photos</span><small v-if="!form.images.length">Choose a cover photo and any additional images.</small><MembershipPhotos :model-value="form.images" @update:model-value="setPhotos" @busy="photoBusy"/></div>
+              <div class="wide me-field"><span>Listing photos</span><small v-if="!guided && !form.images.length">Choose a cover photo and any additional images.</small><MembershipPhotos :model-value="form.images" @update:model-value="setPhotos" @busy="photoBusy"/></div>
             </div>
             <div v-else-if="step.id==='pricing'" class="me-pricing">
               <fieldset v-if="canChooseOnline" class="me-publish"><legend>Enrolment method</legend>
@@ -560,8 +573,10 @@ async function save(draft) {
               <label v-if="form.schedule_description" class="wide">Existing schedule notes<textarea v-model.trim="form.schedule_description" rows="2"/></label>
             </div>
             <div v-else class="me-review">
-              <div class="me-preview"><img v-if="/^https?:\/\//i.test(form.photo_url||'')" :src="form.photo_url" alt=""/><div><strong>{{ form.name || 'Untitled membership' }}</strong><p>{{ venue?.name || 'Choose a venue' }} · {{ form.sport_category || 'Choose a sport' }}</p><b>{{formatLabel}}</b></div></div>
-              <h4>Customer payment terms</h4>
+              <div class="me-preview"><img v-if="/^https?:\/\//i.test(form.photo_url||'')" :src="form.photo_url" alt=""/><div><strong>{{ form.name || 'Untitled membership' }}</strong><p>{{ venue?.name || 'Choose a venue' }} · {{ form.sport_category || 'Choose a sport' }}</p><b>{{formatLabel}}</b></div>
+                <button v-if="guided" type="button" class="sl-edit" @click="go(0)"><Pencil :size="14" aria-hidden="true"/> Edit details</button>
+              </div>
+              <h4>Customer payment terms<button v-if="guided" type="button" class="sl-edit" @click="go(1)"><Pencil :size="14" aria-hidden="true"/> Edit pricing</button></h4>
               <dl v-if="callToSubscribe"><div><dt>Enrolment</dt><dd>Call to subscribe · {{ subscriptionPhone || venue?.phone || 'Phone number required' }}</dd></div><div><dt>Membership price</dt><dd>{{ amount(form.monthly_price) }}</dd></div></dl>
               <dl v-else><template v-if="termPackage">
                   <div><dt>Regular full-term price</dt><dd>{{amount(form.monthly_price)}}</dd></div>
@@ -587,13 +602,16 @@ async function save(draft) {
                 <div><dt>Pauses</dt><dd>{{ !automatic && !prepaid && terms.pause_mode==='allowed' ? 'Members may pause and resume.' : 'Unavailable' }}<template v-if="datedCourse && terms.pause_mode==='allowed'"> The last access day stays the same.</template></dd></div>
                 <div><dt>Provider fees</dt><dd>{{ feeSummary }}. Stripe processing fees also apply to online payments.</dd></div>
               </dl>
-              <h4>Access & schedule</h4><dl><div><dt>Audience</dt><dd>{{audiences[terms.audience_group]}} · {{terms.age_group}}</dd></div><div><dt>Duration</dt><dd>{{fixedDates?termDateLabel(terms):isPackage?terms.package_months+' calendar months':!automatic && terms.duration_unit?terms.duration_count+' '+terms.duration_unit:'Open-ended'}}<span v-if="visitAllowed && limitedVisits"> · {{terms.session_count}} visits</span></dd></div><div><dt>Skill level</dt><dd>{{terms.level}}</dd></div><div v-if="terms.coach_enabled && terms.coaches.length"><dt>Coaches</dt><dd><MembershipCoachProfiles :profiles="terms.coaches"/></dd></div><div><dt>Class times</dt><dd><template v-if="includeSchedule && terms.schedule.length"><span v-for="(s,i) in terms.schedule" :key="i" class="me-line">{{weekdays[s.weekday-1]}} {{s.start_time}}–{{s.end_time}}</span></template><span class="me-line" v-for="s in datedClasses" :key="s.date+s.start_time">{{calendarDateLabel(s.date)}} · {{s.start_time}}–{{s.end_time}}</span><span v-if="datedClasses.length || (includeSchedule && terms.schedule.length)" class="me-line">{{timezone || 'Venue local time'}}</span><template v-else>Flexible attendance</template></dd></div></dl>
+              <h4>{{ guided ? 'Member access' : 'Access & schedule' }}<button v-if="guided" type="button" class="sl-edit" @click="go(2)"><Pencil :size="14" aria-hidden="true"/> Edit access</button></h4><dl><div><dt>Audience</dt><dd>{{audiences[terms.audience_group]}} · {{terms.age_group}}</dd></div><div><dt>Duration</dt><dd>{{fixedDates?termDateLabel(terms):isPackage?terms.package_months+' calendar months':!automatic && terms.duration_unit?terms.duration_count+' '+terms.duration_unit:'Open-ended'}}<span v-if="visitAllowed && limitedVisits"> · {{terms.session_count}} visits</span></dd></div><div><dt>Skill level</dt><dd>{{terms.level}}</dd></div><div v-if="terms.coach_enabled && terms.coaches.length"><dt>Coaches</dt><dd><MembershipCoachProfiles :profiles="terms.coaches"/></dd></div>
+                <div><dt>Class times<button v-if="guided" type="button" class="sl-edit" @click="go(3)"><Pencil :size="14" aria-hidden="true"/> Edit schedule</button></dt><dd><template v-if="includeSchedule && terms.schedule.length"><span v-for="(s,i) in terms.schedule" :key="i" class="me-line">{{weekdays[s.weekday-1]}} {{s.start_time}}–{{s.end_time}}</span></template><span class="me-line" v-for="s in datedClasses" :key="s.date+s.start_time">{{calendarDateLabel(s.date)}} · {{s.start_time}}–{{s.end_time}}</span><span v-if="datedClasses.length || (includeSchedule && terms.schedule.length)" class="me-line">{{timezone || 'Venue local time'}}</span><template v-else>Flexible attendance</template></dd></div></dl>
               <fieldset class="me-publish"><legend>Where customers can join</legend><label><input type="checkbox" v-model="form.show_on_marketplace"/><Globe :size="17"/> Bookboll marketplace</label><label><input type="checkbox" v-model="form.show_on_provider_site"/><Store :size="17"/> Your business website</label><small>{{ publishedIn }}. Marketplace listings go through approval.</small></fieldset>
             </div>
-            <p v-if="error" ref="errorMessage" tabindex="-1" class="me-error" role="alert">{{ error }}</p>
+            <p v-if="error && !guided" ref="errorMessage" tabindex="-1" class="me-error" role="alert">{{ error }}</p>
           </form>
         </div>
-        <footer class="me-footer"><button class="btn btn-secondary" type="button" :disabled="busy" @click="save(true)">{{ guided ? 'Save draft' : 'Save draft & exit' }}</button><div><button class="btn btn-secondary" v-if="active>0" type="button" :disabled="busy" @click="go(active-1)"><ArrowLeft :size="15"/> Back</button><button type="submit" form="membership-form" class="btn btn-primary" :disabled="busy">{{ busy ? 'Saving…' : step.id==='review' ? 'Save listing' : active===steps.length-2 ? 'Review listing' : 'Continue' }}</button></div></footer>
+        <p v-if="guided && error" ref="errorMessage" tabindex="-1" class="me-error" role="alert">{{ error }}</p>
+        <footer class="me-footer"><button class="btn btn-secondary" type="button" :disabled="busy" @click="save(true)"><Save v-if="guided" :size="16" aria-hidden="true"/>{{ guided ? 'Save draft' : 'Save draft & exit' }}</button><div><button class="btn btn-secondary" v-if="active>0" type="button" :disabled="busy" @click="go(active-1)"><ArrowLeft :size="15"/> Back</button><button type="submit" form="membership-form" class="btn btn-primary" :disabled="busy">{{ busy ? 'Saving…' : step.id==='review' ? 'Save listing' : active===steps.length-2 ? 'Review listing' : 'Continue' }}</button></div></footer>
+        </div><!-- /.sl-frame -->
       </section>
     </div>
   </Teleport>
@@ -662,19 +680,5 @@ async function save(draft) {
 </style>
 
 <style scoped>
-.me-overlay.ps-member { justify-content:center; background:var(--bg) }
-.ps-member .me-dialog { width:min(880px,100%); box-shadow:none; border-inline:1px solid var(--border) }
-@media (min-width:761px) {
-  .me-overlay.ps-member { align-items:center; padding:20px }
-  .ps-member .me-dialog { height:min(980px,100%); border:1px solid var(--border); border-radius:20px; overflow:hidden }
-}
-.ps-member .me-shell { grid-template-columns:minmax(0,1fr) }
-.ps-member .me-body>h3 { display:flex; align-items:center; gap:10px }
-.ps-member .me-body>h3 svg { color:var(--primary-ink) }
-@media(max-width:660px) {
-  .ps-member .me-footer { padding:10px 12px max(12px,env(safe-area-inset-bottom)); gap:6px }
-  .ps-member .me-footer>div { flex:1; width:auto; gap:6px }
-  .ps-member .me-footer button.btn { padding-inline:10px; min-height:44px; font-size:13px }
-  .ps-member .me-footer>button.btn { flex:0 1 auto; padding-inline:3px; border:0; color:var(--primary-ink); background:transparent }
-}
+.me-overlay:not(.ps-member) :is(.sl-frame,.sl-input) { display:contents }
 </style>

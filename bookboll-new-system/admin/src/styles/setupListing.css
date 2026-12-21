@@ -1,0 +1,216 @@
+/* Onboarding only. Leave both dashboard drawers and their navigation intact. */
+.sl-editor:is(.setup-booking,.ps-member) {
+  --sl-space:clamp(24px,4vw,38px);
+  --sl-tint:#eaf4ff;
+  --sl-line:#c6d4e8;
+  --sl-ink:#4e6587;
+  --sl-size:15px;
+  --sl-gap:19px;
+  --sl-inset:clamp(16px,4vh,54px);
+}
+.sl-editor:is(.setup-booking,.ps-member):is(.me-overlay,.bb-drawer-backdrop) {
+  background:var(--bg); backdrop-filter:none; animation:none;
+}
+html.adm-dark .sl-editor { --sl-tint:#1b3555; --sl-line:#435571; --sl-ink:#adc3e0 }
+.sl-editor:is(.setup-booking,.ps-member) > :is(.creation-drawer,.me-dialog) {
+  width:100%; max-width:none; align-items:center; background:transparent;
+  box-shadow:none; animation:none; padding-bottom:var(--sl-inset);
+}
+.sl-editor .sl-bar {
+  display:flex; align-items:center; flex:none; gap:14px; width:100%;
+  padding:12px clamp(22px,4vw,70px); border-bottom:1px solid var(--border);
+  background:var(--surface); margin-bottom:var(--sl-inset);
+}
+.sl-editor .ps-mark { margin-inline-end:auto }
+.sl-editor .ps-mark small { font-size:14px; font-weight:450; color:var(--text-secondary) }
+.sl-editor .sl-bar .bb-drawer-close {
+  width:40px; height:40px; border:1px solid var(--border); border-radius:50%;
+  color:var(--text-secondary); background:transparent;
+}
+.sl-editor .sl-bar .bb-drawer-close:hover { background:var(--primary-soft); color:var(--primary-ink) }
+.sl-editor :is(.me-dialog,.creation-drawer) > .sl-frame {
+  display:flex; flex-direction:column; min-height:0; margin-block:auto;
+  width:min(744px,100% - 48px); background:var(--surface);
+  border:1px solid var(--border); border-radius:24px; overflow:hidden;
+  box-shadow:0 14px 45px #16377509,0 2px 6px #16377505;
+}
+.sl-editor .sl-frame > :is(.cf-workspace,.me-shell) {
+  display:flex; flex-direction:column; flex:0 1 auto; min-height:0;
+}
+.sl-editor .sl-frame :is(.bb-drawer-body,.me-body) {
+  flex:0 1 auto; min-height:0; padding:0 var(--sl-space) 26px;
+  background:var(--surface); overscroll-behavior:contain; scroll-padding-block:16px;
+}
+.sl-editor .sl-frame .sl-heading {
+  display:flex; align-items:center; gap:16px; margin:0 0 25px; padding-top:28px;
+  color:var(--text); font-size:26px; font-weight:650; line-height:1.2; letter-spacing:-.8px;
+  outline:none; text-wrap:balance; overflow-wrap:anywhere;
+}
+.sl-editor .sl-heading > span { min-width:0 }
+.sl-editor .sl-heading .sl-icon {
+  box-sizing:content-box; flex:none; padding:12px; border-radius:14px;
+  background:var(--primary-soft); color:var(--primary-ink);
+}
+.sl-editor .sl-heading span small {
+  display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  margin-top:4px; color:var(--text-secondary); font-size:14px; line-height:1.4;
+  letter-spacing:0; font-weight:450;
+}
+.sl-editor .sl-frame .sl-heading.sl-intro {
+  position:relative; isolation:isolate; overflow:hidden;
+  min-height:162px; margin-inline:calc(-1 * var(--sl-space)); padding:26px var(--sl-space);
+  font-size:32px; line-height:1.16; letter-spacing:-1.05px; background:var(--sl-tint);
+}
+.sl-editor .sl-intro > span { width:50%; max-width:9em }
+.sl-editor .listing-scene { position:absolute; z-index:-1; width:50%; inset-inline-end:0; bottom:-1px }
+:dir(rtl) .sl-editor .listing-scene { transform:scaleX(-1) }
+
+/* Keep the form itself flat, with emphasis reserved for selections and actions. */
+.sl-editor .sl-frame .sections { gap:24px; margin:0 }
+.sl-editor .sections > .section-card { overflow:visible; border:none; border-radius:0; background:transparent }
+.sl-editor .sections > .section-card > .section-head { padding:0 0 14px; gap:8px }
+.sl-editor .sections > .section-card > .section-body { padding:0; border:none }
+.sl-editor .section-head :is(.tick,.section-sub) { display:none }
+.sl-editor .section-head .section-title { font-size:17px; font-weight:650; color:var(--text) }
+.sl-editor .sl-details > .grid, .sl-editor .sl-frame .me-fields {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--sl-gap) 20px;
+}
+.sl-editor .sl-details .form-group { min-width:0; margin:0 }
+.sl-editor .sl-details > .form-group { margin-top:var(--sl-gap) }
+.sl-editor .sl-details .cf-access { border:0; padding:0; margin:var(--sl-gap) 0 0; background:transparent }
+.sl-editor .sl-details .cf-access .form-group + .form-group { margin-top:var(--sl-gap) }
+.sl-editor .sl-frame .form-label, .sl-editor .me-body :is(.me-field>span, .icon-field>label, .me-fields>label, legend) {
+  color:var(--text); font-size:14px; font-weight:600; line-height:1.4;
+}
+.sl-editor .sl-details .form-label { margin-bottom:7px }
+.sl-editor :is(.sl-details,.me-fields) .sl-input { display:block; position:relative }
+.sl-editor .sl-input > svg, .sl-editor .combo .sl-search {
+  position:absolute; inset-inline-start:14px; top:50%; transform:translateY(-50%);
+  pointer-events:none; color:var(--sl-ink); stroke-width:1.8;
+}
+.sl-editor .sl-frame :is(.psel-trigger,.icon-trigger,.readonly-field,.me-money,:where(#listing-type,#listing-description),.sl-input input),
+.sl-editor .sl-frame .me-body :is(label>input:not([type=checkbox],[type=radio],[type=color],[type=file]),select,textarea),
+.sl-editor .sl-frame input[aria-label="Base price per slot"] {
+  width:100%; min-width:0; min-height:47px; border-radius:11px; padding:0 13px;
+  border:1px solid var(--sl-line); background-color:var(--surface); box-shadow:none;
+  font-family:inherit; font-size:var(--sl-size); font-weight:400; line-height:1.4; color:var(--text);
+}
+.sl-editor .sl-frame .sl-input input:not([type=checkbox]):not([type=radio]), .sl-editor .sl-frame #listing-type {
+  padding-inline-start:42px;
+}
+.sl-editor .sl-frame #listing-type { padding-inline-end:35px }
+.sl-editor .sl-frame .readonly-field { display:flex; align-items:center; gap:10px; background:var(--bg); font-style:normal }
+.sl-editor .sl-frame :is(.icon-trigger,.psel-trigger) { gap:10px; text-align:start }
+.sl-editor .sl-frame :is(.psel-trigger,.icon-trigger,.readonly-field) > svg { flex:none; color:var(--sl-ink) }
+.sl-editor .sl-frame .me-money input { min-height:45px; font-size:var(--sl-size) }
+.sl-editor .sl-frame .me-money { padding:0 }
+.sl-editor.ps-member .sl-frame .me-body label textarea, .sl-editor .sl-frame #listing-description {
+  min-height:88px; padding-block:12px; resize:vertical;
+}
+.sl-editor .sl-frame #listing-description { height:88px }
+.sl-editor .sl-frame :is(.icon-trigger.is-placeholder,.psel-trigger.empty,.readonly-field.empty),
+.sl-editor .sl-frame :is(input,textarea)::placeholder { color:var(--text-muted); opacity:.95 }
+.sl-editor .sl-frame :is(.sl-input,.combo):focus-within > svg { color:var(--primary-ink) }
+.sl-editor .sl-frame :is(.sl-input input, .psel-trigger,.icon-trigger,#listing-type,textarea,select):focus {
+  outline:2px solid var(--primary-ink); outline-offset:-1px; box-shadow:none;
+}
+.sl-editor .sl-frame .sl-details .input-invalid { border-color:var(--danger-ink) }
+.sl-editor .sl-frame .sl-details .readonly-field.empty { font-style:normal; color:var(--text-muted); background:var(--bg) }
+.sl-editor .sl-frame .img-drop-zone, .sl-editor .sl-frame .mp-drop {
+  margin:0; min-height:122px; height:auto; padding:16px; border:1px dashed var(--sl-line);
+  border-radius:14px; color:var(--primary-ink); background:var(--bg); gap:6px;
+}
+.sl-editor .sl-frame :is(.img-drop-zone,.mp-drop):is(:hover,:focus-visible,.drop-active,.over) {
+  border-color:var(--primary-ink); background:var(--primary-soft);
+}
+.sl-editor .sl-frame .sl-pricing-toggle {
+  display:flex; align-items:center; gap:14px; width:100%; padding:16px;
+  text-align:start; color:var(--primary-ink); font-size:15px; font-weight:600;
+  border:1px solid var(--border); border-radius:12px; background:var(--primary-soft);
+}
+.sl-editor .sl-pricing-toggle span { flex:1; min-width:0 }
+.sl-editor .sl-pricing-toggle small { display:block; color:var(--text-secondary); font-weight:400; margin-top:5px }
+.sl-editor .sl-pricing-toggle[aria-expanded=true] > svg:last-child { transform:rotate(180deg) }
+.sl-editor .sl-frame #sl-prices { margin-top:16px; max-width:100%; min-width:0 }
+.sl-editor .sl-frame .me-format { padding:0; border:0; gap:12px }
+.sl-editor .sl-frame .me-format:has(> :nth-child(2)) { padding-bottom:18px; border-bottom:1px solid var(--border) }
+.sl-editor .sl-frame .me-pricing > .me-publish { margin:0 }
+.sl-editor .sl-frame .me-choice .chosen, .sl-editor .sl-frame .me-window-options label:has(:checked) {
+  border-color:var(--primary-ink); background:var(--primary-soft);
+}
+.sl-editor .sl-frame :is(.me-note,.me-preview,.cf-summary) {
+  border:none; border-radius:14px; background:var(--primary-soft); padding:16px;
+}
+.sl-editor .sl-frame :is(.me-review,.cf-review,.cf-summary) { overflow-wrap:anywhere }
+.sl-editor .sl-frame .me-review h4 { display:flex; gap:8px; align-items:center; justify-content:space-between }
+.sl-editor .sl-frame .me-preview { flex-wrap:wrap }
+.sl-editor .sl-frame .me-preview > div { flex:1 1 160px; min-width:0 }
+.sl-editor .sl-frame .sl-edit {
+  display:flex; align-items:center; flex:none; gap:5px; padding:6px 0; font-size:13px; font-weight:600;
+  color:var(--primary-ink); border:0; background:none; cursor:pointer;
+}
+.sl-editor .sl-frame .sl-edit:hover { text-decoration:underline }
+.sl-editor.ps-member .sl-frame .me-error {
+  flex:none; margin:0; padding:10px var(--sl-space); line-height:1.5; background:var(--surface);
+  border-top:1px solid var(--border); max-height:20vh; overflow:auto; outline-offset:-2px;
+}
+.sl-editor .sl-frame .req, .sl-editor .me-format > .icon-field > label::after { color:var(--danger-ink) }
+.sl-editor .me-format > .icon-field > label { display:block }
+.sl-editor .me-format > .icon-field > label::after { content:" *" }
+.sl-editor .sl-frame .me-colours > div { gap:8px }
+.sl-editor .sl-frame .me-colours :is(button,.me-custom-colour) { width:30px; height:30px }
+.sl-editor .sl-frame .sl-details .combo-menu button.sl-active { background:var(--primary-soft); color:var(--primary-ink) }
+.sl-editor .sl-frame :is(.cf-footer,.me-footer) {
+  padding:18px var(--sl-space) 21px; gap:12px; flex:none; align-items:center;
+}
+.sl-editor .sl-frame .me-footer > div { display:contents }
+.sl-editor .sl-frame :is(.cf-footer,.me-footer) .btn {
+  padding-inline:18px; flex:0 0 auto; gap:8px; font-size:14px;
+}
+.sl-editor .sl-frame :is(.cf-footer,.me-footer) > button.btn:first-of-type {
+  padding-inline:0; margin-inline-end:auto; color:var(--primary-ink);
+  background:transparent; border:0; box-shadow:none;
+}
+.sl-editor .sl-frame :is(.cf-footer,.me-footer) > button:first-of-type:hover { text-decoration:underline }
+.sl-editor .sl-frame :is(.cf-footer,.me-footer) .btn-primary {
+  background:#245de5; color:white; border-color:transparent; padding-inline:30px;
+}
+.sl-editor .sl-frame :is(.cf-footer,.me-footer) .btn-primary:hover { background:#184ccb }
+.sl-editor .sl-frame .cf-footer-error { margin:0; flex-basis:100% }
+@media (min-width:761px) and (max-height:845px) {
+  .sl-editor:is(.setup-booking,.ps-member) { --sl-inset:16px; --sl-gap:16px }
+  .sl-editor .sl-frame .sl-heading.sl-intro { min-height:136px; margin-bottom:20px }
+  .sl-editor .listing-scene { width:42% }
+}
+@media (max-width:760px) {
+  .sl-editor:is(.setup-booking,.ps-member) { --sl-inset:0px; --sl-size:16px }
+  .sl-editor .sl-bar { padding:10px 20px; gap:10px }
+  .sl-editor :is(.me-dialog,.creation-drawer) > .sl-frame {
+    flex-grow:1; width:100%; margin:0; border:0; border-radius:0; box-shadow:none;
+  }
+  .sl-editor .sl-frame > :is(.cf-workspace,.me-shell) { flex-grow:1 }
+  .sl-editor .sl-frame .sl-heading.sl-intro { font-size:clamp(23px,4.4vw,30px); min-height:clamp(122px,21vw,152px) }
+  .sl-editor .sl-frame :is(.cf-footer,.me-footer) { padding-block:12px max(12px,env(safe-area-inset-bottom)) }
+}
+@media (max-width:560px) {
+  .sl-editor:is(.setup-booking,.ps-member) { --sl-space:20px; --sl-gap:15px }
+  .sl-editor .sl-frame .sl-heading { padding-top:20px; margin-bottom:20px; gap:12px; font-size:23px }
+  .sl-editor .sl-frame .sl-heading.sl-intro { padding-block:17px; letter-spacing:-.6px }
+  .sl-editor .sl-intro > span { width:53% }
+  .sl-editor .listing-scene { width:55%; bottom:0; inset-inline-end:-6% }
+  .sl-editor .sl-details > .grid, .sl-editor .sl-frame .me-fields { grid-template-columns:minmax(0,1fr) }
+  .sl-editor .sl-frame :is(.cf-footer,.me-footer) { gap:8px }
+  .sl-editor .sl-frame :is(.cf-footer,.me-footer) button.btn { padding-inline:12px; gap:6px; font-size:13px }
+  .sl-editor .sl-frame :is(.cf-footer,.me-footer) button.btn-primary { flex:1 1 auto; max-width:50% }
+}
+@media (max-width:380px) {
+  .sl-editor:is(.setup-booking,.ps-member) { --sl-space:16px }
+  .sl-editor .sl-bar small, .sl-editor .sl-frame :is(.cf-footer,.me-footer) button.btn-secondary svg { display:none }
+  .sl-editor .sl-frame .sl-heading, .sl-editor .sl-frame .sl-heading.sl-intro { font-size:21px }
+  .sl-editor .sl-frame :is(.cf-footer,.me-footer) button.btn { padding-inline:9px }
+}
+@media (max-height:700px) {
+  .sl-editor .sl-bar { padding-block:7px }
+  .sl-editor .sl-frame .sl-heading.sl-intro { min-height:110px }
+  .sl-editor .listing-scene { max-height:108px; width:auto; max-width:52% }
+}

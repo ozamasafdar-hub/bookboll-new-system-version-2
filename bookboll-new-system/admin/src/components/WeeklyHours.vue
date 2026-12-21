@@ -8,6 +8,7 @@ import { askConfirm } from '../lib/confirm.js'
 const props = defineProps({
   modelValue: { type: Array, required: true },
   parentHours: { type: Array, default: () => [] },
+  guided: Boolean,
   showInherit: { type: Boolean, default: false },
   slotDuration: { type: Number, default: 30 },
 })
@@ -394,10 +395,11 @@ function dayTimesSummary(row) {
         <button type="button" class="wh-modal-x" @click="lockModal = false" aria-label="Close"><XIcon :size="18" /></button>
         <div class="wh-modal-ic"><CalendarClock :size="24" /></div>
         <h3 class="wh-modal-title">That time is outside the location's hours</h3>
-        <p class="wh-modal-text">A listing can only take bookings while its location is open. To use this time, either extend the location's weekly schedule, or add a one-off Special Day for a specific date.</p>
+        <p v-if="guided" class="wh-modal-text">Extend the venue’s opening hours to offer this time.</p>
+        <p v-else class="wh-modal-text">A listing can only take bookings while its location is open. To use this time, either extend the location's weekly schedule, or add a one-off Special Day for a specific date.</p>
         <div class="wh-modal-actions">
           <button type="button" class="wh-modal-btn primary" @click="requestEditLocation"><Pencil :size="15" />Edit location schedule</button>
-          <button type="button" class="wh-modal-btn" @click="requestSpecialDay"><CalendarPlus :size="15" />Add a Special Day</button>
+          <button v-if="!guided" type="button" class="wh-modal-btn" @click="requestSpecialDay"><CalendarPlus :size="15" />Add a Special Day</button>
         </div>
       </div>
     </div>

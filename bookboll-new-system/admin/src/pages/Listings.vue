@@ -18,7 +18,7 @@ import {
   firstError as listingFirstError,
 } from '../lib/listings.js'
 import { appBaseUrl } from '../lib/appBase.js'
-import { TrendingUp, Search, Plus, Minus, Trash2, Pencil as Edit2, ChevronDown, ChevronUp, ChevronRight, Eye, EyeOff, ArrowLeft, Check, Info, Wallet, Clock, DollarSign, PackagePlus, Boxes, CalendarDays, GraduationCap, Image as ImgIcon, X, GripVertical, LayoutList, Layers, CirclePause as PauseCircle, CirclePlay as PlayCircle, TriangleAlert as AlertTriangle, RefreshCw, LocateFixed, MapPin as MapPinIcon, Landmark, Building2 as BldIcon, Upload, Download, SlidersHorizontal, Store, Globe, TrendingDown, ExternalLink, CircleCheck, ShieldCheck, Lock, Bell, Users, Copy } from 'lucide-vue-next'
+import { Save, ListChecks, Tags, TrendingUp, Search, Plus, Minus, Trash2, Pencil as Edit2, ChevronDown, ChevronUp, ChevronRight, Eye, EyeOff, ArrowLeft, Check, Info, Wallet, Clock, DollarSign, PackagePlus, Boxes, CalendarDays, GraduationCap, Image as ImgIcon, X, GripVertical, LayoutList, Layers, CirclePause as PauseCircle, CirclePlay as PlayCircle, TriangleAlert as AlertTriangle, RefreshCw, LocateFixed, MapPin as MapPinIcon, Landmark, Building2 as BldIcon, Upload, Download, SlidersHorizontal, Store, Globe, TrendingDown, ExternalLink, CircleCheck, ShieldCheck, Lock, Bell, Users, Copy } from 'lucide-vue-next'
 import { useRouter, useRoute } from 'vue-router'
 import { VENUE_CATEGORIES, SPORTS, subcategoriesFor, normCategory, categoryLabel } from '../lib/venueCategories.js'
 import { loadApprovedTypes, approvedTypesFor, addPendingType } from '../lib/customTypes.js'
@@ -41,7 +41,8 @@ import ListingLastMinuteOffer from '../components/ListingLastMinuteOffer.vue'
 import ListingComebackOffer from '../components/ListingComebackOffer.vue'
 import BusinessFeeManagement from '../components/BusinessFeeManagement.vue'
 import { depositError, listingPaymentPayload, listingPaymentSettings, paymentExample } from '../lib/listingPayments.js'
-import SetupThemeToggle from '../components/SetupThemeToggle.vue'
+import SetupListingBar from '../components/SetupListingBar.vue'
+import SetupListingScene from '../components/SetupListingScene.vue'
 import { setupAvailability } from '../lib/providerSetup.js'
 import { LISTING_STEPS, listingStepFor, listingStepIssue } from '../lib/creationFlow.js'
 import { adminBrandVars } from '../lib/adminBrand.js'
@@ -94,7 +95,7 @@ const confirm = useConfirm()
 const toast = useToast()
 const listingTriedSave = ref(false)
 async function requestExitEditor() {
-  if (listingSaving.value) return
+  if (listingSaving.value || (props.guided && imageUploading.value)) return
   const res = await confirmDiscardIfDirty()   // false = stay · true = discard · 'draft' = saved a draft
   if (!res) return
   registerDraftSaver(null)
@@ -167,7 +168,7 @@ function saveListingDraftNow() {
   }
   clearDirty()
   registerDraftSaver(null)
-  toast.success('Draft saved — it will be offered when you reopen this form')
+  toast.success(props.guided ? 'Draft saved in this browser. Reopen the listing form at this venue to resume.' : 'Draft saved — it will be offered when you reopen this form')
   view.value = 'list'
   if (props.guided) emit('setup-close')
 }
@@ -410,11 +411,40 @@ function selectType(opt) {
 }
 function onSportInputFocus() { sportOpen.value = true }
 function onSportBlur() { setTimeout(() => { sportOpen.value = false; addingType.value = false }, 150) }
+const highlightedType = ref(-1)
+
+function setupActivityKey(event) {
+  if (!props.guided || event.isComposing) return
+  if (event.key === 'Escape' && sportOpen.value) {
+    event.stopPropagation()
+    sportOpen.value = addingType.value = false
+    return
+  }
+  const options = addingType.value ? VENUE_CATEGORIES : filteredTypes.value
+  const count = options.length + Number(!addingType.value && canAddType.value)
+  if (event.key === 'Enter' && sportOpen.value && count) {
+    event.preventDefault()
+    const option = options[Math.max(0, highlightedType.value)]
+    if (addingType.value) confirmAddType(option.key)
+    else if (option) selectType(option)
+    else startAddType()
+    return
+  }
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+  event.preventDefault()
+  sportOpen.value = true
+  if (!count) return
+  const index = highlightedType.value
+  const down = event.key === 'ArrowDown'
+  highlightedType.value = index < 0 ? (down ? 0 : count - 1) : (index + (down ? 1 : -1) + count) % count
+  nextTick(() => listingBodyEl.value?.querySelector('.combo-menu .sl-active')?.scrollIntoView({ block:'nearest' }))
+}
 
 // ── "Add new type" (when the searched type isn't in the list yet) ────────────────
 // The provider names the type + picks ONE category; it's stored on this listing now and
 // joins the shared catalog once the listing is approved (lib/customTypes.js).
 const addingType = ref(false)
+watch([sportQuery, sportOpen, addingType], () => { highlightedType.value = -1 }, { flush:'sync' })
 const newTypeName = computed(() => sportQuery.value.trim())
 const canAddType = computed(() =>
   newTypeName.value.length >= 2 &&
@@ -835,6 +865,7 @@ async function setupSuggestedPricing(feature) {
 const listingSaving = ref(false)
 const listingOpening = ref(false)
 const listingBodyEl = ref(null)
+const setupPricingOpen = ref(false)
 const listingDialogEl = ref(null)
 const listingEditorKeydown = useEditorDialog(computed(() => view.value === 'editor'), listingDialogEl)
 const createdVenue = ref(null)
@@ -862,7 +893,13 @@ watch(openSection, section => {
   const step = listingStepFor(section)
   if (step) listingStep.value = step
 })
-watch(listingStep, async () => { await nextTick(); if (listingBodyEl.value) listingBodyEl.value.scrollTop = 0 })
+watch(listingStep, async () => {
+  await nextTick()
+  if (listingBodyEl.value) listingBodyEl.value.scrollTop = 0
+  if (props.guided && !listingSaveError.value) {
+    listingBodyEl.value?.querySelector('#listing-editor-title')?.focus({ preventScroll:true })
+  }
+})
 function validateListingSteps(steps = LISTING_STEPS.filter(step => step.id !== 'review').map(step => step.id)) {
   for (const step of steps) {
     const issue = listingIssue(step)
@@ -880,6 +917,7 @@ function validateListingSteps(steps = LISTING_STEPS.filter(step => step.id !== '
 function selectListingStep(step) {
   if (listingSaving.value || !LISTING_STEPS.some(item => item.id === step)) return
   if (step === 'review' && !validateListingSteps()) return
+  if (props.guided) listingSaveError.value = ''
   listingStep.value = step
   openSection.value = LISTING_STEPS.find(item => item.id === step)?.sections[0] || ''
 }
@@ -1713,8 +1751,12 @@ const resourceOptions = computed(() =>
 // the expanded section may sit far off-screen on the long editor.
 async function scrollToInvalid() {
   await nextTick()
-  const el = document.querySelector('.lf-drawer .input-invalid, .lf-drawer .pay-opt.invalid')
-  if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); try { el.focus({ preventScroll: true }) } catch { /* non-focusable */ } }
+  const el = [...(listingBodyEl.value?.querySelectorAll('.input-invalid, .pay-opt.invalid') || [])]
+    .find(field => field.getClientRects().length)
+  if (el) el.scrollIntoView({ block:'center' })
+  const target = el?.matches('input,textarea,select,button') ? el : el?.querySelector('input,button')
+  if (target) target.focus({ preventScroll:true })
+  else if (props.guided) listingDialogEl.value?.querySelector('.cf-footer-error')?.focus()
 }
 
 // Post-submit modal: what just happened to the listing, per placement
@@ -2666,22 +2708,31 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
 
     <!-- EDITOR DRAWER (slides in from the right) -->
     <teleport to="body">
-    <div v-if="view === 'editor'" class="bb-drawer-backdrop" :class="{ 'setup-booking': guided }" style="z-index:3000" @click.self="!guided && requestExitEditor()">
+    <div v-if="view === 'editor'" class="bb-drawer-backdrop" :class="{ 'setup-booking sl-editor': guided }" style="z-index:3000" @click.self="!guided && requestExitEditor()">
     <div ref="listingDialogEl" class="bb-drawer lf-drawer creation-drawer" :style="adminBrandVars" role="dialog" aria-modal="true" aria-labelledby="listing-editor-title" @keydown="listingEditorKeydown" @keydown.esc.stop="requestExitEditor" @input="markDirty" @change="markDirty">
-      <div class="bb-drawer-header">
-        <div v-if="guided" id="listing-editor-title" class="bb-drawer-title" aria-live="polite">
-          <CalendarDays :size="21" aria-hidden="true" />{{ currentListingStep.label }}
-        </div>
-        <div v-else>
+      <SetupListingBar v-if="guided" close-label="Close listing editor" :busy="listingSaving || imageUploading" @close="requestExitEditor" />
+      <div v-else class="bb-drawer-header">
+        <div>
           <div id="listing-editor-title" class="bb-drawer-title">{{ editingExisting ? 'Edit listing' : 'Create a listing' }}</div>
           <div class="bb-drawer-subtitle">{{ editingExisting ? form.name : 'A listing is the service, activity or space a customer books.' }}</div>
         </div>
-        <SetupThemeToggle v-if="guided" />
         <button class="bb-drawer-close" aria-label="Close listing editor" :disabled="listingSaving" @click="requestExitEditor"><X :size="18" /></button>
       </div>
+      <div class="sl-frame">
       <div class="cf-workspace" :inert="listingSaving">
       <CreationSteps v-if="!guided" :steps="LISTING_STEPS" :active="listingStep" :completed="completedListingSteps" @select="selectListingStep" />
       <div ref="listingBodyEl" class="bb-drawer-body">
+      <h1 v-if="guided" id="listing-editor-title" class="sl-heading" :class="{ 'sl-intro': listingStep === 'details' }" tabindex="-1">
+        <template v-if="listingStep === 'details'">
+          <span>Add your booking listing</span><SetupListingScene />
+        </template>
+        <template v-else>
+          <component :is="({ availability:Clock, pricing:DollarSign, extras:Tags, payments:Wallet, review:ListChecks })[listingStep]" class="sl-icon" :size="22" aria-hidden="true" />
+          <span>{{ listingStep === 'review' ? 'Review booking listing' : listingStep === 'payments' ? 'Booking & payment options' : currentListingStep.label }}
+            <small v-if="listingStep !== 'review'">{{ form.name || listingVenueName }}</small>
+          </span>
+        </template>
+      </h1>
       <div v-if="!guided" class="cf-context"><h2>{{ currentListingStep.label }}</h2><p v-if="listingStep !== 'payments'">{{ listingStep === 'review' && editingExisting ? 'Review your changes before saving them.' : listingStepDescription }}</p></div>
       <!-- editor state notice -->
       <template v-if="editing && rowState(form) !== 'active'">
@@ -2725,23 +2776,27 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
               <div class="section-sub">Name, location, type &amp; description</div>
             </div>
           </div>
-          <div class="section-body">
+          <div class="section-body sl-details">
             <div class="grid grid-2">
-              <div class="form-group"><label for="listing-name" class="form-label">Listing Name <span class="req">*</span><InfoTip text="The public name customers see for this bookable space — e.g. “Football Field A” or “Studio 2”. Keep it short and recognizable." /></label>
-                <input id="listing-name" v-model="form.name" :class="{ 'input-invalid': listingTriedSave && !form.name?.trim() }" placeholder="e.g. Guided city tour or Football pitch A" />
+              <div class="form-group"><label for="listing-name" class="form-label">Listing name <span class="req">*</span><InfoTip v-if="!guided" text="The public name customers see for this bookable space — e.g. “Football Field A” or “Studio 2”. Keep it short and recognizable." /></label>
+                <span class="sl-input"><CalendarDays v-if="guided" :size="18" aria-hidden="true" />
+                <input id="listing-name" v-model="form.name" :class="{ 'input-invalid': listingTriedSave && !form.name?.trim() }" :placeholder="guided ? 'e.g. Indoor tennis court' : 'e.g. Guided city tour or Football pitch A'" /></span>
               </div>
-              <div class="form-group"><label for="listing-venue" class="form-label">Venue / location <span class="req">*</span><InfoTip text="Which of your venues this listing belongs to. It inherits that location's opening hours, address and currency." /></label>
+              <div class="form-group"><label for="listing-venue" class="form-label">Venue / location <span class="req">*</span><InfoTip v-if="!guided" text="Which of your venues this listing belongs to. It inherits that location's opening hours, address and currency." /></label>
                 <PickerSelect input-id="listing-venue" aria-label="Venue / location" v-model="form.location_id"
                   :options="listingFormLocations.map(lo => ({ value: lo.id, label: lo.name }))"
                   searchable placeholder="Choose a venue" :create-label="canManageListings ? 'Create a new venue / location' : ''"
                   @update:model-value="onLocationSelectChange"
-                  @create="locInitialStep='details'; locFromListingForm=true; locEditing=null; locModal=true" />
-                <div v-if="userRole === 'provider'" class="form-hint">
+                  @create="locInitialStep='details'; locFromListingForm=true; locEditing=null; locModal=true">
+                  <template v-if="guided" #icon><MapPinIcon :size="18" aria-hidden="true" /></template>
+                </PickerSelect>
+                <div v-if="!guided && userRole === 'provider'" class="form-hint">
                   This listing uses the venue’s address, currency and opening hours.
                 </div>
               </div>
-              <div class="form-group"><label for="listing-type" class="form-label">Type <span class="req">*</span><InfoTip text="The activity or service you offer, such as a tour, padel or a studio. This also sets its category." /></label>
+              <div class="form-group"><label for="listing-type" class="form-label">{{ guided ? 'Activity or service' : 'Type' }} <span class="req">*</span><InfoTip v-if="!guided" text="The activity or service you offer, such as a tour, padel or a studio. This also sets its category." /></label>
                 <div class="combo" @click.stop>
+                  <Search v-if="guided" class="sl-search" :size="18" aria-hidden="true" />
                   <input
                     class="combo-input"
                     id="listing-type"
@@ -2750,7 +2805,8 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                     @input="e => { sportQuery = e.target.value; sportOpen = true }"
                     @focus="onSportInputFocus"
                     @blur="onSportBlur"
-                    placeholder="Search a type — e.g. Padel, Restaurant, Studio…"
+                    @keydown="setupActivityKey"
+                    :placeholder="guided ? 'Search activities' : 'Search a type — e.g. Padel, Restaurant, Studio…'"
                   />
                   <ChevronDown :size="16" class="combo-caret" :class="{ rot: sportOpen }" />
                   <div v-if="sportOpen" class="combo-menu">
@@ -2758,48 +2814,49 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                     <div v-if="addingType" class="combo-addpanel" @mousedown.prevent>
                       <div class="combo-add-title">Add “{{ newTypeName }}” — pick a category</div>
                       <div class="combo-add-cats">
-                        <button v-for="c in VENUE_CATEGORIES" :key="c.key" type="button" class="combo-add-cat" @mousedown.prevent="confirmAddType(c.key)">{{ c.label }}</button>
+                        <button v-for="(c, i) in VENUE_CATEGORIES" :key="c.key" type="button" class="combo-add-cat" :class="{ 'sl-active': guided && highlightedType === i }" @mousedown.prevent="confirmAddType(c.key)">{{ c.label }}</button>
                       </div>
                       <div class="combo-add-note">Added to your listing now; joins the catalog once the listing is approved.</div>
                     </div>
                     <template v-else>
                       <div v-if="!filteredTypes.length && !canAddType" class="combo-empty">No matches</div>
                       <button
-                        v-for="opt in filteredTypes"
+                        v-for="(opt, i) in filteredTypes"
                         :key="opt.cat + ':' + opt.type"
                         type="button"
                         class="combo-item"
-                        :class="{ active: opt.type === form.sport_category && opt.cat === form.category }"
+                        :class="{ 'sl-active': guided && highlightedType === i, active: opt.type === form.sport_category && opt.cat === form.category }"
                         @mousedown.prevent="selectType(opt)"
                       >
                         <span class="combo-item-name">{{ opt.type }}</span>
                         <span class="combo-cat">{{ opt.catLabel }}</span>
                       </button>
-                      <button v-if="canAddType" type="button" class="combo-add" @mousedown.prevent="startAddType">
+                      <button v-if="canAddType" type="button" class="combo-add" :class="{ 'sl-active': guided && highlightedType === filteredTypes.length }" @mousedown.prevent="startAddType">
                         <Plus :size="14" /> Add “{{ newTypeName }}” as a new type
                       </button>
                     </template>
                   </div>
                 </div>
               </div>
-              <div class="form-group"><label class="form-label">Category<InfoTip text="Set automatically from the Type — Sports, Hangout or Work. Used to group listings on the marketplace." /></label>
+              <div class="form-group"><label class="form-label">Category<InfoTip v-if="!guided" text="Set automatically from the Type — Sports, Hangout or Work. Used to group listings on the marketplace." /></label>
                 <div class="readonly-field" :class="{ empty: !form.sport_category }">
-                  {{ form.sport_category ? derivedCategoryLabel : 'Set automatically from the type' }}
+                  <Layers v-if="guided" :size="18" aria-hidden="true" />
+                  {{ form.sport_category ? derivedCategoryLabel : guided ? 'Based on activity' : 'Set automatically from the type' }}
                 </div>
               </div>
             </div>
 
-            <div class="form-group"><label for="listing-description" class="form-label">Description <span class="req">*</span><InfoTip text="What customers read before booking: indoor/outdoor, surface, capacity, amenities (lighting, parking, showers) and any house rules." /></label>
+            <div class="form-group"><label for="listing-description" class="form-label">Description <span class="req">*</span><InfoTip v-if="!guided" text="What customers read before booking: indoor/outdoor, surface, capacity, amenities (lighting, parking, showers) and any house rules." /></label>
               <textarea id="listing-description" v-model="form.description" rows="4" placeholder="Describe this listing for customers…" :class="{ 'input-invalid': listingTriedSave && !form.description?.trim() }"></textarea>
             </div>
 
-            <section class="cf-option cf-access"><h3>Booking access &amp; calendar colour</h3>
+            <section class="cf-option cf-access"><h3 v-if="!guided">Booking access &amp; calendar colour</h3>
             <div class="form-group">
               <label class="form-label">Calendar colour<InfoTip text="The color used for this listing's confirmed bookings in your calendar, so you can tell listings apart at a glance." /></label>
               <div class="pg-color-row">
-                <button v-for="c in BOOKING_COLORS" :key="c" type="button" class="pg-swatch" :class="{ active: form.booking_color === c }" :style="{ background: c }" :title="c" @click="form.booking_color = c"></button>
+                <button v-for="c in BOOKING_COLORS" :key="c" type="button" class="pg-swatch" :class="{ active: form.booking_color === c }" :style="{ background: c }" :title="c" :aria-label="'Calendar colour ' + c" :aria-pressed="form.booking_color === c" @click="form.booking_color = c"></button>
                 <label class="pg-swatch pg-swatch-custom" :class="{ active: form.booking_color && !BOOKING_COLORS.includes(form.booking_color) }" title="Custom color">
-                  <input type="color" v-model="form.booking_color" />
+                  <input aria-label="Custom calendar colour" type="color" v-model="form.booking_color" />
                 </label>
               </div>
             </div>
@@ -2847,7 +2904,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
             </div>
           </div>
           <div class="section-body">
-            <p class="muted" style="margin: 0 0 12px;">These hours start from your venue’s schedule. Adjust them for this listing, keeping each day within the venue’s opening hours.</p>
+            <p class="muted" style="margin: 0 0 12px;"><template v-if="guided">Choose booking times within your venue’s opening hours.</template><template v-else>These hours start from your venue’s schedule. Adjust them for this listing, keeping each day within the venue’s opening hours.</template></p>
             <div v-if="listingHoursOutOfBounds.length" class="oob-warning">
               <AlertTriangle :size="14" />
               <div>
@@ -2861,7 +2918,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                 </div>
               </div>
             </div>
-            <WeeklyHours v-model="hours" :parent-hours="locationHoursGrouped" :show-inherit="true" :slot-duration="Number(form.slot_duration)" @edit-location-schedule="editLocationSchedule" @create-special-day="createSpecialDayForListing" />
+            <WeeklyHours :guided="guided" v-model="hours" :parent-hours="locationHoursGrouped" :show-inherit="true" :slot-duration="Number(form.slot_duration)" @edit-location-schedule="editLocationSchedule" @create-special-day="createSpecialDayForListing" />
 
           </div>
         </section>
@@ -3028,7 +3085,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
 
         <!-- PRICING -->
         <section v-show="listingStep === 'pricing'" class="section-card" >
-          <div class="section-head">
+          <div v-if="!guided" class="section-head">
             <span class="tick" :class="{ done: pricingComplete }"><Check :size="12" /></span>
             <div class="section-title">
               <div>Pricing</div>
@@ -3037,17 +3094,22 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
           </div>
           <div class="section-body">
             <div class="grid grid-2" style="margin-bottom:16px;">
-              <div class="form-group"><label class="form-label">Base Price per Slot ({{ currencyForLocation(form.location_id) }}) <span class="req">*</span><InfoTip text="The default price a customer pays for one slot. Override it for specific days or times with the pricing grid below." /></label>
+              <div class="form-group"><label class="form-label">Base price per slot ({{ currencyForLocation(form.location_id) }}) <span class="req">*</span><InfoTip text="The default price a customer pays for one slot. Override it for specific days or times with the pricing grid below." /></label>
                 <input aria-label="Base price per slot" type="number" v-model="form.base_price" placeholder="e.g. 120" :class="{ 'input-invalid': (listingTriedSave && !(Number(form.base_price) > 0)) }" />
               </div>
             </div>
-            <div class="dp-head">
+            <button v-if="guided" type="button" class="sl-pricing-toggle" aria-controls="sl-prices" :aria-expanded="setupPricingOpen" @click="setupPricingOpen = !setupPricingOpen">
+              <TrendingUp :size="21" aria-hidden="true"/>
+              <span>Prices by day and time<small>{{ hasDynamicPricing ? 'Custom prices set' : 'The base price applies to every slot.' }}</small></span>
+              <ChevronDown :size="18" aria-hidden="true" />
+            </button>
+            <div v-else class="dp-head">
               <div class="dp-heading-icon"><TrendingUp :size="22"/></div>
               <div class="dp-title"><strong>Dynamic pricing</strong><p>Set a price for each booking start time.</p></div>
               <span class="dp-status" :class="{configured:hasDynamicPricing}">{{hasDynamicPricing ? 'Custom prices set' : 'Base price at all times'}}</span>
             </div>
 
-            <PricingGrid
+            <PricingGrid v-show="!guided || setupPricingOpen" :id="guided ? 'sl-prices' : undefined"
               :groups="groups" :base-price="Number(form.base_price)"
               :pattern="pattern"
               :currency="currencyForLocation(form.location_id)"
@@ -3204,7 +3266,8 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
             <PhotoOrderEditor :model-value="form.photos || []" @update:model-value="updateListingPhotos" />
 
             <!-- Drop zone (always available — add as many as you like) -->
-            <div class="img-drop-zone"
+            <div class="img-drop-zone" role="button" tabindex="0" aria-label="Choose listing photos"
+              @keydown.enter.prevent="!imageUploading && imgFileInput?.click()" @keydown.space.prevent="!imageUploading && imgFileInput?.click()"
               :class="{ 'drop-active': imgDropActive, 'uploading': imageUploading }"
               @dragover.prevent="imgDropActive = true"
               @dragleave.prevent="imgDropActive = false"
@@ -3216,9 +3279,15 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                 <span>Compressing &amp; uploading…</span>
               </template>
               <template v-else>
+                <template v-if="guided">
+                  <Upload :size="24" aria-hidden="true" />
+                  <strong>Add photos</strong><span class="drop-hint">JPG, PNG or WebP</span>
+                </template>
+                <template v-else>
                 <Upload :size="28" />
                 <span class="drop-label">Drag &amp; drop images here, or <strong>click to browse</strong></span>
                 <span class="drop-hint">JPG, PNG, WEBP · multiple allowed · compressed to &lt;3 MB automatically</span>
+                </template>
               </template>
             </div>
 
@@ -3253,14 +3322,14 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
       </div><!-- /.bb-drawer-body -->
       </div><!-- /.cf-workspace -->
       <div class="cf-footer">
-        <p v-if="listingSaveError" class="cf-footer-error" role="alert">{{ listingSaveError }}</p>
+        <p v-if="listingSaveError" class="cf-footer-error" role="alert" tabindex="-1">{{ listingSaveError }}</p>
         <span v-if="!guided" class="cf-footer-note">{{ listingSaving ? 'Saving your listing…' : 'Changes are saved only when you finish. Drafts stay in this browser.' }}</span>
-        <button class="btn btn-secondary" :disabled="listingSaving || imageUploading" @click="saveListingDraftNow">Save draft &amp; exit</button>
-        <button v-if="listingStepIndex > 0" class="btn btn-secondary" :disabled="listingSaving" @click="selectListingStep(LISTING_STEPS[listingStepIndex - 1].id)">Back</button>
-        <button v-else-if="guided" class="btn btn-secondary" :disabled="listingSaving" @click="requestExitEditor">Back</button>
+        <button class="btn btn-secondary" :disabled="listingSaving || imageUploading" :title="guided ? 'Save in this browser and exit' : undefined" @click="saveListingDraftNow"><Save v-if="guided" :size="16" aria-hidden="true" />{{ guided ? 'Save draft' : 'Save draft & exit' }}</button>
+        <button v-if="listingStepIndex > 0" class="btn btn-secondary" :disabled="listingSaving" @click="selectListingStep(LISTING_STEPS[listingStepIndex - 1].id)"><ArrowLeft v-if="guided" :size="16" aria-hidden="true" />Back</button>
         <button v-if="listingStep !== 'review'" class="btn btn-primary" :disabled="listingSaving" @click="continueListing">{{ listingStep === 'payments' ? 'Review listing' : 'Continue' }}</button>
         <button v-else class="btn btn-primary" :disabled="listingSaving || imageUploading" @click="saveAndClose">{{ listingSaving ? 'Saving…' : (editingExisting ? 'Save changes' : 'Create listing') }}</button>
       </div>
+      </div><!-- /.sl-frame -->
     </div><!-- /.bb-drawer -->
     </div><!-- /.bb-drawer-backdrop -->
     </teleport>
@@ -3531,17 +3600,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
 <style scoped>
 .setup-booking-status { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:12px; padding:24px; color:var(--text-muted) }
 .setup-booking-status p { flex-basis:100%; text-align:center; color:var(--danger-ink) }
-.setup-booking { background:var(--bg); justify-content:center; align-items:center; padding:20px; animation:none; backdrop-filter:none }
-.setup-booking .creation-drawer { max-width:880px; max-height:980px; border:1px solid var(--border); border-radius:20px; overflow:hidden; box-shadow:none; animation:none }
-.setup-booking .cf-workspace { grid-template-columns:minmax(0,1fr) }
-.setup-booking .bb-drawer-title { display:flex; align-items:center; gap:12px }
-.setup-booking .bb-drawer-title svg { color:var(--primary-ink) }
-.setup-booking .cf-footer button:first-of-type { margin-inline-end:auto }
-@media (max-width:700px) {
-  .setup-booking { padding:0 }
-  .setup-booking .creation-drawer { max-height:none; border:none; border-radius:0 }
-  .setup-booking .cf-footer button { flex:auto; padding-inline:8px }
-}
+.bb-drawer-backdrop:not(.setup-booking) :is(.sl-frame,.sl-input) { display:contents }
 .catalog-load-message { color:var(--text-muted); font-size:14px; padding:12px 0; }
 .catalog-load-error { color:var(--danger-ink); }
 .section-card .section-head { cursor:default; }
