@@ -1052,7 +1052,7 @@ function avatarColor(id) {
         :countries="countries"
         :cities="cities"
         :extra-count="(filterState ? 1 : 0) + (filterBizTypes.length ? 1 : 0) + (filterPlan ? 1 : 0) + (directoryStatus ? 1 : 0) + (directoryRole ? 1 : 0) + (directoryLogin ? 1 : 0)"
-        :search-placeholder="teamView === 'platform' ? 'Search name, email or role…' : 'Search business, city or contact…'"
+        :search-placeholder="teamView === 'platform' ? 'Search name, email or role…' : 'Business, city or contact…'"
         @clear="filterState=''; businessQuickFilter = 'all'; filterBizTypes = []; filterPlan = ''; directoryStatus = ''; directoryRole = ''; directoryLogin = ''"
       >
         <template v-if="teamView==='businesses'" #actions>
@@ -1070,14 +1070,14 @@ function avatarColor(id) {
               <option value="suspended">Suspended</option><option value="rejected">Not approved</option>
             </select>
           </div>
-          <div class="lf-field"><label>Account status</label><select v-model="directoryStatus" class="lf-select"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="blocked">Blocked</option></select></div>
-          <div class="lf-field"><label>Role</label><select v-model="directoryRole" class="lf-select"><option value="">All roles</option><option v-for="r in directoryRoles" :key="r" :value="r">{{ roleLabel(r) }}</option></select></div>
-          <div class="lf-field"><label>Sign-in activity</label><select v-model="directoryLogin" class="lf-select"><option value="">Everyone</option><option value="never">Never signed in</option><option value="used">Has signed in</option></select></div>
+          <div class="lf-field"><label for="account-state">Account status</label><select id="account-state" v-model="directoryStatus" class="lf-select"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="blocked">Blocked</option></select></div>
+          <div class="lf-field"><label for="directory-role">Role</label><select id="directory-role" v-model="directoryRole" class="lf-select"><option value="">All roles</option><option v-for="r in directoryRoles" :key="r" :value="r">{{ roleLabel(r) }}</option></select></div>
+          <div class="lf-field"><label for="sign-in-filter">Sign-in activity</label><select id="sign-in-filter" v-model="directoryLogin" class="lf-select"><option value="">Everyone</option><option value="never">Never signed in</option><option value="used">Has signed in</option></select></div>
           <div v-if="teamView==='businesses'" class="lf-field"><label>Business type</label>
             <MultiSelect v-model="filterBizTypes" :options="bizTypeOptions" placeholder="All types" />
           </div>
-          <div v-if="teamView==='businesses'" class="lf-field"><label>Plan</label>
-            <select v-model="filterPlan" class="lf-select">
+          <div v-if="teamView==='businesses'" class="lf-field"><label for="business-plan">Plan</label>
+            <select id="business-plan" v-model="filterPlan" class="lf-select">
               <option value="">All plans</option>
               <option value="premium">Premium</option>
               <option value="free">Free</option>
@@ -1438,9 +1438,9 @@ function avatarColor(id) {
   .business-columns { display:none; }
   .business-list { display:grid; gap:12px; border:0; background:transparent; }
   .business-list :deep(.business-summary) {
-    grid-template-columns:minmax(0,1fr) auto auto auto;
-    grid-template-areas:"name name name status" "location listings team joined" "actions actions actions actions";
-    gap:14px 24px;
+    grid-template-columns:minmax(0,1fr) 72px 60px 105px 102px;
+    grid-template-areas:"name listings team joined status" "location actions actions actions actions";
+    gap:8px 18px;
   }
 }
 @container directory (max-width:705px) {
@@ -1467,7 +1467,8 @@ function avatarColor(id) {
   .business-tabs button svg { width:14px; }
 }
 @container directory (max-width:320px) {
-  .business-tabs button svg { display:none; }
+  .business-tabs button svg,.provider-directory .role-help svg { display:none; }
+  .provider-directory .workspace-actions .btn-primary { font-size:13px; padding-inline:9px; }
   .business-list :deep(.business-summary) { padding:12px; }
 }
 .provider-role-filters button{display:flex;align-items:center;gap:8px;min-height:46px}.provider-guide{margin:0 0 20px;border:1px solid var(--border);border-radius:12px;padding:12px 16px;background:var(--surface)}.provider-guide summary{cursor:pointer}.provider-guide summary svg:last-child{margin-left:auto}.provider-guide>p{font-size:12px;color:var(--text-muted);line-height:1.6}.provider-guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:18px;padding:18px 0 6px}.provider-guide-grid>div{display:grid;grid-template-columns:24px 1fr;gap:8px;align-items:center;font-size:13px}.provider-guide-grid svg{color:var(--primary-ink)}.provider-guide-grid p{grid-column:1/-1;font-size:12px;line-height:1.5;margin:0;color:var(--text-muted)}.provider-custom{font-size:11px;color:#6952aa;background:#f0ebfc;border-radius:5px;padding:4px 6px}.team-card .team-card-menu .btn-icon:first-child{width:auto;display:inline-flex;gap:6px;padding:8px;color:var(--primary-ink);font-size:12px;min-height:44px}.team-card .team-card-menu .btn-icon.danger{min-width:44px;min-height:44px}.team-card .team-card-header{flex-wrap:wrap}.team-card .team-card-info{min-width:0}.team-card .team-email{overflow-wrap:anywhere}.team-card .team-card-menu{margin-left:auto}.team-card .team-meta{align-items:flex-start;line-height:1.6}.team-card .team-meta svg{flex-shrink:0;margin-top:3px}@media(max-width:600px){.team-grid{grid-template-columns:minmax(0,1fr)!important}.team-card .team-card-menu{width:100%;justify-content:flex-end}.provider-guide-grid{grid-template-columns:1fr}.team-card .team-card-body{flex-wrap:wrap}}

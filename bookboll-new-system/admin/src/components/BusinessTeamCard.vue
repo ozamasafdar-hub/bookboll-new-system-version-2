@@ -24,6 +24,13 @@ const listingBreakdown = computed(() => {
   return [venue_count+' venue'+(venue_count===1?'':'s'), venue_listing_count+' booking listing'+(venue_listing_count===1?'':'s'),
     membership_listing_count+' membership listing'+(membership_listing_count===1?'':'s')].join(' · ')
 })
+// Imported businesses keep their public URLs. Preview has its own copy of the uploads.
+const logo = computed(() => {
+  const url = p.value.brand_logo_url || ''
+  return import.meta.env.VITE_PAYMENTS_PREVIEW === 'true'
+    ? url.replace(/^https:\/\/backend\.bookboll\.com\/storage\/uploads\//i, '/storage/uploads/')
+    : url
+})
 const failedLogo = ref('')
 const more = ref(false)
 </script>
@@ -32,7 +39,7 @@ const more = ref(false)
     <div class="business-summary">
       <button class="business-heading" :aria-expanded="expanded" :aria-controls="'business-team-'+p.business_id" @click="$emit('toggle')">
         <span class="business-symbol" :data-tone="p.business_id % 4">
-          <img v-if="p.brand_logo_url && failedLogo !== p.brand_logo_url" :src="p.brand_logo_url" alt="" referrerpolicy="no-referrer" @error="failedLogo=p.brand_logo_url" />
+          <img v-if="logo && failedLogo !== logo" :key="logo" :src="logo" alt="" referrerpolicy="no-referrer" @error="failedLogo=logo" />
           <span v-else>{{ initials(name) }}</span>
         </span>
         <span class="identity"><strong>{{ name }}</strong><small>{{ p.username ? '@'+p.username : 'Business #'+p.business_id }}</small></span>
@@ -73,7 +80,7 @@ const more = ref(false)
     <section v-if="more" :id="'business-options-'+p.business_id" class="business-options" aria-label="Business options" @keydown.esc="more=false">
       <div class="more-info">
         <span v-if="p.cities.length>1"><MapPin :size="14"/>{{ cityNames }}</span>
-        <span v-if="p.listing_count!=null"><Layers :size="15"/>{{ listingBreakdown }}</span>
+        <span v-if="p.listing_count || p.venue_count"><Layers :size="15"/>{{ listingBreakdown }}</span>
         <span v-if="website"><Globe :size="14"/>Website {{ p.brand_enabled?'published':'draft' }}</span>
         <span v-if="premium && p.plan_override==='premium'">Complimentary plan {{ p.plan_override_expires_on ? 'through '+p.plan_override_expires_on : '' }}</span>
       </div>
@@ -188,16 +195,21 @@ const more = ref(false)
   .business-actions > :is(button,a),.more-tools > :is(button,a) { min-width:40px; min-height:40px; }
   .business-actions .team-toggle { margin-inline-end:auto; gap:8px; padding-inline:16px; }
 }
+@container directory (min-width:706px) and (max-width:965px) {
+  .business-actions { border:0; padding:0; }
+  .business-actions .team-toggle { margin:0; }
+  .biz-location { padding-inline-start:54px; }
+}
 @container directory (max-width:705px) {
   .business-heading { gap:9px; }
-  .business-actions { gap:6px; }
+  .business-actions { gap:12px; }
   .business-actions .team-toggle { padding-inline:10px; }
   .biz-joined { text-align:end; }
   .biz-listings small,.biz-team small,.biz-joined small { font-size:11px; }
   .biz-location { flex-wrap:wrap; }
 }
 .business-team-panel{border-top:1px solid var(--border);background:var(--bg);border-radius:0 0 12px 12px}.business-team-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 20px}.business-team-toolbar h3{font-size:14px;margin:0}.business-team-toolbar p{font-size:12px;color:var(--text-muted);margin:5px 0 0}.owner-attention{margin:0 20px 16px;padding:12px;background:var(--warning-bg);color:var(--warning-ink);border-radius:8px;font-size:13px}.business-members{width:100%;border-collapse:collapse;table-layout:auto}.business-members th{text-align:left;font-size:12px;font-weight:500;padding:10px 20px;border-block:1px solid var(--border);color:var(--text-muted);text-transform:none;letter-spacing:normal}.business-members td{padding:16px 20px;border-bottom:1px solid var(--border);vertical-align:middle}.member-person{display:flex;align-items:flex-start;gap:10px;min-width:180px}.member-person strong{display:block;font-size:13px;line-height:1.5;overflow-wrap:anywhere}.member-avatar{width:28px;height:28px;flex-shrink:0;display:grid;place-items:center;font-size:10px;border-radius:50%;background:var(--surface-hover);color:var(--text-muted)}.member-avatar.owner{background:var(--primary-soft);color:var(--primary-ink)}.member-email{display:block;font-size:12px;color:var(--text-muted);overflow-wrap:anywhere;max-width:300px}.member-labels{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}.member-labels small,.member-last-seen{font-size:11px;color:var(--text-muted)}.you-label{font-size:11px;color:var(--text-muted);font-weight:400;margin-left:8px}.member-last-seen{display:block;margin-top:6px;white-space:nowrap}.member-scope{font-size:12px;color:var(--text-muted);max-width:190px}.member-actions{width:145px}.member-actions>.btn{white-space:nowrap}.member-more{margin-top:7px;position:relative;font-size:12px}.member-more summary{display:inline-flex;gap:5px;align-items:center;cursor:pointer;color:var(--text-muted);padding:4px}.member-more>div{position:absolute;right:0;top:100%;z-index:8;min-width:225px;max-width:270px;padding:8px;background:var(--surface);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 18px #0002}.member-more button{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;color:var(--text);padding:10px;text-align:left;font-size:12px;border-radius:5px;cursor:pointer}.member-more button:hover{background:var(--surface-hover)}.member-more button:disabled{opacity:.5;cursor:not-allowed}.member-more small{display:block;padding:4px 10px;color:var(--text-muted);line-height:1.5}.business-team-empty{padding:16px 20px;margin:0;color:var(--text-muted);font-size:13px}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
-@container directory (max-width:340px) {
+@container directory (max-width:355px) {
   .tool-name { display:none; }
 }
 @container directory (max-width:780px){.business-team-toolbar{padding:16px;align-items:flex-start;flex-direction:column}.business-members,.business-members tbody,.business-members tr,.business-members td{display:block;width:auto}.business-members thead{display:none}.business-members tr{padding:14px 16px;border-top:1px solid var(--border)}.business-members td{border:0;padding:5px 0}.member-person{min-width:0}.member-scope{max-width:none}.member-email{max-width:none}.member-actions{display:flex!important;align-items:center;gap:14px;position:relative}.member-more{margin-top:0;position:static}.member-more>div{right:0;left:auto}.member-last-seen{display:inline-block;margin-left:9px}.business-members td[data-label]::before{content:attr(data-label) ': ';color:var(--text-muted);font-size:12px}.business-team-toolbar p{max-width:40ch}}
