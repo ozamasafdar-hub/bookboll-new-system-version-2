@@ -42,18 +42,8 @@ const router = createRouter({
 router.beforeEach(async (to) => {
   if (authLoading.value) await initAuth()
 
-  // /signup used to bounce anyone holding a token straight to the admin app.
-  // That token is a signup artifact minted by POST /business/register — it is
-  // NOT an admin dashboard session, because the admin app has its own login and
-  // no token handoff (its /auth/callback just forwards to /login). So the bounce
-  // always landed on the sign-in screen, and because the token outlives signing
-  // out over there (Sanctum logout revokes only the token it was called with,
-  // and localStorage is per-origin anyway) there was no way back to /signup.
-  //
-  // Signup is now always reachable. A visitor who already owns a business gets a
-  // clear message from the API instead of a redirect they cannot escape.
+  // Clear a legacy signup session only on an explicit fresh start.
   if (to.path === '/signup' && to.query.fresh !== undefined) {
-    // Explicit reset, for anyone still carrying a token from an abandoned signup.
     signOut()
     return { path: '/signup', replace: true }
   }
