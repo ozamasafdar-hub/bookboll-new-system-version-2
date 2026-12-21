@@ -672,10 +672,16 @@ class ListingDashboardService
         $setPaymentPolicy = array_key_exists('full_online_disabled', $validated);
         DB::beginTransaction();
         try {
+            // Review decisions take the same lock. Never apply a first-submission
+            // payload directly if the reviewer has since approved that listing.
+            $locked = Listing::whereKey($id)->lockForUpdate()->firstOrFail();
+            abort_if($locked->getRawOriginal() !== $listing->getRawOriginal(), 409,
+                'This listing changed. Refresh it before saving again.');
             $authority = $setPaymentPolicy ? \App\Support\BusinessPaymentPolicy::authority(
                 $request->user(), \App\Models\Venue::findOrFail($venueId), (bool) $validated['full_online_disabled'], $listing->offline_payment_authority
             ) : null;
-            $wasPending = $listing->approval_status === Listing::APPROVAL_PENDING && $listing->show_on_marketplace !== false;
+            $wasPending = $listing->show_on_marketplace !== false
+                && ($listing->approval_status === Listing::APPROVAL_PENDING || !empty($listing->pending_content));
 
             $attrs = $this->normalizeListingAttrs($validated);
             // Fee-only and other partial edits must never reset prices, names,
@@ -736,14 +742,32 @@ class ListingDashboardService
             $keys = array_flip(['name', 'description', 'photo_url', 'photos']);
             $live = array_intersect_key($this->mapDashboardListing($listing), $keys);
             $edits = array_intersect_key($attrs['pending_content'] ?? $attrs, $keys);
-            $attrs = array_diff_key($attrs, $keys);
-            if ($edits) {
-                $candidate = array_replace($live, $edits);
-                $attrs['pending_content'] = $candidate === $live ? null : $candidate;
-            }
-            if (empty($attrs['pending_content']) || $attrs['pending_content'] == $listing->pending_content) {
+            $attrs = array_diff_key($attrs, $keys, ['pending_content' => true]);
+            if (!$edits) {
                 return false;
             }
+
+            // Subsequent partial edits amend the same proposal. A complete
+            // snapshot equal to the live copy withdraws it. Empty strings in
+            // JSON can arrive as null via ConvertEmptyStringsToNull.
+            $pending = array_intersect_key($listing->pending_content ?? [], $keys);
+            $candidate = array_replace($live, $pending, $edits);
+            $candidate['description'] ??= '';
+            if (array_key_exists('photos', $edits)) {
+                $candidate['photos'] = array_values($edits['photos'] ?? []);
+                $candidate['photo_url'] = $candidate['photos'][0] ?? '';
+            } elseif (array_key_exists('photo_url', $edits)) {
+                $candidate['photo_url'] ??= '';
+                $candidate['photos'] = $candidate['photo_url'] === '' ? []
+                    : [$candidate['photo_url'], ...array_slice($candidate['photos'], 1)];
+            }
+            $attrs['pending_content'] = $candidate === $live ? null : $candidate;
+            if (!$attrs['pending_content']) {
+                return false;
+            }
+            // Normalize legacy public listings when submitting the first edit.
+            if ($listing->approval_status === null) $attrs['approval_status'] = Listing::APPROVAL_APPROVED;
+            if ($candidate === array_replace($live, $pending)) return false;
         } else {
             unset($attrs['pending_content']);
             if (!$resubmit && !($listing->show_on_marketplace === false && $marketplace)) {
@@ -1560,6 +1584,11 @@ class ListingDashboardService
             'admin_note'              => 'nullable|string',
             'previous_snapshot'       => 'nullable|array',
             'pending_content'         => 'nullable|array',
+            'pending_content.name'    => 'sometimes|required|string|max:255',
+            'pending_content.description' => 'nullable|string',
+            'pending_content.photo_url' => 'nullable|string|max:1024',
+            'pending_content.photos'  => 'nullable|array',
+            'pending_content.photos.*' => 'string',
             'show_on_marketplace'     => 'nullable|boolean',
             'show_on_provider_site'   => 'nullable|boolean',
             'extension_pricing'       => 'nullable|string|max:32',
@@ -1602,7 +1631,7 @@ class ListingDashboardService
         if (! $listing) {
             return;
         }
-        if (($listing->approval_status ?: Listing::APPROVAL_APPROVED) !== Listing::APPROVAL_PENDING) {
+        if ($listing->approval_status !== Listing::APPROVAL_PENDING && empty($listing->pending_content)) {
             return;
         }
         if ($listing->show_on_marketplace === false) {

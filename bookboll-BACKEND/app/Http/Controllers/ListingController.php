@@ -2,8 +2,10 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\Listing;
 use App\Services\ListingService;
 use App\Services\ListingDashboardService;
+use App\Support\AccessScope;
 use Illuminate\Http\Request;
 
 class ListingController extends Controller
@@ -30,7 +32,23 @@ class ListingController extends Controller
 
     public function update(Request $request, $id)
     {
+        $this->guardLegacyContent($request, $id, $request->hasFile('images'));
         return $this->listingService->update($request, $id);
+    }
+
+    // These older endpoints write directly to live fields and physically remove
+    // assets. Only the dashboard editor can submit replacements for review.
+    private function guardLegacyContent(Request $request, $id, bool $changesImages): void
+    {
+        $actor = $request->user();
+        if (!AccessScope::isProviderScoped($actor)) return;
+        $listing = Listing::findOrFail($id);
+        abort_unless(AccessScope::canTouchVenue($actor, (int) $listing->venue_id), 403);
+        if (($listing->approval_status ?? Listing::APPROVAL_APPROVED) !== Listing::APPROVAL_APPROVED) return;
+        $request->mergeIfMissing(['name' => $listing->name, 'description' => $listing->description]);
+        abort_if($changesImages || $request->input('name') !== $listing->name
+            || ($request->input('description') ?? '') !== ($listing->description ?? ''),
+            409, 'Use the dashboard listing editor to submit changes to the title, description or photos for approval.');
     }
 
     public function destroy($id)
@@ -75,11 +93,13 @@ class ListingController extends Controller
 
     public function uploadImage(Request $request, $id)
     {
+        $this->guardLegacyContent($request, $id, true);
         return $this->listingService->uploadImage($request, $id);
     }
 
     public function deleteImage(Request $request, $id)
     {
+        $this->guardLegacyContent($request, $id, true);
         return $this->listingService->deleteImage($request, $id);
     }
 

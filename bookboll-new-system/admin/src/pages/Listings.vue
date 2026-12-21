@@ -25,7 +25,7 @@ import { loadApprovedTypes, approvedTypesFor, addPendingType } from '../lib/cust
 import { usePremium, planState, openUpgrade } from '../lib/premium.js'
 import { askConfirm } from '../lib/confirm.js'
 import { idIn } from '../lib/geoFilter.js'
-import { contentChanged, venueNotice } from '../lib/approvalState.js'
+import { bookingEditorChanges, contentChanged, pendingListingContent, venueNotice } from '../lib/approvalState.js'
 import PhotoOrderEditor from '../components/PhotoOrderEditor.vue'
 import ListingRecommendation from '../components/ListingRecommendation.vue'
 import PricingSetupReminder from '../components/PricingSetupReminder.vue'
@@ -771,7 +771,7 @@ function marketplaceState(l) {
   if (st === 'active') {
     // Live & approved, but new content (title/photos/description) is awaiting approval —
     // the listing keeps serving its approved content, so it stays LIVE with a small note.
-    if (l.pending_content) return { on: true, cls: 'live', icon: 'live', suffix: 'Update in review', live: true, tip: 'Live on the Bookboll marketplace. Your latest title/description/photos are awaiting approval — the current ones stay live until then.' }
+    if (pendingListingContent(l)) return { on: true, cls: 'live', icon: 'live', suffix: 'Live · Update in review', live: true, tip: 'Customers see the approved version until Bookboll approves your update.' }
     return { on: true, cls: 'live', icon: 'live', suffix: 'Live', live: true, tip: 'Live on the Bookboll marketplace.' }
   }
   if (st === 'paused')  return { on: true, cls: 'action', icon: 'action', suffix: 'Action required', live: false, tip: 'Paused by Bookboll — open the listing, make the requested changes and resubmit.' }
@@ -1205,14 +1205,9 @@ async function openEditListingForm(l, loadedDashboard) {
   }
   // A live listing with content awaiting review → edit the SUBMITTED version (the approved
   // one keeps serving). Reverting these back to the approved values withdraws the request.
-  const pc = l.pending_content
-  contentUnderReview.value = !!(pc && (l.approval_status || 'approved') === 'approved')
-  if (contentUnderReview.value) {
-    if (pc.name != null) form.value.name = pc.name
-    if (pc.description != null) form.value.description = pc.description
-    if (Array.isArray(pc.photos) && pc.photos.length) form.value.photos = [...pc.photos]
-    else if (pc.photo_url) form.value.photos = [pc.photo_url]
-  }
+  const pc = pendingListingContent(l)
+  contentUnderReview.value = !!pc
+  if (pc) Object.assign(form.value, bookingEditorChanges(pc))
   prevLocationId.value = form.value.location_id
   syncSlotModeFromForm()
   await loadLocationHours(l.location_id)
@@ -1240,14 +1235,9 @@ async function openEditListingForm(l, loadedDashboard) {
         show_on_customer: det.show_on_customer !== false,
         photos: Array.isArray(det.photos) && det.photos.length ? [...det.photos] : (det.photo_url ? [det.photo_url] : (form.value.photos || [])),
       }
-      const pc2 = det.pending_content
-      contentUnderReview.value = !!(pc2 && (det.approval_status || 'approved') === 'approved')
-      if (contentUnderReview.value) {
-        if (pc2.name != null) form.value.name = pc2.name
-        if (pc2.description != null) form.value.description = pc2.description
-        if (Array.isArray(pc2.photos) && pc2.photos.length) form.value.photos = [...pc2.photos]
-        else if (pc2.photo_url) form.value.photos = [pc2.photo_url]
-      }
+      const submitted = pendingListingContent(det)
+      contentUnderReview.value = !!submitted
+      if (submitted) Object.assign(form.value, bookingEditorChanges(submitted))
       syncSlotModeFromForm()
     }
 

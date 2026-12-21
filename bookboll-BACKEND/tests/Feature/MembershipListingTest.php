@@ -14,6 +14,70 @@ beforeEach(function () {
     $this->program = ClassProgram::create(['name'=>'QA Football','monthly_price'=>100,'currency'=>'QAR','venue_id'=>$this->venue->id,'owner_user_id'=>(string)$this->owner->id,'mapped_owner_user_id'=>$this->owner->id,'status'=>'active','is_draft'=>false,'approval_status'=>'approved','show_on_marketplace'=>true,'show_on_provider_site'=>true,'contact_phone'=>'+97455551234']);
     $this->actingAs($this->admin)->withHeader('from','admin-web');
 });
+it('keeps the approved membership live on both sites until the latest provider revision is approved', function () {
+    $edit = '/api/admin/subscriptions/programs/'.$this->program->id;
+    $review = '/api/admin/approvals/program/'.$this->program->id;
+    $public = '/api/marketplace/programs/'.$this->program->uuid;
+    $current = [
+        'location_id' => $this->venue->id, 'name' => 'Swim club', 'description' => 'Sunday practice',
+        'monthly_price' => 100, 'images' => ['https://example.org/pool.jpg'],
+        'listing_details' => ['schedule' => [['weekday' => 7, 'start_time' => '09:00', 'end_time' => '10:00']]],
+    ];
+    $this->putJson($edit, $current)->assertOk();
+    $check = function ($expected) use ($public) {
+        foreach (['', '?brand_owner='.$this->owner->id] as $channel) {
+            $this->getJson($public.$channel)->assertOk()
+                ->assertJsonPath('data.program.name', $expected['name'])
+                ->assertJsonPath('data.program.description', $expected['description'])
+                ->assertJsonPath('data.program.monthly_price', $expected['monthly_price'])
+                ->assertJsonPath('data.program.images', $expected['images'])
+                ->assertJsonPath('data.program.listing_details.schedule', $expected['listing_details']['schedule'])
+                ->assertJsonMissingPath('data.program.pending_content');
+        }
+    };
+    $check($current);
+    $proposal = [
+        'name' => 'Tuesday swim', 'description' => 'Evening class', 'monthly_price' => 120,
+        'images' => ['https://example.org/lanes.jpg'],
+        'listing_details' => ['schedule' => [['weekday' => 2, 'start_time' => '18:00', 'end_time' => '19:00']]],
+    ];
+    $this->actingAs($this->owner)->putJson($edit, $proposal + ['location_id' => $this->venue->id])
+        ->assertOk()->assertJsonPath('data.stage_mode', 'content')
+        ->assertJsonPath('data.program.approval_status', 'approved')
+        ->assertJsonPath('data.program.pending_content.name', $proposal['name']);
+    $firstVersion = \App\Support\ApprovalReview::version($this->program->fresh());
+    $check($current);
+    $proposal['monthly_price'] = 125;
+    $this->putJson($edit, ['monthly_price' => 125])->assertOk()
+        ->assertJsonPath('data.program.pending_content.name', $proposal['name'])
+        ->assertJsonPath('data.program.pending_content.photo_url', $proposal['images'][0])
+        ->assertJsonPath('data.program.pending_content.monthly_price', 125);
+    $this->actingAs($this->admin)->postJson($review.'/approve', ['review_version' => $firstVersion])->assertStatus(409);
+    $check($current);
+    $this->postJson($review.'/approve', ['review_version' => \App\Support\ApprovalReview::version($this->program->fresh())])->assertOk();
+    $check($proposal);
+    expect($this->program->fresh()->pending_content)->toBeNull();
+    $this->actingAs($this->owner)->putJson($edit, ['description' => 'Replacement description'])->assertOk();
+    $this->actingAs($this->admin)->postJson($review.'/request-changes', [
+        'review_version' => \App\Support\ApprovalReview::version($this->program->fresh()),
+        'admin_note' => 'Use the full class description.',
+    ])->assertOk();
+    $check($proposal);
+});
+
+it('protects an approved membership and its pending changes from a provider draft save', function () {
+    $edit = '/api/admin/subscriptions/programs/'.$this->program->id;
+    $this->actingAs($this->owner)->putJson($edit, [
+        'name' => 'New course', 'location_id' => $this->venue->id, 'monthly_price' => 125,
+    ])->assertOk();
+    $this->putJson($edit, ['name' => 'Unsaved', 'location_id' => $this->venue->id, 'is_draft' => true])->assertUnprocessable();
+    $program = $this->program->fresh();
+    expect($program->pending_content['name'])->toBe('New course')
+        ->and($program->name)->toBe('QA Football')
+        ->and(Policy::visible($program))->toBeTrue()
+        ->and(Policy::visible($program, (string) $this->owner->id))->toBeTrue();
+});
+
 it('publishes the computed percentage price and fixed access on both storefronts', function () {
     $url='/api/admin/subscriptions/programs';
     $this->postJson($url,['name'=>'Unpriced discount draft','is_draft'=>true,'listing_details'=>['type'=>null,'promotion'=>'offer','offer_percent'=>null]])->assertOk();

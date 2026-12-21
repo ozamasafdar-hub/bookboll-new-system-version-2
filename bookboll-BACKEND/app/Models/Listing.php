@@ -29,7 +29,9 @@ class Listing extends Model
         return !$this->full_online_disabled && (\App\Services\BusinessWalletLedger::enabled() || (bool) $value);
     }
 
-    protected $hidden = ['offline_payment_authority'];
+    // Editors and reviewers map the proposed copy explicitly. Customer responses
+    // which include a listing as a nested model must only expose the live copy.
+    protected $hidden = ['offline_payment_authority', 'pending_content'];
 
     public function getFullOnlineDisabledAttribute(): bool
     {

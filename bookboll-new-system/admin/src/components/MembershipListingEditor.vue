@@ -15,6 +15,8 @@ import { calendarDateLabel, chronologicalSessions, datedFormats, finalInstalment
 import MembershipCoachesEditor from './MembershipCoachesEditor.vue'
 import MembershipCoachProfiles from '../../../shared/MembershipCoachProfiles.vue'
 import { useListingPaymentPermission } from '../lib/listingPaymentPermission.js'
+import { useCurrentUser } from '../lib/currentUser.js'
+import { pendingListingContent } from '../lib/approvalState.js'
 import SetupListingBar from './SetupListingBar.vue'
 import SetupListingScene from './SetupListingScene.vue'
 import { setupAvailability } from '../lib/providerSetup.js'
@@ -34,7 +36,10 @@ function venueCreated(value) {
   emit('venue-created', value)
 }
 const calendarColours = ['#10b981','#2563eb','#0891b2','#7c3aed','#d97706','#dc2626','#db2777','#475569']
-const form = ref(editMembership(props.program))
+const { isProviderScoped } = useCurrentUser()
+const editingPublished = Boolean(props.program.id && !props.program.is_draft)
+const resumeUpdate = Boolean((props.guided || isProviderScoped.value) && pendingListingContent(props.program))
+const form = ref(editMembership(props.program, resumeUpdate))
 const terms = computed(() => form.value.listing_details)
 const format = ref(currentMembershipFormat(form.value))
 const originalFormat = format.value
@@ -102,7 +107,7 @@ const includeSchedule = ref(terms.value.schedule.length > 0)
 const trialMaximum = computed(() => ({days:90,weeks:12,months:3})[trialUnit.value])
 const newActivity = ref(null), activityAdded = ref('')
 const catalogActivities = computed(() => [...SPORTS, ...subcategoriesFor('sports'), ...MEMBERSHIP_CATEGORIES.flatMap(c=>c.subcategories), ...approvedTypesFor('venue').filter(t=>t.category==='sports').map(t=>t.name), ...approvedTypesFor('program').map(t=>t.name)])
-const sportOptions = computed(() => [...new Set([...catalogActivities.value,props.program.sport_category,activityAdded.value].filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(name=>({value:name,label:name})))
+const sportOptions = computed(() => [...new Set([...catalogActivities.value,form.value.sport_category,activityAdded.value].filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(name=>({value:name,label:name})))
 const canChooseOnline = useListingPaymentPermission(() => form.value.location_id, () => props.canManageFees)
 const callToSubscribe = ref(!!props.program.call_to_subscribe)
 const subscriptionPhone = ref(props.program.contact_phone || '')
@@ -110,7 +115,7 @@ const currentChoices = () => JSON.stringify([limitedVisits.value, hasCommitment.
 const initialChoices = currentChoices()
 watch(() => form.value.location_id, () => { subscriptionPhone.value = venue.value?.phone || '' })
 const venueOptions = computed(() => availableVenues.value.map(v=>({value:String(v.id), label:v.name})))
-const knownAgeOptions = computed(() => [...new Set([...ageGroups, props.program.listing_details?.age_group].filter(Boolean))])
+const knownAgeOptions = computed(() => [...new Set([...ageGroups, terms.value.age_group].filter(Boolean))])
 const formatIcons = {ongoing:RefreshCw,time_pass:CalendarDays,drop_in:Ticket,pack:Tickets,course:GraduationCap,camp:Tent,fixed_package:Package}
 const formatOptions = [
   ...(originalFormat === 'custom' ? [{value:'custom',label:'Existing custom arrangement',icon:Settings2}] : []),
@@ -155,7 +160,7 @@ const offerPriceLabel = computed(() => (automatic.value && recurring.value ? 'In
 const offerPrice = computed(() => discountMethod.value==='percent' ? percentagePrice(form.value.monthly_price,terms.value.offer_percent,currency.value) : terms.value.offer_price)
 const firstCharge = computed(() => terms.value.promotion==='offer' ? offerPrice.value : form.value.monthly_price)
 const trialLabel = computed(() => trialLength.value + ' ' + (Number(trialLength.value)===1 ? trialUnit.value.slice(0,-1) : trialUnit.value))
-const visitAllowed = computed(() => !automatic.value && (form.value.billing_interval==='session' || Boolean(terms.value.duration_unit) || fixedDates.value || Boolean(props.program.listing_details?.session_count)))
+const visitAllowed = computed(() => !automatic.value && (form.value.billing_interval==='session' || Boolean(terms.value.duration_unit) || fixedDates.value || Boolean(terms.value.session_count)))
 const billingHint = computed(() => {
   if (automatic.value) return 'Stripe charges the saved payment method each ' + intervalLabel.value + '.'
   if (recurring.value) return 'The customer pays each new period from My memberships.'
@@ -374,7 +379,7 @@ function setSchedule(enabled) {
   if (enabled && !terms.value.schedule.length) addSession()
 }
 async function save(draft) {
-  if (busy.value) return
+  if (busy.value || (draft && editingPublished)) return
   if (formatPending.value) {go(0);showIssue('Confirm the format change or keep the current format.');return}
   if (invalidFee.value) { go(steps.findIndex(item => item.id === 'pricing')); showIssue('Enter a fee from 0 to 100% with up to two decimal places.'); return }
   const body=payload(draft)
@@ -420,6 +425,10 @@ async function save(draft) {
               </template>
             </h3>
             <h3 v-else ref="heading" tabindex="-1">{{ step.title }}</h3>
+            <p v-if="resumeUpdate && step.id==='details' && program.show_on_marketplace" class="me-review-note">
+              <Clock3 :size="16" aria-hidden="true"/>
+              <span>You're editing the update in review. Customers see the approved version until Bookboll approves the changes.</span>
+            </p>
             <div v-if="step.id==='details'" class="me-fields">
               <section class="wide me-format" aria-label="Membership format and access">
                 <IconSelect label="Membership format" :model-value="formatPending || format" :options="formatOptions" required placeholder="Choose what you want to sell" @update:model-value="requestFormat">
@@ -612,7 +621,7 @@ async function save(draft) {
         <p v-if="guided && error" ref="errorMessage" tabindex="-1" class="me-error" role="alert">{{ error }}</p>
         <footer class="me-footer">
           <!-- Saving an existing membership as a draft would take it offline. -->
-          <button v-if="guided && program.id && !program.is_draft" class="btn btn-secondary" type="button" :disabled="busy" @click="close">Cancel</button>
+          <button v-if="editingPublished" class="btn btn-secondary" type="button" :disabled="busy" @click="close">Cancel</button>
           <button v-else class="btn btn-secondary" type="button" :disabled="busy" @click="save(true)"><Save v-if="guided" :size="16" aria-hidden="true"/>{{ guided ? 'Save draft' : 'Save draft & exit' }}</button><div><button class="btn btn-secondary" v-if="active>0" type="button" :disabled="busy" @click="go(active-1)"><ArrowLeft :size="15"/> Back</button><button type="submit" form="membership-form" class="btn btn-primary" :disabled="busy">{{ busy ? 'Saving…' : step.id==='review' ? (guided && program.id && !program.is_draft ? 'Save changes' : 'Save listing') : active===steps.length-2 ? 'Review listing' : 'Continue' }}</button></div></footer>
         </div><!-- /.sl-frame -->
       </section>
@@ -636,6 +645,8 @@ async function save(draft) {
 .me-steps b { display:block; font-size:13px; line-height:1.5; }.me-steps small { display:block; font-size:11px; line-height:1.5; }
 .me-body { padding:26px clamp(16px,3vw,40px) 48px; margin:0; overflow-y:auto; color:var(--text); min-width:0; }
 .me-body h3 { margin:0 0 24px; font-size:21px; letter-spacing:-.02em; }.me-body h3:focus { outline:none; }
+.me-review-note { display:flex; gap:9px; margin:0 0 18px; padding:12px 14px; border-radius:9px; background:var(--primary-soft,var(--bg)); color:var(--primary-ink,var(--text)); font-size:13px; line-height:1.5; }
+.me-review-note svg { flex-shrink:0; margin-top:2px; }
 .me-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }.wide { grid-column:1/-1; }
 .me-body label { min-width:0; display:grid; align-content:start; gap:7px; color:var(--text); font-size:13px; font-weight:600; }
 .me-body input:not([type=checkbox]):not([type=radio]),.me-body select,.me-body textarea { width:100%; box-sizing:border-box; min-width:0; font-size:14px; }

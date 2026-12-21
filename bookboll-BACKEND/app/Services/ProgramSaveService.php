@@ -119,9 +119,22 @@ class ProgramSaveService
     protected function save(Request $request, ?ClassProgram $existing)
     {
         $user = $request->user();
-        $data = $this->validated($request);
-
         $isAdmin = AccessScope::isPlatform($user);
+        if (!$isAdmin && $existing && !$existing->is_draft && ($existing->approval_status ?: 'approved') === 'approved') {
+            // A partial edit starts with the latest proposal. Only the content
+            // fields can come from that proposal. Ownership and visibility stay
+            // with the live listing unless the provider explicitly changes them.
+            $defaults = array_replace($existing->only(self::CONTENT_KEYS),
+                array_intersect_key($existing->pending_content ?? [], array_flip(self::CONTENT_KEYS)));
+            // A replacement gallery supplies its own first photo.
+            if ($request->has('images')) unset($defaults['photo_url']);
+            $request->mergeIfMissing($defaults + [
+                'location_id' => $existing->venue_id,
+                'status' => $existing->status,
+                'show_on_marketplace' => $existing->show_on_marketplace,
+            ]);
+        }
+        $data = $this->validated($request);
         $isDraft = (bool) ($data['is_draft'] ?? false);
 
         $ownerId = $this->resolveOwner($request, $data);
@@ -211,7 +224,8 @@ class ProgramSaveService
 
         // Captured before the write so a re-save of something already queued does
         // not raise a second alert.
-        $wasPending = $existing?->approval_status === 'pending' && $existing->show_on_marketplace !== false && !$existing->is_draft;
+        $wasPending = $existing && $existing->show_on_marketplace !== false && !$existing->is_draft
+            && ($existing->approval_status === 'pending' || !empty($existing->pending_content));
         $entersReview = false;
 
         $result = DB::transaction(function () use ($request, $existing, $base, $content, $isAdmin, $isDraft, $data, $ownerId, $setPaymentPolicy, $authority, $venue, &$entersReview) {
@@ -301,6 +315,8 @@ class ProgramSaveService
     protected function applyUpdate(ClassProgram $existing, array $base, array $content, bool $isAdmin, bool $isDraft): array
     {
         if ($isDraft) {
+            abort_if(!$isAdmin && !$existing->is_draft && ($existing->approval_status ?: 'approved') === 'approved',
+                422, 'This membership is already published. Submit changes for review or cancel your edit.');
             $existing->update(array_merge($base, [
                 'approval_status' => $existing->approval_status ?: 'approved',
             ]));

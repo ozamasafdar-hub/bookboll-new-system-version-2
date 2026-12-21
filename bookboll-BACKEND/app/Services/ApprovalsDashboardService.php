@@ -203,8 +203,8 @@ class ApprovalsDashboardService
             $pc = is_array($li->pending_content) ? $li->pending_content : [];
             $li->update([
                 'name'            => $pc['name'] ?? $li->name,
-                'description'     => $pc['description'] ?? $li->description,
-                'photo_url'       => $pc['photo_url'] ?? $li->photo_url,
+                'description'     => array_key_exists('description', $pc) ? $pc['description'] : $li->description,
+                'photo_url'       => array_key_exists('photo_url', $pc) ? $pc['photo_url'] : $li->photo_url,
                 'photos'          => isset($pc['photos']) && is_array($pc['photos']) ? $pc['photos'] : ($li->photos ?: []),
                 'pending_content' => null,
             ]);
@@ -310,8 +310,8 @@ class ApprovalsDashboardService
                 'schedule_description' => $pc['schedule_description'] ?? $pg->schedule_description,
                 'listing_details' => $pc['listing_details'] ?? $pg->listing_details,
                 'name'            => $pc['name'] ?? $pg->name,
-                'description'     => $pc['description'] ?? $pg->description,
-                'photo_url'       => $pc['photo_url'] ?? $pg->photo_url,
+                'description'     => array_key_exists('description', $pc) ? $pc['description'] : $pg->description,
+                'photo_url'       => array_key_exists('photo_url', $pc) ? $pc['photo_url'] : $pg->photo_url,
                 'images'          => isset($pc['images']) && is_array($pc['images']) ? $pc['images'] : ($pg->images ?: []),
                 'pending_content' => null,
             ]);
@@ -540,7 +540,7 @@ class ApprovalsDashboardService
             'gender_policy'            => $p->gender_policy,
             'show_on_marketplace'      => (bool) $p->show_on_marketplace,
             'show_on_provider_site'    => (bool) $p->show_on_provider_site,
-            'approval_status'          => $p->approval_status,
+            'approval_status'          => $p->approval_status ?: 'approved',
             'eligibility_status'       => $p->eligibility_status,
             'admin_note'               => $p->admin_note,
             'previous_snapshot'        => $p->previous_snapshot,
@@ -553,7 +553,7 @@ class ApprovalsDashboardService
 
     protected function isContentUpdate(?string $approvalStatus, $pendingContent): bool
     {
-        if (($approvalStatus ?? '') !== 'approved') {
+        if (($approvalStatus ?: 'approved') !== 'approved') {
             return false;
         }
         if (! is_array($pendingContent) || $pendingContent === []) {

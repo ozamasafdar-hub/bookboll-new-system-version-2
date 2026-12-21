@@ -1,6 +1,7 @@
 import { coachProfiles, hasCoachDetails } from '../../../shared/membershipCoaches.mjs'
 
 import { datedScheduleIssue, termIssue } from './membershipSchedule.js'
+import { pendingListingContent } from './approvalState.js'
 
 export const planIntervals = { weekly: 'Week', monthly: 'Month', yearly: 'Year', session: 'Session' }
 export const audiences = {
@@ -90,8 +91,12 @@ function audienceFor(program) {
   return 'everyone'
 }
 
-export function editMembership(program = {}) {
-  const form = JSON.parse(JSON.stringify(program))
+export function editMembership(program = {}, resumeUpdate = true) {
+  // Apply the proposal before normalising the gallery, terms and coaches. Keep
+  // the source row intact so closing the editor still shows the live listing.
+  const pending = resumeUpdate ? pendingListingContent(program) : null
+  const form = JSON.parse(JSON.stringify({ ...program, ...pending }))
+  delete form.pending_content
   const terms = form.listing_details || {}
   const coaches = coachProfiles(form).map(coach => ({
     name: coach.name || '', message: coach.message || '', photo_url: coach.photo_url || '',

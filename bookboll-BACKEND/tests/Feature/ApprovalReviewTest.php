@@ -193,3 +193,23 @@ it('includes the reviewer in decision history and rejects blank change requests'
     $this->postJson($url,['review_version'=>ApprovalReview::version($this->submission),'admin_note'=>'Add a cover photo.'])->assertOk();
     $this->getJson('/api/admin/approvals/dashboard')->assertOk()->assertJsonPath('data.history.0.reviewer_name',$this->reviewer->name);
 });
+
+it('applies explicit cover removals only on approval and preserves omitted fields', function () {
+    $this->reviewVenue->update(['phone'=>'+97455222222']);
+    $program = ClassProgram::create(['name'=>'Club membership', 'venue_id'=>$this->reviewVenue->id,
+        'monthly_price'=>100, 'currency'=>'QAR', 'show_on_marketplace'=>true, 'is_draft'=>false]);
+    $cover = 'https://example.test/cover.jpg';
+    foreach (['listing'=>$this->submission, 'program'=>$program] as $type=>$item) {
+        $gallery = $type === 'program' ? 'images' : 'photos';
+        $item->forceFill(['approval_status'=>'approved', 'photo_url'=>$cover, $gallery=>[$cover],
+            'description'=>'Original', 'pending_content'=>['photo_url'=>null, $gallery=>[]]])->save();
+        $pending = $item->fresh();
+        expect($pending->photo_url)->toBe($cover)->and($pending->{$gallery})->toBe([$cover]);
+        $this->postJson("/api/admin/approvals/$type/{$item->id}/approve",
+            ['review_version'=>ApprovalReview::version($pending)])->assertOk();
+        $live = $item->fresh();
+        expect($live->approval_status)->toBe('approved')->and($live->pending_content)->toBeNull()
+            ->and($live->photo_url)->toBeNull()->and($live->{$gallery})->toBe([])
+            ->and($live->description)->toBe('Original');
+    }
+});

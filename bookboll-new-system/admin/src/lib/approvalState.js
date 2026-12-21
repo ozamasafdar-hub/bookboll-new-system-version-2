@@ -22,6 +22,37 @@ export function rowState(row) {
   return 'active'
 }
 
+// An approved row remains the public copy. The editor resumes the submitted copy.
+export function pendingListingContent(item) {
+  if (item?.is_draft || (item?.approval_status || 'approved') !== 'approved') return null
+  const pending = item?.pending_content
+  return pending && typeof pending === 'object' && !Array.isArray(pending) && Object.keys(pending).length
+    ? pending : null
+}
+
+export function bookingEditorChanges(pending) {
+  const fields = {}
+  if (pending.name != null) fields.name = pending.name
+  if (Object.hasOwn(pending, 'description')) fields.description = pending.description ?? ''
+  // An empty gallery means the provider removed the last photo. Never fall back
+  // to the approved cover when re-opening this edit.
+  if (Array.isArray(pending.photos) || Object.hasOwn(pending, 'photo_url')) {
+    fields.photos = Array.isArray(pending.photos) ? [...pending.photos] : (pending.photo_url ? [pending.photo_url] : [])
+    fields.photo_url = fields.photos[0] || ''
+  }
+  return fields
+}
+
+export function membershipMarketplaceStatus(program) {
+  if (!program.show_on_marketplace) return 'Not selected'
+  if (program.is_draft) return 'Draft'
+  if (['paused', 'ineligible'].includes(program.eligibility_status)) return 'Paused by Bookboll'
+  if (['rejected', 'changes_requested'].includes(program.approval_status)) return 'Changes required'
+  if (program.status !== 'active') return 'Hidden'
+  if (program.approval_status === 'pending') return 'Awaiting review'
+  return program.marketplace_live ? 'Live' : 'Not visible'
+}
+
 // Only CONTENT that could be inappropriate needs Bookboll approval (title, description,
 // photos) — operational edits (schedule, pricing, slots…) go live instantly. This tells
 // whether the submitted content differs from the live/approved content, so a content edit

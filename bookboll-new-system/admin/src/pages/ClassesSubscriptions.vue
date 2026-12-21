@@ -6,6 +6,7 @@ import { apiFetch } from '../lib/api.js'
 import { loadReferenceData } from '../lib/referenceData.js'
 import { firstError } from '../lib/subscriptions.js'
 import { useCurrentUser } from '../lib/currentUser.js'
+import { membershipMarketplaceStatus, pendingListingContent } from '../lib/approvalState.js'
 import { CAP } from '../lib/permissions.js'
 import MembershipListingEditor from '../components/MembershipListingEditor.vue'
 import { isDatedCourse, planIntervals } from '../lib/membershipPlanEditor.js'
@@ -20,7 +21,6 @@ const actionError = ref('')
 const linkedListing = computed(() => route.query.listing)
 const filtered = computed(() => rows.value.filter(p => (!linkedListing.value || String(p.id) === linkedListing.value) && `${p.name} ${p.venue_name} ${p.business_name}`.toLowerCase().includes(query.value.toLowerCase()) && (placement.value === 'all' || placement.value === 'marketplace' && p.marketplace_live || placement.value === 'website' && p.website_live || placement.value === 'hidden' && !p.marketplace_live && !p.website_live)))
 const safeLink = url => /^https?:\/\//i.test(url || '') ? url : null
-function status(p) { return p.is_draft ? 'Draft' : ['paused','ineligible'].includes(p.eligibility_status) ? 'Paused by Bookboll' : p.approval_status === 'rejected' ? 'Changes required' : p.status !== 'active' ? 'Hidden' : p.approval_status === 'pending' || p.pending_content ? 'Awaiting review' : p.marketplace_live ? 'Live' : 'Not visible' }
 async function load() {
   loading.value = true; error.value = ''
   try {
@@ -75,7 +75,11 @@ async function saved(draft) {
       <div v-if="!filtered.length" class="ml-empty"><h2>{{ rows.length ? 'No matching membership listings' : 'No membership listings yet' }}</h2><p v-if="!rows.length">Create a membership listing to set its price, schedule and enrolment options.</p><button v-if="manage && !rows.length" class="btn btn-primary" @click="openNewProgram()">Create your first listing</button></div>
       <article v-for="p in filtered" :key="p.id" class="ml-listing">
         <div class="ml-identity"><img v-if="safeLink(p.photo_url)" :src="p.photo_url" alt=""/><div v-else class="ml-placeholder"><Store :size="24"/></div><div><h2>{{ p.name }}</h2><p>{{ p.business_name }} · {{ p.venue_name || 'Choose a venue' }}</p><small v-if="p.listing_details?.promotion==='package'"><template v-if="isDatedCourse(p.listing_details)">Fixed programme dates<template v-if="p.listing_details.package_payments!=='upfront' && p.listing_details.package_months>0"> · {{p.listing_details.package_months}} instalments</template></template><template v-else>{{p.listing_details.package_months}}-month package</template><span v-if="p.listing_details.package_payments!=='upfront' && p.listing_details.package_monthly_price>0"> · {{p.currency}} {{Number(p.listing_details.package_monthly_price).toLocaleString()}} monthly</span><span v-if="p.listing_details.package_payments!=='monthly' && p.listing_details.package_upfront_price>0"> · {{p.currency}} {{Number(p.listing_details.package_upfront_price).toLocaleString()}} upfront</span></small><small v-else-if="Number(p.monthly_price)>0">{{ p.currency }} {{ Number(p.monthly_price).toLocaleString() }} {{ p.billing_interval==='session' ? 'for the pack' : 'per '+(planIntervals[p.billing_interval]?.toLowerCase() || p.billing_interval) }}</small></div></div>
-        <div class="ml-placement"><span>Marketplace</span><strong :class="{live:p.marketplace_live}">{{ !p.show_on_marketplace ? 'Not selected' : status(p) }}</strong><small>Free listing</small></div>
+        <div class="ml-placement"><span>Marketplace</span>
+          <strong :class="{live:p.marketplace_live}">{{ membershipMarketplaceStatus(p) }}</strong>
+          <small v-if="p.marketplace_live && pendingListingContent(p)" class="ml-review">Update in review</small>
+          <small v-else>Free listing</small>
+        </div>
         <div class="ml-placement"><span>Own website</span><strong :class="{live:p.website_live}">{{ p.website_live ? 'Live' : 'Not visible' }}</strong><small>Free on every plan</small></div>
         <div class="ml-actions"><router-link class="btn btn-secondary btn-sm" :to="`/subscriptions?program=${p.id}`">Members</router-link><button v-if="manage" class="btn btn-primary btn-sm" @click="openEditProgram(p)">Edit listing</button></div>
       </article>
@@ -93,6 +97,7 @@ async function saved(draft) {
 .ml-listing h2{font-size:15px;margin:0}.ml-listing small{display:block;color:var(--text-muted);font-size:11px;line-height:1.6}.ml-placement{display:flex;flex-direction:column;gap:5px;font-size:12px}.ml-placement>span{color:var(--text-muted)}.ml-placement strong{font-size:13px}.live{color:var(--success-ink,#0c9980)}.ml-actions{flex-wrap:wrap}
 .ml-empty{padding:50px 24px;text-align:center;border:1px dashed var(--border);border-radius:10px}.ml-empty h2{font-size:20px}.ml-empty button{margin-top:14px}
 .ml-notice{padding:15px;border:1px solid var(--border);background:var(--bg);border-radius:8px;margin:16px 0;font-size:12px}.ml-error{color:var(--danger-ink,#df6060);padding:12px 0}
+.ml-placement .ml-review{color:var(--primary-ink,var(--text));font-weight:600}
 @media(max-width:1150px){.ml-listing{grid-template-columns:1.5fr 1fr}.ml-actions{grid-column:2}.ml-identity{grid-row:span 2}}
 @media(max-width:650px){.ml-toolbar{flex-direction:column;align-items:stretch}.ml-toolbar input,.ml-toolbar select{max-width:none}.ml-listing{grid-template-columns:1fr 1fr}.ml-identity{grid-row:auto;grid-column:1/-1}.ml-actions{grid-column:1/-1}}
 </style>

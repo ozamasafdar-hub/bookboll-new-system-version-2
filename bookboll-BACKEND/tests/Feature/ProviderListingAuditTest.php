@@ -68,3 +68,63 @@ it('does not record a marketplace submission for a draft or provider-only member
     $this->postJson($url, $this->membership + ['show_on_marketplace' => false])->assertOk();
     expect(($this->logs)()->where('action', 'submitted')->count())->toBe(0);
 });
+
+it('keeps the approved booking on both storefronts until the latest revision is approved', function () {
+    $this->withoutMiddleware(\App\Http\Middleware\RequirePaymentRelease::class);
+    Role::findOrCreate('super_admin', 'web');
+    $admin = User::factory()->create(['status' => User::ACTIVE]);
+    $admin->assignRole('super_admin');
+    $live = ['name' => 'Court', 'description' => 'Original copy', 'photo_url' => 'https://example.test/live.jpg', 'photos' => ['https://example.test/live.jpg']];
+    $proposal = ['name' => 'New court', 'description' => 'New copy', 'photo_url' => 'https://example.test/edit.jpg', 'photos' => ['https://example.test/edit.jpg']];
+    $listing = Listing::create($live + [
+        'venue_id' => $this->venue->id, 'status' => 'active', 'approval_status' => 'approved',
+        'base_price' => 120, 'slot_duration' => 60, 'capacity' => 1, 'payment_options' => [],
+    ])->fresh();
+    $url = '/api/admin/listings/dashboard/'.$listing->id;
+    $public = function (array $version) use ($listing) {
+        foreach (['', '?brand_slug=qa-owner-'.$this->owner->id] as $scope) {
+            $response = $this->getJson('/api/marketplace/listings/'.$listing->id.$scope, ['from' => 'frontend-web'])
+                ->assertOk()->assertJsonMissingPath('data.detail.listing.pending_content');
+            foreach ($version as $field => $value) {
+                $response->assertJsonPath("data.detail.listing.$field", $value);
+            }
+        }
+    };
+    $public($live);
+    $this->putJson($url, $live + ['pending_content' => $proposal, 'approval_status' => 'approved'])
+        ->assertOk()->assertJsonPath('data.listing.name', $live['name'])
+        ->assertJsonPath('data.listing.pending_content.name', $proposal['name']);
+    $first = $listing->fresh();
+    expect($first->toArray())->not->toHaveKey('pending_content');
+    expect($admin->notifications()->get()->where('data.link', '/approvals?type=listing&review='.$listing->id))->toHaveCount(1);
+    $public($live);
+
+    // A second partial content edit and an unrelated price save must retain the
+    // proposed title and photos, even if a client sends a blank proposal field.
+    $proposal['description'] = 'Revised copy';
+    $this->putJson($url, ['description' => $proposal['description']])->assertOk();
+    $this->putJson($url, ['base_price' => 130, 'pending_content' => null])->assertOk()
+        ->assertJsonPath('data.listing.base_price', 130)
+        ->assertJsonPath('data.listing.pending_content.photos', $proposal['photos'])
+        ->assertJsonPath('data.listing.pending_content.name', $proposal['name']);
+    $public($live);
+
+    Sanctum::actingAs($admin->fresh());
+    $approve = '/api/admin/approvals/listing/'.$listing->id.'/approve';
+    $this->postJson($approve, ['review_version' => \App\Support\ApprovalReview::version($first)])->assertStatus(409);
+    $public($live);
+    $this->postJson($approve, ['review_version' => \App\Support\ApprovalReview::version($listing->fresh())])->assertOk();
+    expect($listing->fresh()->pending_content)->toBeNull();
+    $public($proposal);
+});
+
+it('does not let legacy direct writes replace approved booking content', function () {
+    $url = '/api/admin/listings/dashboard';
+    $id = $this->postJson($url, $this->booking)->assertOk()->json('data.listing.id');
+    $listing = Listing::findOrFail($id);
+    $listing->update(['approval_status' => 'approved']);
+    $this->putJson("/api/admin/listings/$id", ['name' => 'Unreviewed'])->assertStatus(409);
+    $this->deleteJson("/api/admin/listings/$id/images", ['url' => 'https://example.test/remove.jpg'])->assertStatus(409);
+    $this->putJson("$url/$id", ['pending_content' => ['name' => ['Invalid']]])->assertUnprocessable();
+    expect($listing->fresh()->name)->toBe('Court')->and($listing->fresh()->pending_content)->toBeNull();
+});
