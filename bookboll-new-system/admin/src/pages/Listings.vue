@@ -32,6 +32,9 @@ import PricingSetupReminder from '../components/PricingSetupReminder.vue'
 import OwnSiteReviewPanel from '../components/OwnSiteReviewPanel.vue'
 import { missingPricingSetup } from '../lib/pricingSetup.js'
 import StorefrontOrderSettings from '../components/StorefrontOrderSettings.vue'
+import CatalogBanner from '../components/CatalogBanner.vue'
+import CatalogOptions from '../components/CatalogOptions.vue'
+import { ArrowUpDown, CalendarX2, CircleX } from 'lucide-vue-next'
 import MultiSelectDropdown from '../components/MultiSelectDropdown.vue'
 import CreationSteps from '../components/CreationSteps.vue'
 import ListingStartTimes from '../components/ListingStartTimes.vue'
@@ -290,11 +293,11 @@ const usedGeo = computed(() => {
   // Venue CARDS render even before their first listing — geo options must cover
   // every venue in view, not just venues that already have listings.
   const cityIds = new Set(locations.value.map(l => cid(l.city_id)).filter(Boolean))
-  const countryIds = new Set(cities.value.filter(c => cityIds.has(cid(c.id))).map(c => c.country_id).filter(Boolean))
+  const countryIds = new Set(locations.value.map(l => cid(countryOfLocation(l))).filter(Boolean))
   return { cityIds, countryIds }
 })
 const countryOptions = computed(() => scopeCountries(countries.value)
-  .filter(c => !usedGeo.value.countryIds.size || usedGeo.value.countryIds.has(c.id))
+  .filter(c => !usedGeo.value.countryIds.size || usedGeo.value.countryIds.has(cid(c.id)))
   .map(c => ({ value: c.id, label: c.name })))
 const cityOptions = computed(() => {
   const sel = filterCountry.value.map(String)
@@ -328,6 +331,11 @@ const locationsForFilter = computed(() => locations.value.filter(l => {
   if (!idIn(cityOfLocation(l), filterCity.value)) return false
   return true
 }))
+watch([filterCountry, filterCity], () => {
+  if (filterLocation.value && !locationsForFilter.value.some(l => cid(l.id) === cid(filterLocation.value))) {
+    filterLocation.value = ''
+  }
+})
 const typeOptionsForFilter = computed(() => {
   if (filterCategory.value === 'all') return []
   // Dedupe case-insensitively (seed data has e.g. "Football" and "football"),
@@ -367,7 +375,7 @@ const cid = v => (v === null || v === undefined || v === '') ? '' : String(v)
 
 function countryOfLocation(loc) {
   const city = cities.value.find(c => cid(c.id) === cid(loc?.city_id))
-  return loc?.country_id || city?.country_id || null
+  return city?.country_id || loc?.country_id || null
 }
 
 function cityOfLocation(loc) {
@@ -500,7 +508,10 @@ async function loadList() {
   const [venuesRes, cardsRes, ref, addOnsRes, resourcesRes] = await Promise.all([
     fetchVenuesDashboard({}),
     grouped
-      ? fetchVenuesDashboard({ ...base, page: venuePage.value, per_page: venuePerPage.value, match_listings: 1 })
+      // The venue endpoint checks for a placement filter before matching
+      // listing content. Include all placements for an access-only filter.
+      ? fetchVenuesDashboard({ ...(base.visibility ? { placement: 'all' } : {}), ...base,
+          page: venuePage.value, per_page: venuePerPage.value, match_listings: 1 })
       : Promise.resolve(null),
     loadReferenceData(),
     fetchAddOns(),
@@ -529,6 +540,10 @@ async function loadList() {
   venueCards.value = grouped ? (cardsRes?.data?.locations || []) : []
   venueTotal.value = cardsRes?.data?.pagination?.total ?? venueCards.value.length
   venueLastPage.value = cardsRes?.data?.pagination?.last_page ?? 1
+  if (grouped && venuePage.value > Math.max(1, venueLastPage.value)) {
+    venuePage.value = Math.max(1, venueLastPage.value)
+    return loadList()
+  }
 
   // Grouped: fetch listings for exactly the venue cards on screen.
   const listingsRes = await fetchListingsDashboard(
@@ -543,6 +558,10 @@ async function loadList() {
   listings.value = listingsRes.data?.listings || []
   flatTotal.value = listingsRes.data?.pagination?.total ?? listings.value.length
   flatLastPage.value = listingsRes.data?.pagination?.last_page ?? 1
+  if (!grouped && flatPage.value > Math.max(1, flatLastPage.value)) {
+    flatPage.value = Math.max(1, flatLastPage.value)
+    return loadList()
+  }
   scopeTotal.value = listingsRes.data?.scope_total ?? flatTotal.value
   if (listingsRes.data?.sport_options) sportOptions.value = listingsRes.data.sport_options
 
@@ -623,7 +642,35 @@ const filteredLocations = computed(() => venueCards.value)
 
 // Grouped mode fetches listings for exactly the venues on screen, with the same
 // filters applied — so this only has to split them by venue.
-const listingsByLocation = (id) => listings.value.filter(l => l.location_id === id)
+const collapsedVenues = ref(new Set())
+function toggleVenue(id) {
+  const key = cid(id)
+  if (collapsedVenues.value.has(key)) collapsedVenues.value.delete(key)
+  else collapsedVenues.value.add(key)
+}
+const catalogGroups = computed(() => {
+  if (layout.value === 'flat') return [{ loc: null, rows: paginatedVenues.value }]
+  const byVenue = new Map()
+  for (const listing of listings.value) {
+    const key = cid(listing.location_id)
+    if (!byVenue.has(key)) byVenue.set(key, [])
+    byVenue.get(key).push(listing)
+  }
+  return filteredLocations.value.map(loc => ({ loc, rows: byVenue.get(cid(loc.id)) || [] }))
+})
+const catalogFiltered = computed(() => !!(search.value.trim() || activeFilterCount.value))
+function resetCatalog() {
+  search.value = ''
+  clearListingFilters()
+}
+const sortOptions = [
+  ['sort_order', 'Manual order'], ['name', 'Listing name'], ['sport_category', 'Sport'], ['base_price', 'Price per slot'],
+]
+const canReorder = computed(() => canManageListings.value && !catalogFiltered.value && !listLoading.value &&
+  (layout.value === 'grouped' || flatSortKey.value === 'sort_order'))
+function coverPhoto(listing) {
+  return listing.photo_url || listing.photos?.[0] || ''
+}
 
 /* location modal — now the shared <LocationModal> component (components/LocationModal.vue).
    This page only opens/closes it and refreshes the list when it saves. */
@@ -684,7 +731,7 @@ function createSpecialDayForListing() {
 }
 async function removeLoc(id) {
   const loc = locations.value.find(l => cid(l.id) === cid(id))
-  const n = listings.value.filter(l => cid(l.location_id) === cid(id)).length
+  const n = Number(loc?.listing_count ?? listings.value.filter(l => cid(l.location_id) === cid(id)).length)
   if (!(await confirm({
     title: 'Delete location?',
     message: `“${loc?.name || 'This location'}”${n ? ` and its ${n} listing${n > 1 ? 's' : ''}` : ''} will be permanently removed. This cannot be undone.`,
@@ -799,10 +846,12 @@ function listingUrl(row, surface) {
   const origin = appBaseUrl()
   const path = `listings/${row.id}`
   if (surface === 'marketplace') return `${origin}/${path}`
-  const loc = locations.value.find(x => x.id === row.location_id)
-  const owner = allBusinessOwners.value.find(u => u.id === loc?.owner_user_id)
+  const loc = locations.value.find(x => cid(x.id) === cid(row.location_id))
+  if (!loc?.owner_user_id) return null
+  const owner = allBusinessOwners.value.find(u => cid(u.id) === cid(loc.owner_user_id))
   const slug = (owner?.brand_subdomain || owner?.username || '').toLowerCase()
-  return slug ? `${origin}/${path}?b=${encodeURIComponent(slug)}` : `${origin}/${path}`
+  return slug ? `${origin}/${path}?b=${encodeURIComponent(slug)}`
+    : `${origin}/${path}?bid=${encodeURIComponent(loc.owner_user_id)}&preview=1`
 }
 // The two placement channels for a listing, ready to render as chips.
 function placementChannels(row) {
@@ -1523,8 +1572,11 @@ function updatePaymentPlacement(channel, value) {
 }
 // ── Inline placement editing from the listings page (chip dropdowns) ───────────
 const placementMenuKey = ref(null)   // `${listingId}:${surface}` of the open dropdown, or null
-function togglePlacementMenu(id, surface) {
+const placementAbove = ref(false)
+function togglePlacementMenu(id, surface, event) {
   const key = `${id}:${surface}`
+  const { top, bottom } = event.currentTarget.getBoundingClientRect()
+  placementAbove.value = window.innerHeight - bottom < 250 && top > 330
   placementMenuKey.value = placementMenuKey.value === key ? null : key
 }
 async function applyPlacement(row, surface, value) {
@@ -2178,12 +2230,16 @@ function pageWindow(current, totalP) {
 // Any filter, sort, view or page-size change restarts at page 1 and refetches.
 // Search is debounced so typing does not fire a request per keystroke.
 let listSearchTimer = null
+onBeforeUnmount(() => clearTimeout(listSearchTimer))
 watch(search, () => {
   clearTimeout(listSearchTimer)
+  collapsedVenues.value.clear()
   listSearchTimer = setTimeout(() => { flatPage.value = 1; venuePage.value = 1; loadList() }, 300)
 })
 watch([filterCountry, filterCity, filterLocation, filterCategory, filterType, flatFilterStatus,
        filterVisibility, flatSortKey, flatSortDir, flatPerPage, venuePerPage, layout], () => {
+  clearTimeout(listSearchTimer)
+  collapsedVenues.value.clear()
   flatPage.value = 1; venuePage.value = 1; loadList()
 })
 
@@ -2302,7 +2358,7 @@ async function onListingDrop(e, targetId) {
   if (!dragListingId.value || dragListingId.value === targetId) { dragListingId.value = null; return }
   const locId = dragListingLocId.value
   const arr = listings.value.filter(l => cid(l.location_id) === cid(locId))
-  const others = listings.value.filter(l => l.location_id !== locId)
+  const others = listings.value.filter(l => cid(l.location_id) !== cid(locId))
   const fromIdx = arr.findIndex(l => l.id === dragListingId.value)
   const toIdx = arr.findIndex(l => l.id === targetId)
   if (fromIdx < 0 || toIdx < 0) { dragListingId.value = null; return }
@@ -2323,7 +2379,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
 
 <template>
   <ExportDialog v-if="!guided" :open="showExportModal" title="Export listings" noun="listings" :filtered-count="layout === 'flat' && !listLoading ? flatTotal : null" :all-count="listLoading ? null : scopeTotal" :busy="exportingList" @close="showExportModal = false" @export="doExport" />
-  <div :class="{ page: !guided }">
+  <div :class="{ page: !guided, 'listing-catalog': !guided }">
     <div v-if="guided && view === 'list'" class="setup-booking-status">
       <template v-if="listError">
         <p role="alert">{{ listError }}</p>
@@ -2334,66 +2390,56 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
     </div>
     <!-- LIST VIEW (kept mounted behind the editor drawer) -->
     <template v-if="!guided && (view === 'list' || view === 'editor')">
-      <div class="page-header">
-        <div>
-          <h1 class="page-title">Listings</h1>
-          <div class="page-subtitle">Manage venue booking and membership listings.</div>
-        </div>
-        <div v-if="canManageListings" class="cf-catalog-actions">
-          <button class="btn btn-secondary" @click="membershipTab ? router.push('/listings?add=location') : openNewLoc()"><BldIcon :size="16" />Add venue</button>
-          <AddMenu label="Create listing" variant="primary" align="right" :disabled="listingOpening" :items="listingChoices" @select="key => startListing(key)" />
-        </div>
-      </div>
+      <CatalogBanner :kind="membershipTab ? 'memberships' : 'venues'" title="Listings">
+        <template #summary>
+          <nav class="catalog-tabs" aria-label="Listing type">
+            <RouterLink to="/listings?type=venue" custom v-slot="{ href, navigate }">
+              <a :href="href" @click="navigate" :aria-current="!membershipTab ? 'page' : undefined">
+                <CalendarDays :size="17" aria-hidden="true" />Venue bookings
+                <span v-if="!membershipTab && !listLoading && !listError" class="catalog-count">{{ scopeTotal }}</span>
+              </a>
+            </RouterLink>
+            <RouterLink to="/listings?type=membership" custom v-slot="{ href, navigate }">
+              <a :href="href" @click="navigate" :aria-current="membershipTab ? 'page' : undefined">
+                <GraduationCap :size="18" aria-hidden="true" />Memberships
+                <span v-if="membershipTab && membershipCount !== null" class="catalog-count">{{ membershipCount }}</span>
+              </a>
+            </RouterLink>
+          </nav>
+        </template>
+      </CatalogBanner>
 
-      <nav class="catalog-tabs" aria-label="Listing type">
-        <RouterLink to="/listings" custom v-slot="{ href, navigate }">
-          <a :href="href" @click="navigate" :aria-current="!membershipTab ? 'page' : undefined">
-            <CalendarDays :size="17" aria-hidden="true" />Venue booking listings
-            <span v-if="listSeq && !listLoading && !listError" class="catalog-count">{{ scopeTotal }}</span>
-          </a>
-        </RouterLink>
-        <RouterLink to="/listings?type=membership" custom v-slot="{ href, navigate }">
-          <a :href="href" @click="navigate" :aria-current="membershipTab ? 'page' : undefined">
-            <GraduationCap :size="18" aria-hidden="true" />Membership listings
-            <span v-if="membershipCount !== null" class="catalog-count">{{ membershipCount }}</span>
-          </a>
-        </RouterLink>
-      </nav>
-
-      <MembershipListings v-if="membershipTab" @count="membershipCount = $event" />
+      <MembershipListings v-if="membershipTab" @count="membershipCount = $event">
+        <template #actions>
+          <div v-if="canManageListings" class="catalog-create">
+            <button class="btn btn-secondary" @click="membershipTab ? router.push('/listings?add=location') : openNewLoc()"><BldIcon :size="16" />Add venue</button>
+            <AddMenu label="Create listing" variant="primary" align="right" :disabled="listingOpening" :items="listingChoices" @select="key => startListing(key)" />
+          </div>
+        </template>
+      </MembershipListings>
       <template v-else>
       <!-- Own-site listings that can no longer take bookings. Self-contained:
            it loads its own queue and hides itself when there is nothing to do. -->
       <OwnSiteReviewPanel v-if="canManageListings" ref="ownSiteReview" @resolved="loadList" />
 
       <div v-if="createdVenue" class="cf-created" role="status"><CircleCheck :size="20" /><div><strong>{{ createdVenue.name }} is ready</strong><p>Next, add a listing customers can book at this venue.</p></div><AddMenu label="Create first listing" variant="primary" align="right" :items="listingChoices" @select="key => startListing(key, createdVenue.id)" /><button aria-label="Dismiss venue confirmation" @click="createdVenue = null"><X :size="16" /></button></div>
-      <div class="toolbar lf-bar">
-        <div class="lf-search-wrap">
-          <div class="search lf-search">
-            <Search :size="16" />
-            <input v-model="search" placeholder="Search listings, activities or venues…" />
-            <button type="button" class="lf-filter-btn" :class="{ on: showFilters || activeFilterCount }" :aria-expanded="showFilters" aria-controls="listing-filters" @click="showFilters = !showFilters" title="Filters">
-              <SlidersHorizontal :size="16" />
-              <span v-if="activeFilterCount" class="lf-filter-n">{{ activeFilterCount }}</span>
-            </button>
+
+      <section class="catalog-tools" aria-label="Venue booking tools">
+        <div class="catalog-toolbar">
+          <label class="catalog-search">
+            <Search :size="17" aria-hidden="true"/>
+            <input v-model="search" type="search" placeholder="Search listings, activities or venues…" aria-label="Search listings, activities or venues" />
+          </label>
+          <button type="button" aria-label="Filters" title="Filters" class="btn btn-secondary catalog-filters" :class="{ on: showFilters || activeFilterCount }" :aria-expanded="showFilters" aria-controls="listing-filters" @click="showFilters = !showFilters">
+            <SlidersHorizontal :size="16" /><span>Filters</span>
+            <span v-if="activeFilterCount" class="lf-filter-n">{{ activeFilterCount }}</span>
+          </button>
+          <button type="button" class="btn btn-secondary catalog-refresh" :disabled="listLoading" aria-label="Refresh" title="Refresh" @click="loadList"><RefreshCw :size="16"/></button>
+          <div v-if="canManageListings" class="catalog-create">
+            <button class="btn btn-secondary" @click="membershipTab ? router.push('/listings?add=location') : openNewLoc()"><BldIcon :size="16" />Add venue</button>
+            <AddMenu label="Create listing" variant="primary" align="right" :disabled="listingOpening" :items="listingChoices" @select="key => startListing(key)" />
           </div>
-
         </div>
-
-        <div class="lf-spacer"></div>
-
-        <button v-if="canExport" class="btn btn-secondary btn-sm" @click="showExportModal = true">
-          <Download :size="14" />Export<span v-if="!isPremium" class="prem-lock">Premium</span>
-        </button>
-        <div class="layout-toggle">
-          <button :class="['layout-btn', { active: layout === 'grouped' }]" @click="layout='grouped'" title="View listings grouped by venue">
-            <Layers :size="16" /><span>Venue view</span>
-          </button>
-          <button :class="['layout-btn', { active: layout === 'flat' }]" @click="layout='flat'" title="View all listings">
-            <LayoutList :size="16" /><span>Listing view</span>
-          </button>
-        </div>
-      </div>
       <!-- Filters expand in place below the toolbar (same pattern as Bookings),
            so a dropdown opened inside them never closes or shifts the panel. -->
       <section v-if="showFilters" id="listing-filters" class="lf-panel" aria-label="Listing filters">
@@ -2410,15 +2456,15 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                   @update:model-value="v => filterCity = v" />
               </div>
               <div class="lf-field">
-                <label>Venue</label>
-                <select class="filter-select" v-model="filterLocation">
+                <label for="filter-Venue">Venue</label>
+                <select id="filter-Venue" class="filter-select" v-model="filterLocation">
                   <option value="">All venues</option>
                   <option v-for="l in locationsForFilter" :key="l.id" :value="l.id">{{ l.name }}</option>
                 </select>
               </div>
               <div class="lf-field">
-                <label>Placement</label>
-                <select class="filter-select" v-model="flatFilterStatus">
+                <label for="filter-Placement">Placement</label>
+                <select id="filter-Placement" class="filter-select" v-model="flatFilterStatus">
                   <option value="">All placements</option>
                   <option value="live">Live on Bookboll</option>
                   <option value="review">Under review / pending</option>
@@ -2426,8 +2472,8 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                 </select>
               </div>
               <div class="lf-field">
-                <label>Bookable by</label>
-                <select class="filter-select" v-model="filterVisibility">
+                <label for="filter-Bookable">Bookable by</label>
+                <select id="filter-Bookable" class="filter-select" v-model="filterVisibility">
                   <option value="">Anyone</option>
                   <option value="both">Customers &amp; staff</option>
                   <option value="customer_only">Customers only</option>
@@ -2458,167 +2504,126 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
             </div>
       </section>
 
-      <StorefrontOrderSettings v-if="isSuperAdmin || currentOwnerUserId" :marketplace="isSuperAdmin" />
-      <p v-if="listLoading" role="status" class="catalog-load-message">Loading venues and listings…</p>
+
+        <StorefrontOrderSettings v-if="isSuperAdmin || currentOwnerUserId" :marketplace="isSuperAdmin" />
+      </section>
+      <div class="catalog-results">
+        <div class="layout-toggle" role="group" aria-label="View">
+          <button class="layout-btn" :aria-pressed="layout === 'grouped'" @click="layout='grouped'"><Layers :size="16"/>Venue view</button>
+          <button class="layout-btn" :aria-pressed="layout === 'flat'" @click="layout='flat'"><LayoutList :size="16"/>Listing view</button>
+        </div>
+        <span class="catalog-result-count" role="status">
+          <template v-if="listLoading">Loading…</template>
+          <template v-else-if="!listError">{{ layout === 'grouped' ? venueTotal + (venueTotal === 1 ? ' venue' : ' venues') : flatTotal + (flatTotal === 1 ? ' listing' : ' listings') }}</template>
+        </span>
+        <button v-if="catalogFiltered" class="catalog-reset" @click="resetCatalog"><CircleX :size="14"/>Clear all</button>
+        <div v-if="layout === 'flat'" class="catalog-sort">
+          <select v-model="flatSortKey" aria-label="Sort listings by" @change="flatSortDir = 'asc'">
+            <option v-for="[key,label] in sortOptions" :key="key" :value="key">{{ label }}</option>
+          </select>
+          <button v-if="flatSortKey !== 'sort_order'" class="btn btn-secondary" :aria-label="flatSortDir === 'asc' ? 'Sort descending' : 'Sort ascending'" @click="toggleFlatSort(flatSortKey)">
+            <ArrowUpDown :size="15"/>{{ flatSortDir === 'asc' ? 'Asc' : 'Desc' }}
+          </button>
+        </div>
+        <button v-if="canExport" class="btn btn-secondary btn-sm catalog-export" @click="showExportModal = true">
+          <Download :size="15" />Export<span v-if="!isPremium" class="prem-lock">Premium</span>
+        </button>
+      </div>
       <p v-if="listError" role="alert" class="catalog-load-message catalog-load-error">{{ listError }} <button type="button" class="btn btn-secondary btn-sm" @click="loadList">Retry</button></p>
 
-      <!-- FLAT LIST VIEW -->
-      <template v-if="layout === 'flat'">
-        <!-- VENUE LISTINGS TABLE -->
-        <div class="flat-section">
-          <div class="flat-list">
-            <div class="flat-header">
-              <span class="flat-col-grip"></span>
-              <span class="flat-col-color"></span>
-              <span class="flat-col-name flat-th-sort" @click="toggleFlatSort('name')">Listing <ChevronUp v-if="flatSortKey==='name'&&flatSortDir==='asc'" :size="11"/><ChevronDown v-else-if="flatSortKey==='name'&&flatSortDir==='desc'" :size="11"/></span>
-              <span class="flat-col-loc">Venue</span>
-              <span class="flat-col-sport flat-th-sort" @click="toggleFlatSort('sport_category')">Sport <ChevronUp v-if="flatSortKey==='sport_category'&&flatSortDir==='asc'" :size="11"/><ChevronDown v-else-if="flatSortKey==='sport_category'&&flatSortDir==='desc'" :size="11"/></span>
-              <span class="flat-col-price flat-th-sort" @click="toggleFlatSort('base_price')">Price /slot <ChevronUp v-if="flatSortKey==='base_price'&&flatSortDir==='asc'" :size="11"/><ChevronDown v-else-if="flatSortKey==='base_price'&&flatSortDir==='desc'" :size="11"/></span>
-              <span class="flat-col-status">Placement</span>
-              <span class="flat-col-actions"></span>
-            </div>
-            <div v-for="l in paginatedVenues" :key="l.id"
-              class="flat-row"
-              :class="{ 'drag-over': dragOverFlatId === l.id, 'dragging': dragFlatId === l.id, 'is-hidden': placementHidden(l) }"
-              draggable="true" :data-tr-flat="l.id"
-              @dragstart="onFlatDragStart($event, l.id)" @dragover="onFlatDragOver($event, l.id)" @dragleave="onFlatDragLeave" @drop="onFlatDrop($event, l.id)" @dragend="onFlatDragEnd">
-              <span class="drag-handle flat-grip" title="Drag to reorder"
-                @touchstart.stop="flatTR.onTouchstart($event, l.id)" @touchmove="flatTR.onTouchmove($event)"
-                @touchend="flatTR.onTouchend($event)" @touchcancel="flatTR.onTouchend($event)"><GripVertical :size="15" /></span>
-              <div class="flat-color-dot" :style="{ background: l.booking_color || '#10b981' }"></div>
-              <div class="flat-name"><button class="listing-name-btn" @click="openEditListing(l)">{{ l.name }}</button>
-                <div class="listing-recommendation"><ListingRecommendation v-if="canManageListings && l.recommendation_groups" :features="missingPricingSetup({enabled:true,groups:l.recommendation_groups,form:l})" @setup="key=>openRecommendation(l,key)" /></div>
-              </div>
-              <div class="flat-loc">{{ locationName(l.location_id) }}</div>
-              <div class="flat-sport muted">{{ l.sport_category }}</div>
-              <div class="flat-price muted">{{ currencyForLocation(l.location_id) }} {{ l.base_price }}</div>
-              <div class="flat-status">
-                <span class="vis-badge" :class="visibilityBadge(l).cls" :title="visibilityBadge(l).tip">
-                  {{ visibilityBadge(l).label }}
-                </span>
-                <div class="placement-chips">
-                  <span v-for="ch in placementChannels(l)" :key="ch.key" class="chan-wrap">
-                    <button type="button" class="chan" :class="['chan-'+ch.cls, { 'chan-btn': canManageListings }]" :title="ch.tip" @click.stop="canManageListings && togglePlacementMenu(l.id, ch.key)">
-                      <component :is="statusIcon(ch.icon)" :size="12" />
-                      <span class="chan-name">{{ ch.name }}</span>
-                      <span v-if="ch.suffix" class="chan-suffix">{{ ch.suffix }}</span>
-                      <ChevronDown v-if="canManageListings" :size="11" class="chan-caret" />
-                    </button>
-                    <a v-if="ch.live && ch.url" class="chan-open" :href="ch.url" target="_blank" rel="noopener" title="Open in new tab" @click.stop><ExternalLink :size="12" /></a>
-                    <div v-if="placementMenuKey === l.id+':'+ch.key" class="placement-menu" @click.stop>
-                      <div class="pm-title"><component :is="ch.key==='marketplace' ? Store : Globe" :size="13" />{{ ch.key==='marketplace' ? 'Bookboll Marketplace' : 'Your website' }}</div>
-                      <label class="pm-row">
-                        <span class="dp-switch"><input type="checkbox" :checked="ch.on" @change="setPlacement(l, ch.key, $event.target.checked)" /><span class="dp-slider"></span></span>
-                        <span>{{ ch.on ? (ch.suffix || 'Visible') : 'Hidden' }}</span>
-                      </label>
-                      <div class="pm-note">{{ ch.tip }}</div>
-                      <div v-if="ch.key==='marketplace' && l.admin_note && (rowState(l)==='paused' || rowState(l)==='resubmitted')" class="pm-adminnote"><AlertTriangle :size="12" /><span><strong>Bookboll note:</strong> {{ l.admin_note }}</span></div>
-                      <a v-if="ch.live && ch.url" class="pm-open" :href="ch.url" target="_blank" rel="noopener"><ExternalLink :size="13" />Open in new tab</a>
-                    </div>
+      <div v-if="!listError" :class="layout === 'grouped' ? 'loc-list' : 'flat-list'" :aria-busy="listLoading">
+        <section v-for="{loc, rows} in catalogGroups" :key="loc?.id ?? 'flat'" :class="loc ? ['loc-group', { 'drag-over': dragOverLocId === loc.id, dragging: dragLocId === loc.id, 'is-hidden': loc.status !== 'active' }] : 'all-listings'"
+          :draggable="!!loc && canReorder" :data-tr-loc="loc?.id"
+          @dragstart="loc && canReorder && onLocDragStart($event, loc.id)"
+          @dragover="loc && dragLocId && onLocDragOver($event, loc.id)"
+          @dragleave="onLocDragLeave" @drop="loc && onLocDrop($event, loc.id)" @dragend="onLocDragEnd">
+          <template v-if="loc">
+            <div class="loc-row-head">
+              <span v-if="canReorder" class="drag-handle" title="Drag to reorder"
+                @touchstart.stop="locTR.onTouchstart($event, loc.id)" @touchmove="locTR.onTouchmove($event)"
+                @touchend="locTR.onTouchend($event)" @touchcancel="locTR.onTouchend($event)"><GripVertical :size="16" /></span>
+              <button class="loc-title" :aria-expanded="!collapsedVenues.has(cid(loc.id))" :aria-controls="'venue-rows-'+loc.id" @click="toggleVenue(loc.id)">
+                <span class="loc-title-ic"><MapPinIcon :size="21"/></span>
+                <span class="loc-caption">
+                  <strong>{{ loc.name }}</strong>
+                  <span class="loc-status">
+                    <span :class="{enabled:loc.status==='active'}">{{ loc.status }}</span>
+                    <span>{{ rows.length }} {{ rows.length === 1 ? 'listing' : 'listings' }}</span>
+                    <span v-if="loc.city_name">{{ loc.city_name }}</span>
                   </span>
-                </div>
-              </div>
-              <div class="flat-actions listing-actions">
-                <button v-if="canManageListings" class="btn-icon" :aria-label="'Copy ' + l.name" title="Copy to a venue" @click="openCopyListing(l)"><Copy :size="15" /></button>
-                <button v-if="canManageListings" class="btn-icon" :aria-label="'Edit ' + l.name" @click="openEditListing(l)"><Edit2 :size="15" /></button>
-                <button v-if="canManageListings" class="btn-icon danger" :aria-label="'Delete ' + l.name" @click="removeListing(l.id)"><Trash2 :size="15" /></button>
-                <span v-if="!canManageListings" class="muted" style="font-size:12px">View only</span>
-              </div>
-            </div>
-            <div v-if="!flatVenues.length" class="flat-empty">No venue listings found.</div>
-          </div>
-          <PaginationBar v-if="flatTotal > 0" :page="flatPage" :perPage="flatPerPage" :totalPages="venueTotalPages" :total="flatTotal" :visiblePages="venueVisiblePages" @update:perPage="flatPerPage = $event" @goTo="venueGoTo" />
-        </div>
-
-        <!-- Export modal -->
-
-      </template>
-
-      <div v-else class="loc-list">
-        <div
-          v-for="loc in filteredLocations" :key="loc.id"
-          class="loc-group"
-          :class="{ 'drag-over': dragOverLocId === loc.id, 'dragging': dragLocId === loc.id, 'is-hidden': loc.status !== 'active' }"
-          draggable="true" :data-tr-loc="loc.id"
-          @dragstart="onLocDragStart($event, loc.id)"
-          @dragover="onLocDragOver($event, loc.id)"
-          @dragleave="onLocDragLeave"
-          @drop="onLocDrop($event, loc.id)"
-          @dragend="onLocDragEnd"
-        >
-          <div class="loc-row-head">
-            <span class="drag-handle" title="Drag to reorder"
-              @touchstart.stop="locTR.onTouchstart($event, loc.id)" @touchmove="locTR.onTouchmove($event)"
-              @touchend="locTR.onTouchend($event)" @touchcancel="locTR.onTouchend($event)"><GripVertical :size="16" /></span>
-            <div class="loc-title">
-              <span class="loc-title-ic"><MapPinIcon :size="16" /></span>
-              <button class="loc-name-btn" @click="openEditLoc(loc)">{{ loc.name }}</button>
-              <span class="badge" :class="loc.status === 'active' ? 'badge-success' : 'badge-neutral'">{{ loc.status }}</span>
-              <span class="count">{{ listingsByLocation(loc.id).length }} listings</span>
-            </div>
-            <div class="loc-actions">
-              <button v-if="isSuperAdmin" class="btn btn-secondary btn-sm" :aria-label="'Booking fees for ' + loc.name" @click="feeVenue=loc"><DollarSign :size="14"/> Fees</button>
-              <AddMenu v-if="canManageListings" label="Add" size="sm" align="right" :items="listingChoices" @select="key => startListing(key, loc.id)" />
-              <template v-if="userRole === 'admin'">
-                <button v-if="loc.eligibility_status !== 'paused'" class="btn-icon" title="Pause eligibility" @click="openPause('locations', loc)">
-                  <PauseCircle :size="16" />
-                </button>
-                <button v-else class="btn-icon paused-icon" title="Resume eligibility" @click="resumeEligibility('locations', loc)">
-                  <PlayCircle :size="16" />
-                </button>
-              </template>
-              <button v-if="canManageListings" class="btn-icon" :class="{ 'eye-hidden': loc.status !== 'active' }" :title="loc.status === 'active' ? 'Hide' : 'Show'" @click="toggleLocStatus(loc)">
-                <Eye v-if="loc.status === 'active'" :size="16" />
-                <EyeOff v-else :size="16" />
+                </span>
+                <ChevronDown :size="16" class="loc-chevron"/>
               </button>
-              <button v-if="canManageListings" class="btn-icon" :aria-label="'Edit ' + loc.name" @click="openEditLoc(loc)"><Edit2 :size="16" /></button>
-              <button v-if="canManageListings" class="btn-icon danger" :aria-label="'Delete ' + loc.name" @click="removeLoc(loc.id)"><Trash2 :size="16" /></button>
+              <div class="loc-actions">
+                <button v-if="isSuperAdmin" class="btn btn-secondary btn-sm" :aria-label="'Booking fees for ' + loc.name" @click="feeVenue=loc"><DollarSign :size="14"/> Fees</button>
+                <AddMenu v-if="canManageListings" label="Add" size="sm" align="right" :items="listingChoices" @select="key => startListing(key, loc.id)" />
+                <button v-if="canManageListings" class="catalog-edit" :aria-label="'Edit ' + loc.name" :title="'Edit ' + loc.name" @click="openEditLoc(loc)"><Edit2 :size="15"/></button>
+                <CatalogOptions v-if="canManageListings || userRole==='admin'" :label="'More actions for '+loc.name">
+                  <button v-if="canManageListings" @click="toggleLocStatus(loc)">
+                    <Eye v-if="loc.status !== 'active'" :size="16"/><EyeOff v-else :size="16"/>{{ loc.status === 'active' ? 'Hide venue' : 'Show venue' }}
+                  </button>
+                  <template v-if="userRole==='admin'">
+                    <button v-if="loc.eligibility_status !== 'paused'" @click="openPause('locations',loc)"><PauseCircle :size="16"/>Pause eligibility</button>
+                    <button v-else @click="resumeEligibility('locations',loc)"><PlayCircle :size="16"/>Resume eligibility</button>
+                  </template>
+                  <button v-if="canManageListings" class="danger" @click="removeLoc(loc.id)"><Trash2 :size="16"/>Delete venue</button>
+                </CatalogOptions>
+              </div>
             </div>
-          </div>
-
-          <div v-if="venueNotice(loc)" class="eligibility-notice" :class="userRole === 'provider' ? 'notice-provider' : 'notice-admin'">
-            <AlertTriangle :size="15" aria-hidden="true" />
-            <div>
-              <strong>{{ venueNotice(loc) }}</strong>
-              <span v-if="loc.admin_note"> &ldquo;{{ loc.admin_note }}&rdquo;</span>
+            <div v-if="venueNotice(loc)" class="eligibility-notice" :class="userRole === 'provider' ? 'notice-provider' : 'notice-admin'">
+              <AlertTriangle :size="15" aria-hidden="true" />
+              <div>
+                <strong>{{ venueNotice(loc) }}</strong>
+                <span v-if="loc.admin_note"> &ldquo;{{ loc.admin_note }}&rdquo;</span>
+              </div>
             </div>
-          </div>
-
-          <div class="loc-body">
-            <div
-              v-for="l in listingsByLocation(loc.id)" :key="l.id"
-              class="listing-row"
-              :class="{ 'drag-over': dragOverListingId === l.id, 'dragging': dragListingId === l.id, 'is-hidden': placementHidden(l) }"
-              draggable="true" :data-tr-listing="l.id"
-              @dragstart="onListingDragStart($event, l.id, loc.id)"
-              @dragover="onListingDragOver($event, l.id)"
-              @dragleave="onListingDragLeave"
-              @drop="onListingDrop($event, l.id)"
-              @dragend="onListingDragEnd"
-            >
-              <span class="drag-handle listing-drag" title="Drag to reorder"
-                @touchstart.stop="listingTR.onTouchstart($event, l.id, loc.id)" @touchmove="listingTR.onTouchmove($event)"
-                @touchend="listingTR.onTouchend($event)" @touchcancel="listingTR.onTouchend($event)"><GripVertical :size="15" /></span>
-              <div class="dot" :style="{ background: l.booking_color || '#10b981', flexShrink: 0 }"></div>
+          </template>
+          <div v-show="!loc || !collapsedVenues.has(cid(loc.id))" class="loc-body" :id="loc ? 'venue-rows-'+loc.id : undefined">
+            <div v-for="l in rows" :key="l.id" class="listing-row"
+              :class="{ 'flat-row':!loc, 'drag-over':(loc ? dragOverListingId : dragOverFlatId) === l.id, dragging:(loc ? dragListingId : dragFlatId) === l.id, 'is-hidden':placementHidden(l) }"
+              :draggable="canReorder" :data-tr-listing="loc ? l.id : null" :data-tr-flat="!loc ? l.id : null"
+              @dragstart.stop="canReorder && (loc ? onListingDragStart($event,l.id,loc.id) : onFlatDragStart($event,l.id))"
+              @dragover="loc ? dragListingId && onListingDragOver($event,l.id) : onFlatDragOver($event,l.id)"
+              @dragleave="loc ? onListingDragLeave() : onFlatDragLeave()"
+              @drop="loc ? onListingDrop($event,l.id) : onFlatDrop($event,l.id)"
+              @dragend.stop="loc ? onListingDragEnd() : onFlatDragEnd()">
+              <span v-if="canReorder" class="drag-handle listing-drag" title="Drag to reorder listings"
+                @touchstart.stop="loc ? listingTR.onTouchstart($event,l.id,loc.id) : flatTR.onTouchstart($event,l.id)"
+                @touchmove="(loc ? listingTR : flatTR).onTouchmove($event)"
+                @touchend="(loc ? listingTR : flatTR).onTouchend($event)"
+                @touchcancel="(loc ? listingTR : flatTR).onTouchend($event)"><GripVertical :size="16"/></span>
+              <div class="listing-tile" :style="{ '--swatch': l.booking_color || '#10b981' }">
+                <svg viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" transform="rotate(-8)">
+                  <rect x="5" y="10" width="30" height="20" rx="2"/><path d="M20 7v26m-9-23v20m18-20v20M11 20h18"/>
+                </svg>
+                <img v-if="coverPhoto(l)" :key="coverPhoto(l)" loading="lazy" alt="" draggable="false" :src="coverPhoto(l)" @error="$event.target.hidden = true" />
+              </div>
               <div class="listing-info">
-                <button class="listing-name-btn" @click="openEditListing(l)">{{ l.name }}</button>
-                <div class="muted">{{ l.sport_category }} &middot; {{ currencyForLocation(l.location_id) }} {{ l.base_price }}/slot</div>
+                <button v-if="canManageListings" class="listing-name-btn" @click="openEditListing(l)">{{ l.name }}</button>
+                <strong v-else>{{ l.name }}</strong>
+                <div v-if="!loc" class="listing-address"><MapPinIcon :size="13"/>{{ locationName(l.location_id) }}</div>
+                <div class="listing-meta">
+                  <span v-if="l.sport_category">{{ l.sport_category }}</span>
+                  <bdi>{{ currencyForLocation(l.location_id) }} {{ l.base_price }}<small> / slot</small></bdi>
+                </div>
                 <div class="listing-recommendation"><ListingRecommendation v-if="canManageListings && l.recommendation_groups" :features="missingPricingSetup({enabled:true,groups:l.recommendation_groups,form:l})" @setup="key=>openRecommendation(l,key)" /></div>
               </div>
               <div class="listing-pause-block">
                 <span class="vis-badge" :class="visibilityBadge(l).cls" :title="visibilityBadge(l).tip">
-                  {{ visibilityBadge(l).label }}
+                  <Users :size="13"/>{{ visibilityBadge(l).label }}
                 </span>
                 <div class="placement-chips">
-                  <span v-for="ch in placementChannels(l)" :key="ch.key" class="chan-wrap">
-                    <button type="button" class="chan" :class="['chan-'+ch.cls, { 'chan-btn': canManageListings }]" :title="ch.tip" @click.stop="canManageListings && togglePlacementMenu(l.id, ch.key)">
+                  <div v-for="ch in placementChannels(l)" :key="ch.key" class="chan-wrap" @keydown.esc.stop="closePopovers(); $event.currentTarget.querySelector('button').focus()">
+                    <button type="button" class="chan" :class="['chan-'+ch.cls, { 'chan-btn': canManageListings }]"
+                      :title="ch.tip" :disabled="!canManageListings" :aria-expanded="canManageListings ? placementMenuKey === l.id+':'+ch.key : undefined"
+                      @click.stop="canManageListings && togglePlacementMenu(l.id, ch.key, $event)">
                       <component :is="statusIcon(ch.icon)" :size="12" />
                       <span class="chan-name">{{ ch.name }}</span>
                       <span v-if="ch.suffix" class="chan-suffix">{{ ch.suffix }}</span>
                       <ChevronDown v-if="canManageListings" :size="11" class="chan-caret" />
                     </button>
-                    <a v-if="ch.live && ch.url" class="chan-open" :href="ch.url" target="_blank" rel="noopener" title="Open in new tab" @click.stop><ExternalLink :size="12" /></a>
-                    <div v-if="placementMenuKey === l.id+':'+ch.key" class="placement-menu" @click.stop>
+                    <a v-if="ch.live && ch.url" class="chan-open" :href="ch.url" target="_blank" rel="noopener" :aria-label="'Open ' + l.name + ' on ' + ch.name" title="Open in new tab" @click.stop><ExternalLink :size="12" /></a>
+                    <div v-if="placementMenuKey === l.id+':'+ch.key" class="placement-menu" :class="{above:placementAbove}" @click.stop>
                       <div class="pm-title"><component :is="ch.key==='marketplace' ? Store : Globe" :size="13" />{{ ch.key==='marketplace' ? 'Bookboll Marketplace' : 'Your website' }}</div>
                       <label class="pm-row">
                         <span class="dp-switch"><input type="checkbox" :checked="ch.on" @change="setPlacement(l, ch.key, $event.target.checked)" /><span class="dp-slider"></span></span>
@@ -2628,42 +2633,41 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
                       <div v-if="ch.key==='marketplace' && l.admin_note && (rowState(l)==='paused' || rowState(l)==='resubmitted')" class="pm-adminnote"><AlertTriangle :size="12" /><span><strong>Bookboll note:</strong> {{ l.admin_note }}</span></div>
                       <a v-if="ch.live && ch.url" class="pm-open" :href="ch.url" target="_blank" rel="noopener"><ExternalLink :size="13" />Open in new tab</a>
                     </div>
-                  </span>
+                  </div>
                 </div>
               </div>
               <div class="listing-actions">
-                <template v-if="userRole === 'admin'">
-                  <button v-if="l.eligibility_status !== 'paused'" class="btn-icon" title="Pause eligibility" @click="openPause('listings', l)">
-                    <PauseCircle :size="16" />
-                  </button>
-                  <button v-else class="btn-icon paused-icon" title="Resume eligibility" @click="resumeEligibility('listings', l)">
-                    <PlayCircle :size="16" />
-                  </button>
-                </template>
-                <button v-if="canManageListings" class="btn-icon" :aria-label="'Copy ' + l.name" title="Copy to a venue" @click="openCopyListing(l)"><Copy :size="16" /></button>
-                <button v-if="canManageListings" class="btn-icon" :aria-label="'Edit ' + l.name" @click="openEditListing(l)"><Edit2 :size="16" /></button>
-                <button v-if="canManageListings" class="btn-icon danger" :aria-label="'Delete ' + l.name" @click="removeListing(l.id)"><Trash2 :size="16" /></button>
+                <button v-if="canManageListings" class="catalog-edit" :aria-label="'Edit ' + l.name" :title="'Edit ' + l.name" @click="openEditListing(l)"><Edit2 :size="15"/><span>Edit</span></button>
+                <CatalogOptions v-if="canManageListings || userRole==='admin'" :label="'More actions for '+l.name">
+                  <button v-if="canManageListings" @click="openCopyListing(l)"><Copy :size="16"/>Copy to a venue</button>
+                  <template v-if="userRole==='admin'">
+                    <button v-if="l.eligibility_status !== 'paused'" @click="openPause('listings',l)"><PauseCircle :size="16"/>Pause eligibility</button>
+                    <button v-else @click="resumeEligibility('listings',l)"><PlayCircle :size="16"/>Resume eligibility</button>
+                  </template>
+                  <button v-if="canManageListings" class="danger" @click="removeListing(l.id)"><Trash2 :size="16"/>Delete listing</button>
+                </CatalogOptions>
               </div>
             </div>
-            <div v-if="!listingsByLocation(loc.id).length" class="empty-sub">
-              <span>No listings at this venue yet.</span>
+            <div v-if="loc && !rows.length && !listLoading" class="empty-sub">
+              <span>{{ catalogFiltered ? 'No matching listings at this venue.' : 'No listings at this venue yet.' }}</span>
               <AddMenu v-if="canManageListings" size="sm" label="Add" align="left" :items="listingChoices" @select="k => startListing(k, loc.id)" />
             </div>
           </div>
-        </div>
-        <div v-if="filteredLocations.length && canManageListings" class="loc-add-foot">
-          <button class="btn btn-secondary" @click="openNewLoc"><Plus :size="15" />Add venue</button>
-        </div>
-        <div v-if="!filteredLocations.length && !listLoading && !listError" class="card">
-          <EmptyState :icon="Landmark"
-            :title="locations.length ? 'No matching venues' : 'No venues yet'"
-            :message="locations.length ? 'No venues match your search or filters. Try clearing them.' : 'Add your first venue, then create the listings customers can book there.'"
-            :action-label="(!locations.length && canManageListings) ? 'Add venue' : ''" @action="openNewLoc" />
+        </section>
+        <div v-if="!listLoading && (layout === 'flat' ? !flatTotal : !venueTotal)" class="catalog-empty">
+          <EmptyState :icon="catalogFiltered ? CalendarX2 : Landmark"
+            :title="catalogFiltered ? 'No matches' : layout === 'flat' && locations.length ? 'No booking listings yet' : 'No venues yet'"
+            :message="catalogFiltered ? 'Try a different search or clear your filters.' : locations.length ? 'Create a listing for a court, room or space.' : 'Add a venue to start taking bookings.'"
+            :action-label="catalogFiltered ? 'Clear all' : canManageListings ? locations.length ? 'Create listing' : 'Add venue' : ''"
+            @action="catalogFiltered ? resetCatalog() : locations.length ? startListing('listing') : openNewLoc()" />
         </div>
       </div>
+      <PaginationBar v-if="!listError && layout === 'flat' && flatTotal > 0" :page="flatPage" :perPage="flatPerPage"
+        :per-page-opts="[10,25,50,100,200]" :totalPages="venueTotalPages" :total="flatTotal" :visiblePages="venueVisiblePages"
+        @update:perPage="flatPerPage = $event" @goTo="venueGoTo" />
         <!-- The grouped view pages over VENUE CARDS. It previously rendered every
              venue at once, which is fine at 19 and not at a few thousand. -->
-        <PaginationBar v-if="venueTotal > 0" :page="venuePage" :perPage="venuePerPage"
+        <PaginationBar v-if="!listError && layout === 'grouped' && venueTotal > 0" :per-page-opts="[10,25,50,100]" :page="venuePage" :perPage="venuePerPage"
           :totalPages="groupedTotalPages" :total="venueTotal" :visiblePages="groupedVisiblePages"
           @update:perPage="venuePerPage = $event" @goTo="groupedGoTo" />
 
@@ -3564,6 +3568,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
   </div>
 </template>
 
+<style scoped src="./listingCatalog.css"></style>
 <style scoped>
 .setup-booking-status { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:12px; padding:24px; color:var(--text-muted) }
 .setup-booking-status p { flex-basis:100%; text-align:center; color:var(--danger-ink) }
@@ -3757,33 +3762,6 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
 }
 @media (max-width: 600px) { .vis-picker { grid-template-columns: 1fr; } }
 
-/* Who may book a listing — a separate axis from placement. */
-.vis-badge {
-  display: inline-flex; align-items: center; align-self: flex-start;
-  font-size: 10px; font-weight: 700; letter-spacing: 0.02em;
-  padding: 2px 7px; border-radius: 999px; margin-bottom: 4px; white-space: nowrap;
-}
-.vis-badge.vis-both     { background: var(--positive-bg, #dcfce7); color: var(--positive-ink, #15803d); }
-.vis-badge.vis-customer { background: var(--info-bg, #dbeafe); color: var(--info-ink, #1d4ed8); }
-.vis-badge.vis-admin    { background: var(--warning-bg, #fef3c7); color: var(--warning-ink, #92400e); }
-.vis-badge.vis-none     { background: var(--danger-bg, #fee2e2); color: var(--danger-ink, #991b1b); }
-
-.placement-chips { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; }
-.placement-chips-row { flex-direction: row; flex-wrap: wrap; }
-.chan-wrap { position: relative; display: inline-flex; align-items: center; gap: 2px; }
-.chan { display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 7px; white-space: nowrap; border: 1px solid transparent; cursor: default; }
-.chan-btn { cursor: pointer; }
-.chan-btn:hover { filter: brightness(.97); }
-.chan svg { flex-shrink: 0; }
-.chan-name { line-height: 1; }
-.chan-suffix { font-weight: 500; opacity: .9; }
-.chan-caret { opacity: .6; margin-left: -1px; }
-.chan-live    { background: var(--positive-bg, #ecfdf5); color: var(--positive-ink, #047857); border-color: var(--positive-border, #a7f3d0); }
-.chan-pending { background: var(--warning-bg, #fffbeb); color: var(--warning-ink, #b45309); border-color: var(--warning-border, #fde68a); }
-.chan-action  { background: var(--danger-bg, #fef2f2); color: var(--danger-ink, #b91c1c); border-color: var(--danger-border, #fecaca); }
-.chan-off     { background: var(--surface-hover, #f8fafc); color: var(--text-light, #94a3b8); border-color: var(--border, #e2e8f0); }
-.chan-open { display: inline-flex; align-items: center; justify-content: center; padding: 3px; border-radius: 5px; color: var(--text-muted); opacity: .8; }
-.chan-open:hover { opacity: 1; color: var(--primary-ink); background: var(--primary-soft, #ccfbf1); }
 /* Share modal (copy link + QR) */
 .share-modal { max-width: 420px; }
 .share-body { display: flex; flex-direction: column; gap: 14px; }
@@ -3823,61 +3801,13 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
 .pricing-highlight { outline:3px solid var(--primary); outline-offset:2px; }
 .role-toggle select:focus { box-shadow: none; }
 
-.loc-list { display: flex; flex-direction: column; gap: 14px; }
-/* overflow:visible so chip/Add dropdowns aren't clipped at the card's edge; the
-   header/rows are transparent so the rounded corners still read fine. */
-.loc-group { background: var(--surface, #ffffff); border: 1px solid var(--border); border-radius: 12px; overflow: visible; }
-.loc-row-head { display:flex; align-items:center; gap: 12px; padding: 16px 18px; }
-/* On phones the venue name + action buttons can't share one row — wrap the
-   actions onto their own full-width line so nothing overflows or collides. */
-.chev { padding: 4px; border-radius: 6px; color: var(--text-muted); }
-.chev:hover { background: var(--bg); }
-.loc-title { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
-.loc-title-ic { width: 28px; height: 28px; border-radius: 8px; background: var(--primary-soft, #f0fdfa); color: var(--primary-ink, #0f766e); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.loc-name-btn { font-size: 15px; font-weight: 700; color: var(--text); background: none; border: none; padding: 0; cursor: pointer; text-align: left; }
-.loc-add-foot { display: flex; justify-content: center; padding: 6px 0 4px; }
-.loc-name-btn:hover { color: var(--primary-ink); text-decoration: underline; }
-.count { font-size: 12px; color: var(--text-muted); }
-.loc-actions { display: flex; gap: 6px; align-items: center; }
-/* Phone layout for the venue group header: row 1 = grip + chevron + (wrapping)
-   title/badge/count, row 2 = Add menu + icon actions. Keeps the venue name
-   readable instead of squeezing it into a one-word-per-line column.
-   NOTE: must come AFTER the base .loc-row-head/.loc-title/.loc-actions rules —
-   scoped rules share specificity, so source order decides. */
-@media (max-width: 600px) {
-  .loc-row-head { flex-wrap: wrap; gap: 8px; padding: 12px 12px; }
-  .loc-title { flex: 1 1 calc(100% - 96px); min-width: 0; flex-wrap: wrap; row-gap: 4px; }
-  .loc-title .loc-name-btn { white-space: normal; text-align: left; line-height: 1.3; overflow-wrap: anywhere; }
-  .loc-actions { flex: 1 1 100%; flex-wrap: wrap; gap: 8px; }
-  .loc-actions .am { flex: 1 1 auto; }
-  .loc-actions .am .btn { width: 100%; justify-content: center; min-height: 40px; }
-  .loc-actions .btn-icon { min-width: 42px; min-height: 40px; justify-content: center; border: 1px solid var(--border); border-radius: 10px; }
-}
 .btn-sm.icon-only { padding: 7px 8px; }
 .btn-danger { background: #dc2626; color: #fff; border: 1px solid #dc2626; }
 .btn-danger:hover { background: #b91c1c; }
-.loc-body { border-top: 1px solid var(--border); }
-.listing-row { display:flex; align-items:flex-start; gap:10px; padding: 11px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-.listing-row:last-child { border-bottom: 0; }
-.dot { width: 4px; align-self: stretch; min-height: 30px; border-radius: 3px; }
-.listing-info { flex: 1; min-width: 0; text-align: left; }
-.listing-name-btn { font-weight: 600; font-size: 14px; color: var(--text); text-align: left; padding: 0; background: none; border: none; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.listing-name-btn:hover { color: var(--primary-ink); text-decoration: underline; }
 .muted { color: var(--text-muted); font-size: 12px; }
-.listing-actions { display: flex; gap: 4px; margin-left: auto; flex-shrink: 0; }
 .btn-icon { padding: 7px; border-radius: 6px; color: var(--text-muted); display: inline-flex; }
 .btn-icon:hover { background: var(--bg); color: var(--text); }
 .btn-icon.danger:hover { background: var(--danger-bg, #fee2e2); color: var(--error); }
-.empty-sub { padding: 18px; text-align: center; color: var(--text-muted); display:flex; flex-direction:column; align-items:center; gap:10px; }
-/* No own border — the last venue row's bottom border is the single divider, so
-   there's no double line above Membership Programs. Whitespace gives separation. */
-.programs-subhead { display: flex; align-items: center; gap: 7px; padding: 16px 16px 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; color: var(--text-muted); }
-.programs-subhead .count-sub { background: var(--bg); padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 500; color: var(--text); text-transform: none; letter-spacing: 0; }
-.program-row .program-dot { width: 22px; height: 22px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; background: var(--info-bg, #ecfeff); color: var(--info-ink, #0e7490); }
-/* Type pill in the flat (All Listings) view — distinguishes venues from memberships. */
-.flat-type-pill { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; vertical-align: middle; }
-.flat-type-pill.venue { background: var(--positive-bg, #ecfdf5); color: var(--positive-ink, #047857); }
-.flat-type-pill.academy { background: var(--info-bg, #ecfeff); color: var(--info-ink, #0e7490); }
 
 .editor-header { display:flex; align-items:center; gap:14px; margin-bottom: 18px; }
 .editor-header .page-title { font-size: 22px; font-weight: 700; }
@@ -4162,28 +4092,13 @@ input.ext-value-input { width: 96px; flex: 0 0 96px; text-align: center; }
 .sf-sort-sel { height: 34px; border: 1px solid var(--border); border-radius: 8px; padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--text); background: var(--surface, #ffffff); cursor: pointer; }
 .sf-sort-sel:focus { outline: none; border-color: var(--brand, #14b8a6); }
 @media (max-width: 700px) { .sf-sort-lbl { display: none; } }
-.layout-toggle { display: flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface, #ffffff); }
-.layout-btn { display: flex; align-items: center; gap: 6px; padding: 7px 12px; font-size: 13px; font-weight: 500; color: var(--text-muted); background: transparent; border: none; cursor: pointer; transition: background 0.12s, color 0.12s; white-space: nowrap; }
-.layout-btn:not(:last-child) { border-right: 1px solid var(--border); }
-.layout-btn.active { background: var(--primary); color: #fff; }
-.layout-btn:not(.active):hover { background: var(--bg); color: var(--text); }
 
 /* Category / type filter (mirrors the customer storefront) */
 .filter-toggle { display: inline-flex; align-items: center; gap: 6px; background: var(--surface, #ffffff); border: 1px solid var(--border); border-radius: 8px; padding: 7px 13px; font-size: 13.5px; font-weight: 600; color: var(--text); cursor: pointer; white-space: nowrap; }
 .filter-toggle:hover { border-color: var(--primary); color: var(--primary-ink); }
 .filter-toggle.on { border-color: var(--primary); color: var(--primary-ink); background: var(--primary-soft, #f0fdfa); }
 .filter-toggle-n { background: var(--primary); color: #fff; font-size: 11px; font-weight: 800; min-width: 18px; height: 18px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; padding: 0 5px; }
-/* Listings toolbar: compact search with the filter button at its right end,
-   and every filter inside the dropdown panel. */
-.lf-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.lf-search-wrap { position: relative; flex: 0 1 380px; min-width: 220px; }
-.lf-search { width: 100%; position: relative; }
-.lf-search input { padding-right: 40px; }
-.lf-filter-btn { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; padding: 5px 7px; border: none; background: transparent; color: var(--text-muted); border-radius: 7px; cursor: pointer; }
-.lf-filter-btn:hover { background: var(--bg); color: var(--text); }
-.lf-filter-btn.on { color: var(--primary-ink); }
 .lf-filter-n { background: var(--primary); color: #fff; font-size: 10px; font-weight: 800; min-width: 16px; height: 16px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; padding: 0 4px; }
-.lf-spacer { flex: 1 1 0; min-width: 0; }
 
 .lf-panel { width: 100%; margin: 10px 0 16px; background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; animation: lfSlide .15s ease; }
 @keyframes lfSlide { from { opacity: 0; transform: translateY(-6px); } }
@@ -4205,34 +4120,6 @@ input.ext-value-input { width: 96px; flex: 0 0 96px; text-align: center; }
 .lf-clear { background: none; border: none; color: var(--error); font-weight: 700; font-size: 13px; cursor: pointer; padding: 2px; }
 .lf-clear:hover { text-decoration: underline; }
 
-/* overflow:visible so chip dropdowns aren't clipped; header gets rounded top
-   corners to match the card (mobile re-enables overflow-x for the wide table). */
-.flat-list { background: var(--surface, #ffffff); border: 1px solid var(--border); border-radius: 12px; overflow: visible; }
-/* Two flexible columns (name + location) so width is shared and there's no huge
-   empty gap after the listing name. Cap column removed. */
-.flat-header { display: grid; grid-template-columns: 28px 18px minmax(160px, 1.6fr) minmax(130px, 1.1fr) 110px 104px 190px 92px; gap: 10px; align-items: center; padding: 10px 16px; background: var(--surface-hover, #f9fafb); border-bottom: 1px solid var(--border); border-radius: 11px 11px 0 0; font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
-.flat-row { display: grid; grid-template-columns: 28px 18px minmax(160px, 1.6fr) minmax(130px, 1.1fr) 110px 104px 190px 92px; gap: 10px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--border); transition: background 0.1s; }
-/* On phones the fixed columns can't fit — scroll horizontally instead of clipping. */
-@media (max-width: 768px) {
-  .flat-list { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  .flat-header, .flat-row { min-width: 820px; }
-}
-/* Flat view: a section (title + table) per entity type */
-.flat-section { margin-bottom: 22px; }
-.flat-section:last-child { margin-bottom: 0; }
-.catalog-tabs { display:flex; align-items:stretch; gap:6px; margin:0 0 20px; border-bottom:1px solid var(--border); }
-.catalog-tabs a { display:inline-flex; align-items:center; justify-content:center; gap:8px; padding:12px 14px; border-bottom:3px solid transparent; color:var(--text-muted); font-size:14px; font-weight:600; text-decoration:none; }
-.catalog-tabs a:hover { background:var(--bg); color:var(--text); }
-.catalog-tabs a[aria-current] { color:var(--primary-ink); border-color:var(--primary); }
-.catalog-count { border-radius:12px; background:var(--bg); padding:1px 7px; font-size:12px; font-variant-numeric:tabular-nums; }
-@media(max-width:600px) {
-  .catalog-tabs { gap:0; }
-  .catalog-tabs a { flex:1; gap:5px; padding:10px 4px; font-size:12px; text-align:center; }
-  .catalog-tabs svg { display:none; }
-}
-.flat-empty { padding: 26px; text-align: center; color: var(--text-muted); font-size: 13px; }
-.flat-th-sort { cursor:pointer; display:flex; align-items:center; gap:4px; user-select:none; }
-.flat-th-sort:hover { color:var(--text); }
 /* Slot preview hint */
 .slot-preview { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:12px; margin-bottom:4px; font-size:12.5px; color:var(--text-muted); }
 .slot-preview svg { color:var(--primary-ink); flex-shrink:0; }
@@ -4271,8 +4158,6 @@ input.ext-value-input { width: 96px; flex: 0 0 96px; text-align: center; }
 .start-control-title strong { font-size:14px; }
 .start-control > .ft-preview { margin:0; padding:16px; }
 .start-control > .link-btn { align-self:flex-start; margin:0 16px 16px; }
-.listing-recommendation { display:flex; margin-top:8px; }
-.listing-recommendation:empty { display:none; }
 .start-control > .ext-block-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .start-control p { margin: 3px 0 0; }
 /* Fixed start-times: hour & minute pickers + live preview */
@@ -4343,18 +4228,6 @@ input.ext-value-input { width: 96px; flex: 0 0 96px; text-align: center; }
 .export-choice-btn svg { color:var(--primary-ink);flex-shrink:0; }
 .export-choice-btn strong { font-size:13.5px;color:var(--text); }
 .export-choice-btn span { font-size:12px;color:var(--text-muted); }
-.flat-row:last-child { border-bottom: 0; }
-.flat-row:hover { background: var(--surface-hover, #fafafa); }
-.flat-color-dot { width: 4px; height: 24px; border-radius: 3px; flex-shrink: 0; justify-self: center; }
-.flat-name { min-width: 0; overflow: hidden; }
-.flat-loc { font-size: 13px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.flat-sport, .flat-price, .flat-cap { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
-.flat-actions { display: flex; gap: 2px; justify-content: flex-end; }
-.flat-row.drag-over { background: var(--primary-soft, #f0fdfa); outline: 2px solid var(--primary); outline-offset: -2px; }
-.flat-row.dragging { opacity: 0.45; }
-.flat-row.is-hidden { opacity: 0.45; background: var(--surface-hover, #f9fafb); }
-.flat-row.is-hidden .listing-name-btn { color: var(--muted); text-decoration: line-through; }
-.flat-grip { margin: 0; }
 
 .drag-handle { cursor: grab; color: var(--text-muted); display: inline-flex; align-items: center; padding: 2px 4px; border-radius: 4px; flex-shrink: 0; touch-action: none; /* touch drags reorder (touchReorder.js) instead of scrolling */ }
 .drag-handle:hover { color: var(--text); background: var(--bg); }
@@ -4363,7 +4236,6 @@ input.ext-value-input { width: 96px; flex: 0 0 96px; text-align: center; }
   /* Finger-sized grip for the touch reorder path. */
   .drag-handle { padding: 8px 6px; }
 }
-.listing-drag { margin-right: 4px; }
 .loc-group.drag-over { border-color: var(--primary); box-shadow: 0 0 0 2px #d1fae5; }
 .loc-group.dragging { opacity: 0.5; }
 .listing-row.drag-over { background: var(--primary-soft, #f0fdfa); }
@@ -4383,7 +4255,6 @@ input.ext-value-input { width: 96px; flex: 0 0 96px; text-align: center; }
 .notice-review strong { color: var(--info-ink, #1d4ed8); }
 .notice-pending { font-style: italic; color: var(--text-muted, #6b7280); }
 
-.listing-pause-block { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; max-width: 300px; }
 .listing-eligibility-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--warning-ink, #b45309); background: var(--warning-bg, #fef3c7); border: 1px solid var(--warning-border, #fde68a); border-radius: 5px; padding: 2px 7px; flex-shrink: 0; white-space: nowrap; width: fit-content; }
 .listing-eligibility-badge.badge-review { color: var(--info-ink, #1d4ed8); background: var(--info-bg, #eff6ff); border-color: var(--info-border, #bfdbfe); }
 .listing-admin-note { font-size: 12px; color: var(--warning-ink, #92400e); background: var(--warning-bg, #fffbeb); border: 1px solid var(--warning-border, #fde68a); border-radius: 6px; padding: 5px 8px; line-height: 1.4; }
@@ -4395,10 +4266,6 @@ input.ext-value-input { width: 96px; flex: 0 0 96px; text-align: center; }
 
 .pause-info { display: flex; gap: 10px; align-items: flex-start; padding: 12px; background: var(--warning-bg, #fff7ed); border: 1px solid var(--warning-border, #fed7aa); border-radius: 8px; font-size: 13px; color: var(--warning-ink, #9a3412); line-height: 1.5; }
 .pause-info strong { color: var(--warning-ink, #7c2d12); }
-.loc-group.is-hidden { opacity: 0.5; background: var(--surface-hover, #f9fafb); border-style: dashed; }
-.loc-group.is-hidden .loc-name-btn { color: var(--muted); text-decoration: line-through; }
-.listing-row.is-hidden { opacity: 0.45; background: var(--surface-hover, #f9fafb); }
-.listing-row.is-hidden .listing-name-btn { color: var(--muted); text-decoration: line-through; }
 
 .acct-icon-sm { width: 36px; height: 36px; border-radius: 8px; background: linear-gradient(135deg, var(--primary-soft, #ccfbf1), #99f6e4); color: var(--primary-ink); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .acct-modal-icon { width: 52px; height: 52px; border-radius: 12px; background: linear-gradient(135deg, var(--primary-soft, #ccfbf1), #99f6e4); color: var(--primary-ink); display: flex; align-items: center; justify-content: center; margin: 0 0 14px; }
@@ -4406,10 +4273,6 @@ input.ext-value-input { width: 96px; flex: 0 0 96px; text-align: center; }
 /* ── Narrow-phone fixes (≤600px; verified against 360/344px) — mobile only,
    desktop layout untouched. ─────────────────────────────────────────────── */
 @media (max-width: 600px) {
-  /* Placement dropdown: chips can sit anywhere along the row and .loc-group is
-     overflow:visible by design, so a left-anchored 230px menu can poke past the
-     right viewport edge. Right-anchor it and clamp to the viewport. */
-  .placement-menu { left: auto; right: 0; width: min(230px, calc(100vw - 48px)); }
 
   /* iOS auto-zooms focused fields under 16px. These set an explicit 13px in
      scoped styles, which beats the global phone `input, select { 16px }` rule. */
@@ -4444,25 +4307,6 @@ input.ext-value-input { width: 96px; flex: 0 0 96px; text-align: center; }
      bottom-sheet rule; force full width so sheets span the phone screen. */
   .modal { max-width: 100% !important; }
 
-  /* ── FLAGSHIP FIX: listing / program row ────────────────────────────────
-     One horizontal flex was cramming grip + colour bar + name + BOTH placement
-     chips (Bookboll / Your site) + edit/delete onto a single 360px line, which
-     starved the name down to "Tenn…". Restructure into two lines WITHOUT hiding
-     anything: line 1 = name (+meta) with edit/delete on the right; line 2 = the
-     placement chips, full width, side-by-side. Status stays just as visible and
-     the name is finally readable. */
-  .listing-row { display: grid; grid-template-columns: 16px 4px minmax(0, 1fr); align-items: start; gap: 10px 8px; padding: 16px 14px; }
-  .listing-info { min-width: 0; grid-column: 3; order: 0; }
-  .listing-name-btn { white-space: normal; overflow: visible; overflow-wrap: anywhere; line-height: 1.25; }
-  .listing-actions { grid-column: 3; grid-row: 3; order: 0; margin-left: 0; }
-  .listing-actions .btn-icon { min-width: 38px; min-height: 38px; justify-content: center; align-items: center; border: 1px solid var(--border); border-radius: 8px; }
-  .listing-pause-block {
-    grid-column: 3; grid-row: 2; order: 0; max-width: 100%; padding-left: 0;
-  }
-  .placement-chips { flex-direction: row; flex-wrap: wrap; gap: 6px; width: 100%; }
-  /* a hair more tap area on the chip buttons + open-link at finger size */
-  .chan { padding: 5px 9px; font-size: 12px; }
-  .chan-open { padding: 5px; }
 }
 
 .lf-note { flex-basis: 100%; font-size: 11.5px; color: var(--text-light, #94a3b8); margin-top: 4px; }
@@ -4480,17 +4324,6 @@ input.ext-value-input { width: 96px; flex: 0 0 96px; text-align: center; }
   .dp-title .dp-rec { display: none; }
 }
 
-.listing-pause-block .placement-chips, .flat-status .placement-chips { gap:6px; }
-.listing-pause-block .chan, .flat-status .chan { display:flex; gap:7px; min-height:34px; border-radius:7px; padding:6px 9px; font-size:12px; width:100%; }
-.listing-pause-block .chan-wrap, .flat-status .chan-wrap { display:flex; align-items:center; gap:4px; }
-.listing-pause-block .chan-name, .flat-status .chan-name { flex:1; text-align:start; }
-.listing-pause-block .chan-suffix, .flat-status .chan-suffix { font-size:11px; font-weight:700; opacity:1; }
-.listing-pause-block .chan-live, .flat-status .chan-live { background:var(--positive-bg); color:var(--positive-ink); border-color:color-mix(in srgb,var(--positive-ink) 25%,var(--border)); }
-.listing-pause-block .chan-off, .flat-status .chan-off { background:var(--bg); color:var(--text-muted); }
-.listing-pause-block .chan-pending, .flat-status .chan-pending { background:var(--warning-bg); color:var(--warning-ink); }
-.listing-pause-block .chan-action, .flat-status .chan-action { background:var(--danger-bg); color:var(--danger-ink); }
-.listing-pause-block .vis-badge, .flat-status .vis-badge { display:inline-flex; align-items:center; gap:5px; background:transparent; color:var(--text-muted); font-weight:500; font-size:11px; padding:0 0 5px; }
-@media(max-width:600px) { .listing-pause-block .chan,.flat-status .chan { min-height:44px; } .listing-pause-block .chan-open,.flat-status .chan-open { min-width:44px; min-height:44px; } }
 
 /* ── Remaining-spaces control ────────────────────────────────────────────────
  * A checkbox cannot answer the only question a venue has here: what will my

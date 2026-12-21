@@ -29,10 +29,10 @@ const props = defineProps({
   totalPages: { type: Number, required: true },
   total: { type: Number, required: true },
   visiblePages: { type: Array, required: true },
+  perPageOpts: { type: Array, default: () => PER_PAGE_OPTS },
 })
 defineEmits(['update:perPage', 'goTo'])
 
-const perPageOpts = PER_PAGE_OPTS
 const rangeStart = computed(() => props.total === 0 ? 0 : (props.page - 1) * props.perPage + 1)
 const rangeEnd = computed(() => Math.min(props.page * props.perPage, props.total))
 </script>
