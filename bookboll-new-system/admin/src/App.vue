@@ -16,7 +16,7 @@ import PublishNag from './components/PublishNag.vue'
 import SetupCoach from './components/SetupCoach.vue'
 import AppDownloadCard from './components/AppDownloadCard.vue'
 import { appPromptContext, insideInstalledApp } from './lib/mobileApps.js'
-import { adminTheme, toggleAdminTheme } from './lib/adminTheme.js'
+import { adminTheme, toggleAdminTheme, setSetupMode } from './lib/adminTheme.js'
 import { authUser, signOut, needsAccountChoice } from './lib/auth.js'
 import AccountPicker from './pages/AccountPicker.vue'
 import PolicyAgreement from '../../shared/PolicyAgreement.vue'
@@ -81,7 +81,9 @@ const area = computed(() => route.meta?.area || 'customer')
 
 // Apply the dashboard palette only while its shell is active.
 watch([area, () => route.path], ([a, path]) => {
-  if (typeof document !== 'undefined') document.documentElement.classList.toggle('adm-shell', a === 'admin' || path === '/get-started')
+  if (typeof document === 'undefined') return
+  setSetupMode(path === '/get-started' || path === '/setup')
+  document.documentElement.classList.toggle('adm-shell', a === 'admin' || path === '/get-started')
 }, { immediate: true })
 
 // Admin + auth areas are private — keep them out of search. On the public storefront this

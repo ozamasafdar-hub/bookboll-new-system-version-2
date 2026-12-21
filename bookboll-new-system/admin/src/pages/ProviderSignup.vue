@@ -1,6 +1,8 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowLeft, ArrowRight, Building2, Check, Dumbbell, Eye, EyeOff, GraduationCap, LoaderCircle, Pencil, Store, Users, Volleyball } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, Building2, Check, Globe, Dumbbell, Eye, EyeOff, GraduationCap, LoaderCircle, Pencil, Store, Users, Volleyball } from 'lucide-vue-next'
+import SetupCourt from '../components/SetupCourt.vue'
+import SetupThemeToggle from '../components/SetupThemeToggle.vue'
 import BrandMark from '../components/BrandMark.vue'
 import BusinessPhoneInput from '../components/BusinessPhoneInput.vue'
 import { BUSINESS_TYPES } from '../lib/businessTypes.js'
@@ -130,23 +132,27 @@ async function submit() {
 
 <template>
   <main class="ps-page">
-    <section class="ps-sheet">
-      <header class="ps-top">
+    <header class="ps-top">
         <a class="ps-mark" :href="businessHomeUrl()"><span :style="adminLogoSquareStyle"><img v-if="adminBrand.logo" :src="adminBrand.logo" alt=""/><BrandMark v-else/></span>Bookboll <small>for Business</small></a>
+        <SetupThemeToggle />
         <router-link class="ps-link" :to="authUser ? '/admin' : '/login'">{{ authUser ? 'Dashboard' : 'Sign in' }}</router-link>
-      </header>
-      <h1 ref="heading" tabindex="-1">{{ registered ? 'Account created' : panel==='business' ? 'Business details' : 'Create your account' }}</h1>
+    </header>
+    <section class="ps-sheet" :class="{ 'ps-account': panel==='account' }">
+      <div class="ps-heading">
+        <h1 ref="heading" tabindex="-1">{{ registered ? 'Account created' : panel==='business' ? 'Your business' : 'Create your account' }}</h1>
+        <SetupCourt v-if="panel==='business'" />
+      </div>
       <router-link v-if="registered" class="ps-primary" to="/login?setup=1">Continue setup <ArrowRight :size="18"/></router-link>
       <form v-else ref="formElement" novalidate class="ps-form" @submit.prevent="submit">
         <fieldset :disabled="busy" class="ps-fields" v-if="panel==='business'" key="business">
-          <div class="ps-field">
+          <div class="ps-field ps-company">
             <label for="signup-business">Business name</label>
-            <input id="signup-business" v-model="businessName" required maxlength="150" placeholder="City Padel Club" autocomplete="organization" :aria-invalid="invalid('businessName')" aria-describedby="business-error"/>
+            <div class="ps-with-icon"><Building2 :size="18" aria-hidden="true"/><input id="signup-business" v-model="businessName" required maxlength="150" placeholder="City Padel Club" autocomplete="organization" :aria-invalid="invalid('businessName')" aria-describedby="business-error"/></div>
             <small v-if="invalid('businessName')" class="ps-error" id="business-error">{{ issues.businessName }}</small>
           </div>
           <div class="ps-field">
             <label for="signup-username">Website address</label>
-            <div class="ps-slug"><input id="signup-username" :value="username" @input="editAddress" required maxlength="30" placeholder="city-padel-club" autocomplete="off" autocapitalize="none" spellcheck="false" :aria-invalid="invalid('username') || status==='taken'" aria-describedby="address-info"/><span>.bookboll.com</span></div>
+            <div class="ps-slug ps-with-icon"><Globe :size="18" aria-hidden="true"/><input id="signup-username" :value="username" @input="editAddress" required maxlength="30" placeholder="city-padel-club" autocomplete="off" autocapitalize="none" spellcheck="false" :aria-invalid="invalid('username') || status==='taken'" aria-describedby="address-info"/><span>.bookboll.com</span></div>
             <div id="address-info" aria-live="polite" class="ps-caption">
               <small v-if="invalid('username') || status==='taken'" class="ps-error">{{ issues.username }}</small>
               <small v-else>This address is permanent.</small>
@@ -159,11 +165,13 @@ async function submit() {
             <div class="ps-options">
               <label v-for="type in types" :key="type.key" :class="'ps-'+type.key">
                 <input type="checkbox" v-model="businessTypes" :value="type.key" :aria-invalid="invalid('businessTypes')" aria-describedby="types-error"/>
-                <component :is="businessTypes.includes(type.key) ? Check : type.icon" :size="17" aria-hidden="true"/>{{ type.label }}
+                <span class="ps-type-icon"><component :is="type.icon" :size="21" aria-hidden="true"/></span>{{ type.label }}
+                <Check class="ps-picked" v-if="businessTypes.includes(type.key)" :size="14" aria-hidden="true"/>
               </label>
             </div>
             <small v-if="invalid('businessTypes')" id="types-error" class="ps-error">{{ issues.businessTypes }}</small>
           </fieldset>
+          <div class="ps-contact">
           <div class="ps-field">
             <label for="signup-country">Country <small>Optional</small></label>
             <select id="signup-country" v-model="countryId" autocomplete="country-name">
@@ -176,6 +184,7 @@ async function submit() {
             <label for="signup-business-phone">Business phone</label>
             <BusinessPhoneInput v-model="businessPhone" input-id="signup-business-phone" :default-iso="phoneCountryIso" :invalid="invalid('businessPhone')" described-by="phone-error"/>
             <small v-if="invalid('businessPhone')" class="ps-error" id="phone-error">{{ issues.businessPhone }}</small>
+          </div>
           </div>
         </fieldset>
         <template v-else>

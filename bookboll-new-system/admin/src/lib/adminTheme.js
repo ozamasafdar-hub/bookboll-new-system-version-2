@@ -6,7 +6,7 @@
 // shared rule: timeDefaultTheme in customerSession.js). Only an EXPLICIT toggle
 // is persisted — the computed default is never written, so an untouched theme
 // keeps adapting day to day while a stored choice always wins.
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { timeDefaultTheme } from './customerSession.js'
 
 const KEY = 'bb_admin_theme'
@@ -15,7 +15,32 @@ function readStored() {
   try { return localStorage.getItem(KEY) } catch { return null }
 }
 
-export const adminTheme = ref(readStored() || timeDefaultTheme())
+const dashboardTheme = ref(readStored() || timeDefaultTheme())
+
+// Signup runs on the dashboard origin. Keep its appearance independent
+// of a staff account's preference and continue the choice across registration.
+const setupKey = 'bb_setup_theme'
+const inSetup = ref(false)
+export const setupTheme = ref('light')
+export const adminTheme = computed(() => inSetup.value ? setupTheme.value : dashboardTheme.value)
+
+export function setSetupMode(active) {
+  if (inSetup.value === active) return
+  inSetup.value = active
+  setupTheme.value = 'light'
+  try {
+    if (!active) sessionStorage.removeItem(setupKey)
+    else if (sessionStorage.getItem(setupKey) === 'dark') setupTheme.value = 'dark'
+  } catch { /* Private browsing may disable session storage. */ }
+  document.documentElement.classList.toggle('provider-setup',active)
+  applyAdminTheme()
+}
+
+export function toggleSetupTheme() {
+  setupTheme.value = setupTheme.value === 'dark' ? 'light' : 'dark'
+  try { sessionStorage.setItem(setupKey,setupTheme.value) } catch { /* Optional */ }
+  applyAdminTheme()
+}
 
 export function applyAdminTheme() {
   if (typeof document !== 'undefined') {
@@ -24,8 +49,8 @@ export function applyAdminTheme() {
 }
 
 export function toggleAdminTheme() {
-  adminTheme.value = adminTheme.value === 'dark' ? 'light' : 'dark'
-  try { localStorage.setItem(KEY, adminTheme.value) } catch { /* ignore */ }
+  dashboardTheme.value = dashboardTheme.value === 'dark' ? 'light' : 'dark'
+  try { localStorage.setItem(KEY, dashboardTheme.value) } catch { /* ignore */ }
   applyAdminTheme()
 }
 

@@ -7,6 +7,8 @@ import { firstError } from '../lib/venues.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { notifySetupChanged } from '../lib/overview.js'
 import { setupState, rememberSetup, completeSetup, setupAvailability, setupListings, venueForSetup } from '../lib/providerSetup.js'
+import SetupThemeToggle from '../components/SetupThemeToggle.vue'
+import SetupCourt from '../components/SetupCourt.vue'
 import LocationModal from '../components/LocationModal.vue'
 import '../styles/providerSetup.css'
 
@@ -115,15 +117,16 @@ function finish() {
     :countries="catalogue.countries" :cities="catalogue.cities" @venue-created="venueAdded" @close="returnToListings"
     @saved="(draft,row)=>listingSaved(row,draft)" />
   <div v-else class="ps-page" :inert="openVenue">
-    <section class="ps-sheet" :aria-busy="loading">
-      <header class="ps-top">
+    <header class="ps-top">
         <div class="ps-owner"><Store :size="19"/>{{ account.business_name }}</div>
+        <SetupThemeToggle />
         <router-link class="ps-link" to="/admin" aria-label="Finish later">Finish later <X :size="16"/></router-link>
-      </header>
+    </header>
+    <section class="ps-sheet" :aria-busy="loading">
       <p v-if="loading" class="ps-wait" role="status">Loading your venues…</p>
       <div v-else-if="error" class="ps-wait"><p class="ps-error" role="alert">{{ error }}</p><button type="button" class="ps-link" @click="refresh">Try again</button></div>
       <template v-else>
-        <h1 ref="heading" tabindex="-1">{{ !venues.length ? 'Add a venue' : hasListing ? 'Your listings' : 'Add a listing' }}</h1>
+        <div class="ps-heading"><h1 ref="heading" tabindex="-1">{{ !venues.length ? 'Add a venue' : hasListing ? 'Your listings' : 'Add a listing' }}</h1><SetupCourt /></div>
         <div v-if="saved" class="ps-ok ps-saved" role="status"><CircleCheck :size="16"/>{{ saved }}</div>
         <button v-if="!venues.length" type="button" class="ps-primary" @click="openVenue=true"><MapPin :size="18"/> Add venue</button>
         <div v-else class="ps-form">

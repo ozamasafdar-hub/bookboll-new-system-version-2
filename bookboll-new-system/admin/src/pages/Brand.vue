@@ -22,6 +22,7 @@ import { SUPPORTED_LOCALES } from '../lib/i18n.js'
 import { fetchSettings, updateSettings } from '../lib/settings.js'
 import MultiSelect from '../components/MultiSelect.vue'
 import BrandMark from '../components/BrandMark.vue'
+import SetupThemeToggle from '../components/SetupThemeToggle.vue'
 import { adminBrand, DEFAULT_ADMIN_PRIMARY, saveAdminBrand } from '../lib/adminBrand.js'
 import {
   Menu, Globe2, Upload, Image as ImageIcon, Copy, ExternalLink, Check, X,
@@ -608,11 +609,12 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
 <template>
   <div class="page website-page" :class="{ 'se-guided': guided }">
     <header v-if="guided" class="se-setup-header">
-      <button type="button" class="se-back" :disabled="setupBusy" @click="backToListings">
-        <ArrowLeft :size="17" aria-hidden="true" /> Back to listings
+      <button type="button" class="se-back" aria-label="Back to listings" :disabled="setupBusy" @click="backToListings">
+        <ArrowLeft :size="17" aria-hidden="true" /><span>Back<span class="se-back-detail"> to listings</span></span>
       </button>
       <h1>Your website</h1>
       <span role="status">{{ saving ? 'Saving…' : dirty ? 'Unsaved changes' : '' }}</span>
+      <SetupThemeToggle />
       <button type="button" class="wl-btn wl-btn-primary" :disabled="!setupReady" @click="finishSetup">
         <Check :size="17" aria-hidden="true" /> Finish setup
       </button>
@@ -1282,32 +1284,108 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
 .se-header { padding-inline-start: 28px; }
 @media(max-width:900px) { .se-nav-toggle { display: grid; place-items: center; } }
 
-/* The setup route hosts the same editor outside the dashboard navigation. */
+/* The setup route inherits the onboarding palette. The customer's colour
+   swatches, theme thumbnails and iframe keep their own independent colours. */
 #app .website-page.se-guided {
+  --surface:inherit; --text:inherit; --text-muted:inherit; --text-secondary:inherit;
+  --bg:inherit; --border:inherit;
+  --setup-canvas:color-mix(in srgb,var(--bg) 68%,var(--primary-soft));
+  --setup-shadow:0 12px 36px #243d6417,0 2px 5px #243d640a;
+  background:var(--setup-canvas); color:var(--text);
   display:flex; flex-direction:column; width:100%; max-width:none; min-width:0;
   height:100dvh; margin:0; padding:0;
+}
+html.adm-dark #app .website-page.se-guided {
+  --setup-canvas:var(--bg);
+  --setup-shadow:0 12px 36px #0003;
 }
 .se-setup-header {
   display:flex; align-items:center; justify-content:space-between; gap:18px; flex:none;
   background:var(--surface); color:var(--text); padding:14px 24px; border-bottom:1px solid var(--border);
 }
 .se-setup-header h1 { margin:0; font-size:20px; line-height:1.4; padding-inline-start:18px; border-inline-start:1px solid var(--border); }
-.se-setup-header > span { margin-inline-start:auto; font-size:12px; color:var(--text-secondary); }
+.se-setup-header > [role=status] { margin-inline-start:auto; font-size:12px; color:var(--text-secondary); }
 .se-back {
   display:inline-flex; gap:8px; align-items:center; border:0; background:none; padding:0;
-  color:#1e51c1; min-height:44px; cursor:pointer; font:inherit; font-size:14px; font-weight:600;
+  color:var(--primary-ink); min-height:44px; cursor:pointer; font:inherit; font-size:14px; font-weight:600;
 }
 .se-back:hover { text-decoration:underline; }
 .se-back:dir(rtl) svg { transform:rotate(180deg); }
+.se-setup-header .wl-btn-primary { min-height:44px; border-radius:24px; padding-inline:20px; background:#245de5; border-color:transparent; }
+.se-setup-header .wl-btn-primary:hover:not(:disabled) { background:#184ccb; }
 .se-setup-actions { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
 .se-setup-actions .wl-btn { flex:1 0 auto; justify-content:center; margin:0; font-size:12px; padding:0 10px; }
+.se-guided .se-panel { min-width:0; border-color:var(--border); background:var(--bg); }
+.se-guided .se-panel-scroll { scrollbar-color:var(--border-strong) transparent; scroll-padding-block:12px; }
+.se-guided .se-tabs,.se-guided .se-preview-toolbar {
+  background:var(--surface); color:var(--text); border-color:var(--border); padding-block:10px;
+}
+.se-guided .se-tabs button,.se-guided .se-device-switch button { color:var(--text-secondary); }
+.se-guided .se-tabs button:hover,.se-guided .se-device-switch button:hover { background:var(--surface-hover); }
+.se-guided .se-tabs button.active,.se-guided .se-device-switch button.active,.se-guided .wl-btn-blue {
+  background:var(--primary-soft); color:var(--primary-ink); border-color:var(--primary-border);
+}
+.se-guided .se-panel .wl-card,.se-guided .se-theme,.se-guided .se-palettes button,
+.se-guided .se-image-upload span,.se-guided .se-address .wl-icon-btn,.se-guided .wl-btn-soft,
+.se-guided .se-device-switch,.se-guided .se-refresh {
+  color:var(--text); background:var(--surface); border-color:var(--border);
+}
+.se-guided .se-panel .wl-card { overflow-wrap:anywhere; box-shadow:0 1px 3px #243d6405; }
+.se-guided .se-panel :is(h2,h3),.se-guided .se-colour-input input:not([type=color]) { color:var(--text); background:transparent; }
+.se-guided .se-panel p,.se-guided .se-panel small,.se-guided .se-loading { color:var(--text-secondary); }
+.se-guided .se-panel .wl-warn { color:var(--warning-ink); }
+.se-guided .se-panel .se-error { color:var(--danger-ink)!important; }
+.se-guided :is(.se-card-heading,.se-card-part,.se-branding-row,.se-section,.se-section-actions,.se-colour-input) { border-color:var(--border); }
+.se-guided :is(.se-address,.se-count,.se-status,.se-section-icon,.se-colour-note,.se-section.hidden,.se-image-upload) {
+  color:var(--text-secondary); background:var(--bg-subtle); border-color:var(--border);
+}
+.se-guided .se-status.live { color:var(--positive-ink); background:var(--positive-bg); }
+.se-guided .se-icon { color:var(--primary-ink); background:var(--primary-soft); }
+.se-guided .se-icon.violet { color:var(--purple-ink); background:var(--purple-bg); }
+.se-guided .se-icon.rose { color:var(--danger-ink); background:var(--danger-bg); }
+.se-guided :is(.se-colour-note svg,.se-text-btn,.se-theme-name svg) { color:var(--primary-ink); }
+.se-guided .se-switch[aria-checked=true] { background:#245de5; }
+.se-guided .se-switch { flex:none; }
+.se-guided .se-theme-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.se-guided .se-theme { min-width:0; }
+.se-guided .se-theme-name { width:100%; align-items:center; }
+.se-guided .se-theme.selected,.se-guided .se-palettes button[aria-pressed=true] {
+  border-color:var(--primary-ink); box-shadow:0 0 0 1px var(--primary-ink); background:var(--primary-soft);
+}
+.se-guided :is(.se-theme,.se-image-upload,.se-palettes button,.wl-icon-btn,.wl-btn-soft,.wl-btn-blue,.se-refresh):hover:not(:disabled) {
+  border-color:var(--primary-ink); color:var(--primary-ink);
+}
+.se-guided .se-preview { background:var(--setup-canvas); }
+.se-guided .se-preview-label { margin:0; margin-inline-end:auto; }
+.se-guided .se-preview-label i { background:var(--positive-ink); }
+.se-guided .se-preview-stage { background-image:radial-gradient(var(--border) .8px, transparent .8px); }
+.se-guided .se-frame-wrap { box-shadow:var(--setup-shadow); }
+.se-guided .se-frame-wrap.mobile { box-shadow:0 0 0 5px var(--surface),0 0 0 6px var(--border),var(--setup-shadow); }
+.se-guided .se-preview-footer { color:var(--text-secondary); border-color:var(--border); font-size:11px; }
+.se-guided .se-section-actions { flex-wrap:wrap; }
+.se-guided .se-section-actions .wl-icon-btn { width:32px; height:36px; }
+.se-guided .se-section-actions .wl-btn { height:36px; }
+.se-guided :is(button,a,input,textarea):focus-visible { outline:2px solid var(--primary-ink); outline-offset:2px; }
 @media(max-width:760px) {
   #app .website-page.se-guided { height:auto; min-height:100dvh; }
   .se-setup-header { position:sticky; top:0; z-index:5; gap:8px; padding:10px 14px; }
-  .se-setup-header h1,.se-setup-header > span { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); }
+  .se-setup-header h1,.se-setup-header > [role=status] { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); }
   .se-setup-header .wl-btn,.se-back { font-size:13px; gap:6px; }
   .se-setup-header .wl-btn { padding-inline:12px; }
+  .se-back { margin-inline-end:auto; }
   .se-guided .se-tabs { top:65px; }
+  .se-guided .se-panel-scroll { overscroll-behavior-y:auto; }
+  .se-guided .se-panel-scroll :is(button,a,input,textarea) { scroll-margin-block:6px; }
+  .se-guided .se-preview-toolbar { min-height:64px; padding-inline:12px; gap:6px; }
+  .se-guided .se-setup-actions .wl-btn { min-height:44px; height:auto; padding-block:8px; }
+}
+@media(max-width:390px) {
+  .se-back-detail { display:none; }
+  .se-guided .se-tabs { padding-inline:5px; }
+  .se-guided .se-tabs button { overflow-wrap:anywhere; }
+  .se-guided .se-panel .se-theme { padding:6px; }
+  .se-guided .se-palettes { grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
+  .se-guided .se-image-fields { grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:8px; }
 }
 @media(max-width:360px) {
   .se-setup-header { padding-inline:10px; }

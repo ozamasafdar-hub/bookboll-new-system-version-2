@@ -24,6 +24,7 @@ import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import {
   fetchVenueDashboard, createVenue, updateVenue, applyVenueHoursToListings, resolveMapsLink, firstError,
 } from '../lib/venues.js'
+import SetupThemeToggle from './SetupThemeToggle.vue'
 import { apiFetch } from '../lib/api.js'
 import { fetchGeographyCountries, fetchGeographyCities } from '../lib/geography.js'
 import { useCurrentUser } from '../lib/currentUser.js'
@@ -827,6 +828,7 @@ async function applyScheduleToSelected() {
           <div id="venue-editor-title" class="bb-drawer-title">{{ editingExisting ? 'Edit venue' : 'Add a venue' }}</div>
           <div v-if="!guided" class="bb-drawer-subtitle">Set up your venue, then add the listings customers can book.</div>
         </div>
+        <SetupThemeToggle v-if="guided" />
         <button class="bb-drawer-close" aria-label="Close venue editor" :disabled="saving" @click="close"><X :size="18" /></button>
       </div>
 

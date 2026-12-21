@@ -15,6 +15,7 @@ import { calendarDateLabel, chronologicalSessions, datedFormats, finalInstalment
 import MembershipCoachesEditor from './MembershipCoachesEditor.vue'
 import MembershipCoachProfiles from '../../../shared/MembershipCoachProfiles.vue'
 import { useListingPaymentPermission } from '../lib/listingPaymentPermission.js'
+import SetupThemeToggle from './SetupThemeToggle.vue'
 import { setupAvailability } from '../lib/providerSetup.js'
 import { membershipFeeRows, membershipFeePayload } from '../lib/membershipFees.js'
 import { createProgram, updateProgram, firstError } from '../lib/subscriptions.js'
@@ -397,7 +398,7 @@ async function save(draft) {
   <Teleport to="body">
     <div class="me-overlay" :class="{'ps-member':guided}" @click.self="!guided && close()">
       <section v-dialog="createVenueOpen ? false : close" class="me-dialog" role="dialog" aria-modal="true" aria-labelledby="membership-editor-title">
-        <header class="me-title"><div><h2 id="membership-editor-title">{{ form.id ? 'Edit membership listing' : 'New membership listing' }}</h2><p v-if="venue">{{ venue.name }}</p></div><button class="btn btn-secondary btn-icon" type="button" aria-label="Close editor" @click="close"><X :size="17"/></button></header>
+        <header class="me-title"><div><h2 id="membership-editor-title">{{ guided ? 'Membership' : form.id ? 'Edit membership listing' : 'New membership listing' }}</h2><p v-if="venue">{{ venue.name }}</p></div><SetupThemeToggle v-if="guided" /><button class="btn btn-secondary btn-icon" type="button" aria-label="Close editor" @click="close"><X :size="17"/></button></header>
         <div class="me-shell">
           <nav v-if="!guided" ref="progress" aria-label="Membership setup steps" class="me-steps">
             <button v-for="(item,index) in steps" :key="item.id" type="button" :aria-current="active===index ? 'step' : undefined" :class="{current:active===index}" @click="go(index)">

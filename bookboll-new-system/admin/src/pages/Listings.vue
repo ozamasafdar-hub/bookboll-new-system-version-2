@@ -41,6 +41,7 @@ import ListingLastMinuteOffer from '../components/ListingLastMinuteOffer.vue'
 import ListingComebackOffer from '../components/ListingComebackOffer.vue'
 import BusinessFeeManagement from '../components/BusinessFeeManagement.vue'
 import { depositError, listingPaymentPayload, listingPaymentSettings, paymentExample } from '../lib/listingPayments.js'
+import SetupThemeToggle from '../components/SetupThemeToggle.vue'
 import { setupAvailability } from '../lib/providerSetup.js'
 import { LISTING_STEPS, listingStepFor, listingStepIssue } from '../lib/creationFlow.js'
 import { adminBrandVars } from '../lib/adminBrand.js'
@@ -2680,6 +2681,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
           <div id="listing-editor-title" class="bb-drawer-title">{{ editingExisting ? 'Edit listing' : 'Create a listing' }}</div>
           <div class="bb-drawer-subtitle">{{ editingExisting ? form.name : 'A listing is the service, activity or space a customer books.' }}</div>
         </div>
+        <SetupThemeToggle v-if="guided" />
         <button class="bb-drawer-close" aria-label="Close listing editor" :disabled="listingSaving" @click="requestExitEditor"><X :size="18" /></button>
       </div>
       <div class="cf-workspace" :inert="listingSaving">
