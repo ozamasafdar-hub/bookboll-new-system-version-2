@@ -40,7 +40,7 @@ async function handleLogin() {
   loading.value = true; localErr.value = ''
   const ok = await signIn(email.value.trim(), password.value)
   loading.value = false
-  if (ok) { router.replace('/admin') }
+  if (ok) { router.replace(route.query.setup === '1' ? '/setup' : '/admin') }
   else { localErr.value = authError.value || 'Invalid email or password.' }
 }
 

@@ -15,11 +15,12 @@ import { calendarDateLabel, chronologicalSessions, datedFormats, finalInstalment
 import MembershipCoachesEditor from './MembershipCoachesEditor.vue'
 import MembershipCoachProfiles from '../../../shared/MembershipCoachProfiles.vue'
 import { useListingPaymentPermission } from '../lib/listingPaymentPermission.js'
+import { setupAvailability } from '../lib/providerSetup.js'
 import { membershipFeeRows, membershipFeePayload } from '../lib/membershipFees.js'
 import { createProgram, updateProgram, firstError } from '../lib/subscriptions.js'
 import { ageGroups, audiences, captureMembershipTerms, changeMembershipFormat, currencyDigits, currentMembershipFormat, editMembership, isDatedCourse, membershipFormats, membershipPayload, percentagePrice, planIntervals, prepaidFormats, stepIssue, steps, venueCurrency, weekdays } from '../lib/membershipPlanEditor.js'
 
-const props = defineProps({ program: Object, venues: Array, cities: Array, countries: Array, canManageFees: Boolean })
+const props = defineProps({ guided:Boolean, program: Object, venues: Array, cities: Array, countries: Array, canManageFees: Boolean })
 const emit = defineEmits(['close','saved','venue-created'])
 const createVenueOpen = ref(false), addedVenues = ref([])
 const availableVenues = computed(() => [...props.venues, ...addedVenues.value.filter(v => !props.venues.some(existing => String(existing.id) === String(v.id)))])
@@ -336,6 +337,10 @@ function showIssue(message) {
   nextTick(()=>errorMessage.value?.focus())
 }
 function next() {
+  if (props.guided && !setupAvailability(venue.value,props.cities).membership) {
+    showIssue('Memberships are unavailable in this city. Choose another venue.')
+    return
+  }
   if (step.value.id === 'pricing' && invalidFee.value) { showIssue('Enter a fee from 0 to 100% with up to two decimal places.'); return }
   const issue=stepIssue(step.value.id,payload(false),currency.value)
   if (issue) { showIssue(issue); return }
@@ -384,23 +389,23 @@ async function save(draft) {
     }
     const result=form.value.id ? await updateProgram(form.value.id,body) : await createProgram(body)
     if (!result.success) throw Error(firstError(result))
-    emit('saved',draft)
+    emit('saved',draft,{...body, id:result.data?.program?.id || form.value.id})
   } catch(e) {error.value=e.message} finally {saving.value=false}
 }
 </script>
 <template>
   <Teleport to="body">
-    <div class="me-overlay" @click.self="close">
+    <div class="me-overlay" :class="{'ps-member':guided}" @click.self="!guided && close()">
       <section v-dialog="createVenueOpen ? false : close" class="me-dialog" role="dialog" aria-modal="true" aria-labelledby="membership-editor-title">
         <header class="me-title"><div><h2 id="membership-editor-title">{{ form.id ? 'Edit membership listing' : 'New membership listing' }}</h2><p v-if="venue">{{ venue.name }}</p></div><button class="btn btn-secondary btn-icon" type="button" aria-label="Close editor" @click="close"><X :size="17"/></button></header>
         <div class="me-shell">
-          <nav ref="progress" aria-label="Membership setup steps" class="me-steps">
+          <nav v-if="!guided" ref="progress" aria-label="Membership setup steps" class="me-steps">
             <button v-for="(item,index) in steps" :key="item.id" type="button" :aria-current="active===index ? 'step' : undefined" :class="{current:active===index}" @click="go(index)">
               <span class="me-number">{{ index+1 }}</span><span><b>{{ item.title }}</b><small>{{ item.hint }}</small></span>
             </button>
           </nav>
           <form id="membership-form" class="me-body" novalidate @submit.prevent="next">
-            <h3 ref="heading" tabindex="-1">{{ step.title }}</h3>
+            <h3 ref="heading" tabindex="-1"><component v-if="guided" :is="({details:Tickets,pricing:Banknote,access:Users,schedule:CalendarDays,review:ListChecks})[step.id]" :size="19" aria-hidden="true"/>{{ guided && step.id==='review' ? 'Review membership' : step.title }}</h3>
             <div v-if="step.id==='details'" class="me-fields">
               <section class="wide me-format" aria-label="Membership format and access">
                 <IconSelect label="Membership format" :model-value="formatPending || format" :options="formatOptions" required placeholder="Choose what you want to sell" @update:model-value="requestFormat">
@@ -587,11 +592,11 @@ async function save(draft) {
             <p v-if="error" ref="errorMessage" tabindex="-1" class="me-error" role="alert">{{ error }}</p>
           </form>
         </div>
-        <footer class="me-footer"><button class="btn btn-secondary" type="button" :disabled="busy" @click="save(true)">Save draft &amp; exit</button><div><button class="btn btn-secondary" v-if="active>0" type="button" :disabled="busy" @click="go(active-1)"><ArrowLeft :size="15"/> Back</button><button type="submit" form="membership-form" class="btn btn-primary" :disabled="busy">{{ busy ? 'Saving…' : step.id==='review' ? 'Save listing' : active===steps.length-2 ? 'Review listing' : 'Continue' }}</button></div></footer>
+        <footer class="me-footer"><button class="btn btn-secondary" type="button" :disabled="busy" @click="save(true)">{{ guided ? 'Save draft' : 'Save draft & exit' }}</button><div><button class="btn btn-secondary" v-if="active>0" type="button" :disabled="busy" @click="go(active-1)"><ArrowLeft :size="15"/> Back</button><button type="submit" form="membership-form" class="btn btn-primary" :disabled="busy">{{ busy ? 'Saving…' : step.id==='review' ? 'Save listing' : active===steps.length-2 ? 'Review listing' : 'Continue' }}</button></div></footer>
       </section>
     </div>
   </Teleport>
-<Teleport to="body"><LocationModal :open="createVenueOpen" @close="createVenueOpen=false" @saved="venueCreated" /></Teleport>
+<Teleport to="body"><LocationModal :guided="guided" :venue-countries="countries" :open="createVenueOpen" @close="createVenueOpen=false" @saved="venueCreated" /></Teleport>
 </template>
 <style scoped>
 .me-colours{border:0;padding:0;margin:0}.me-colours legend{font-size:13px;font-weight:600;margin-bottom:10px}.me-colours>div{display:flex;gap:9px;flex-wrap:wrap}.me-colours button,.me-custom-colour{position:relative;display:grid;place-items:center;width:32px;height:32px;border-radius:8px;border:2px solid var(--surface);background:var(--swatch);box-shadow:0 0 0 1px var(--border);color:white;cursor:pointer}.me-colours button[aria-pressed=true]{outline:2px solid var(--primary);outline-offset:2px}.me-custom-colour{color:var(--text);background:var(--surface)}.me-custom-colour input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
@@ -653,4 +658,22 @@ async function save(draft) {
  .me-review dl>div { grid-template-columns:minmax(0,1fr); gap:4px; }.me-preview>div { min-width:0; overflow-wrap:anywhere; }
 }
 @media(max-width:380px) { .me-session { grid-template-columns:minmax(0,1fr); }.me-session button { justify-self:end; } }
+</style>
+
+<style scoped>
+.me-overlay.ps-member { justify-content:center; background:var(--bg) }
+.ps-member .me-dialog { width:min(880px,100%); box-shadow:none; border-inline:1px solid var(--border) }
+@media (min-width:761px) {
+  .me-overlay.ps-member { align-items:center; padding:20px }
+  .ps-member .me-dialog { height:min(980px,100%); border:1px solid var(--border); border-radius:20px; overflow:hidden }
+}
+.ps-member .me-shell { grid-template-columns:minmax(0,1fr) }
+.ps-member .me-body>h3 { display:flex; align-items:center; gap:10px }
+.ps-member .me-body>h3 svg { color:var(--primary-ink) }
+@media(max-width:660px) {
+  .ps-member .me-footer { padding:10px 12px max(12px,env(safe-area-inset-bottom)); gap:6px }
+  .ps-member .me-footer>div { flex:1; width:auto; gap:6px }
+  .ps-member .me-footer button.btn { padding-inline:10px; min-height:44px; font-size:13px }
+  .ps-member .me-footer>button.btn { flex:0 1 auto; padding-inline:3px; border:0; color:var(--primary-ink); background:transparent }
+}
 </style>

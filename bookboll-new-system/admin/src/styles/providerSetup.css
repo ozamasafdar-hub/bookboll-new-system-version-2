@@ -1,0 +1,76 @@
+.ps-page { width:100%; min-height:100dvh; display:grid; place-items:center; background:var(--bg); color:var(--text); padding:clamp(20px,4vw,50px) 20px; box-sizing:border-box }
+.ps-sheet { width:min(100%,560px); min-width:0; padding:36px 40px; background:var(--surface); border:1px solid var(--border); border-radius:24px; box-shadow:0 5px 30px #182f5005; box-sizing:border-box }
+.ps-page .ps-top,.ps-page .ps-actions,.ps-caption,.ps-summary,.ps-mark,.ps-options label,.ps-page .ps-primary,.ps-page .ps-link,.ps-page .ps-ok { display:flex; align-items:center; gap:9px }
+.ps-page .ps-top,.ps-caption { justify-content:space-between }
+.ps-mark { font-size:18px; font-weight:700; letter-spacing:-.45px; color:var(--text); text-decoration:none; gap:5px }
+.ps-mark span { width:32px; height:32px; border-radius:10px; display:grid; place-items:center; color:white; background:#245de5; margin-inline-end:5px; overflow:hidden }
+.ps-mark img { width:100%; height:100%; object-fit:cover }
+.ps-mark svg { width:22px; height:22px }
+.ps-page .ps-mark small { font-size:14px; color:var(--text-secondary); font-weight:450; letter-spacing:-.25px }
+.ps-page h1 { margin:30px 0 24px; color:var(--text); font-size:clamp(25px,4vw,30px); font-weight:600; line-height:1.24; letter-spacing:-.8px; outline:none }
+.ps-page .ps-link,.ps-page .ps-primary { width:auto; min-height:42px; justify-content:center; background:none; font:inherit; font-size:14px; font-weight:600; text-decoration:none; color:var(--primary-ink); border:0; padding:0 2px; cursor:pointer }
+.ps-page h1:focus { outline:none!important }
+.ps-page .ps-link:hover { text-decoration:underline }
+.ps-page .ps-primary { padding:0 22px; min-height:46px; color:#fff; background:#245de5; border-radius:24px }
+.ps-page .ps-primary:hover { background:#184ccb }
+.ps-page :disabled { cursor:wait; opacity:.7 }
+.ps-page :is(a,button):focus-visible,.ps-options label:has(:focus-visible) { outline:3px solid var(--primary-ink); outline-offset:3px; border-radius:10px }
+.ps-actions { justify-content:space-between; flex-wrap:wrap; margin-top:5px }
+.ps-actions .ps-primary { margin-inline-start:auto }
+.ps-form,.ps-fields,.ps-field,.ps-types { display:grid; gap:20px; min-width:0; margin:0; padding:0; border:none; grid-template-columns:minmax(0,1fr) }
+.ps-field,.ps-types { gap:7px }
+.ps-page .ps-field>label,.ps-page legend { font-size:14px; font-weight:550; padding:0; color:var(--text) }
+.ps-page small,.ps-page p { color:var(--text-muted); font-size:13px; font-weight:400; line-height:1.5; margin:0 }
+.ps-page legend small,.ps-page label small { font-size:12px; margin-inline-start:6px }
+.ps-page small .ps-link { display:inline; font-size:inherit; font-weight:500; padding:0 }
+.ps-options { display:flex; flex-wrap:wrap; gap:9px; padding-block:9px 1px }
+.ps-options label { position:relative; padding:0 14px; border-radius:24px; color:var(--text-secondary); border:1px solid var(--border-strong); min-height:42px; cursor:pointer; font-size:13px; font-weight:500; gap:7px }
+.ps-options input { position:absolute; opacity:0; height:1px; width:1px; margin:0; pointer-events:none }
+.ps-options label:hover { background:var(--bg-subtle) }
+.ps-options label:has(:checked) { background:var(--primary-soft); color:var(--primary-ink); border-color:var(--primary-ink) }
+.ps-options .ps-sports_facility svg,.ps-options label:has(:checked) svg { color:var(--primary-ink) }
+.ps-gym svg { color:var(--positive-ink) }
+.ps-academy svg { color:var(--purple-ink) }
+.ps-classes svg { color:var(--warning-ink) }
+.ps-page .ps-field :is(input,select) { width:100%; min-width:0; max-width:100%; height:46px; line-height:1.35; padding:0 13px; border-radius:10px; font:inherit; font-size:15px; background-color:var(--surface); color:var(--text); border:1px solid var(--border-strong); box-shadow:none; box-sizing:border-box }
+.ps-page .ps-field .business-phone-input select { width:43% }
+.ps-page .ps-field :is(input,select):focus { outline:2px solid var(--primary-ink); outline-offset:-1px }
+.ps-page .ps-field input[aria-invalid=true] { border-color:var(--danger-ink) }
+.ps-page .ps-field input::placeholder { color:var(--text-muted); opacity:.85 }
+.ps-page .ps-error { color:var(--danger-ink); font-size:13px }
+.ps-page .ps-ok { color:var(--positive-ink); gap:3px }
+.ps-caption { min-height:19px; flex-wrap:wrap; gap:3px }
+.ps-caption small { font-size:12px }
+.ps-slug,.ps-secret { position:relative; display:flex; align-items:center; min-width:0 }
+.ps-slug span,.ps-secret button { position:absolute; inset-inline-end:13px; font-size:14px; color:var(--text-secondary) }
+.ps-slug span { pointer-events:none }
+.ps-page .ps-slug input { padding-inline-end:125px }
+.ps-page .ps-secret input { padding-inline-end:50px }
+.ps-page .ps-secret button { inset-inline-end:2px; width:44px; color:var(--text-secondary) }
+.ps-summary { background:var(--bg-subtle); padding:10px 14px; border-radius:12px; font-size:14px; gap:12px }
+.ps-summary>svg { color:var(--primary-ink); flex:none }
+.ps-summary>div { min-width:0; flex:1; overflow-wrap:anywhere }
+.ps-summary small { display:block; font-size:12px }
+@media(prefers-reduced-motion:no-preference) {
+  .ps-spin { animation:ps-turn .8s linear infinite }
+  @keyframes ps-turn { to { transform:rotate(1turn) } }
+}
+@media(max-width:600px) {
+  .ps-page { align-items:start; padding:0; background:var(--surface) }
+  .ps-sheet { border:0; padding:20px clamp(16px,5vw,28px) 32px; box-shadow:none }
+  .ps-page h1 { margin:25px 0 22px }
+  .ps-page .ps-field :is(input,select) { font-size:16px }
+  .ps-page .ps-field .business-phone-input { flex-wrap:nowrap }
+  .ps-options label { padding:0 11px }
+  .ps-page .ps-primary { flex:1 }
+  .ps-page .ps-actions { gap:20px }
+  .ps-fields { gap:17px }
+  .ps-mark { font-size:16px }
+  .ps-page .ps-mark small { font-size:13px }
+  .ps-actions .ps-primary { width:100% }
+}
+@media(max-width:370px) {
+  .ps-page .ps-mark small { display:none }
+  .ps-options { gap:7px }
+  .ps-options label { padding-inline:9px; font-size:12px; gap:5px }
+}

@@ -8,7 +8,6 @@ import { installUnsavedGuards } from './lib/unsavedGuard.js'
 import { initAuth, authUser, authLoading } from './lib/auth.js'
 import { i18n } from './lib/i18n.js'
 import { initAutoTranslate } from './lib/autoTranslate.js'
-import { businessSignupUrl } from './lib/crossApp.js'
 
 // Load the requested workspace, rather than every editor/calendar on first visit.
 const Login = () => import('./pages/Login.vue')
@@ -59,11 +58,9 @@ const router = createRouter({
   routes: [
     { path: '/login', component: Login, meta: { area: 'auth' } },
     { path: '/auth/callback', component: AuthCallback, meta: { area: 'auth', allowAuthed: true } },
-    {
-      path: '/signup',
-      component: { render: () => null },
-      beforeEnter: () => { window.location.replace(businessSignupUrl()) },
-    },
+    { path: '/signup', redirect: '/get-started' },
+    { path: '/get-started', component: () => import('./pages/ProviderSignup.vue'), meta: { area:'auth', allowAuthed:true } },
+    admin('/setup', () => import('./pages/ProviderSetup.vue')),
 
     admin('/admin', Home),
     admin('/nav/:group', GroupNav),
@@ -147,7 +144,7 @@ router.beforeEach(async (to) => {
   if (authLoading.value) await initAuth()
   if (to.path === '/subscriptions' && to.query.view === 'plans') return { path: '/memberships', replace: true }
   const area = to.meta?.area || 'admin'
-  if (area === 'admin' && !authUser.value) return '/login'
+  if (area === 'admin' && !authUser.value) return to.path === '/setup' ? '/login?setup=1' : '/login'
   if (area === 'auth' && authUser.value && !to.meta?.allowAuthed) return '/admin'
 })
 

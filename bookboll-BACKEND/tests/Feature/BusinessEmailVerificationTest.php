@@ -9,6 +9,7 @@
 use App\Mail\BusinessEmailOtpEmail;
 use App\Models\Business;
 use App\Models\User;
+use App\Services\BusinessWalletLedger;
 use App\Services\EmailVerificationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -114,6 +115,40 @@ it('registers and logs in a provider without sending or verifying an email code'
 
     $this->postJson('/api/business/register', signupPayload(['username' => 'anotherbusiness']))->assertStatus(422);
     expect(Business::where('owner_id', $user->id)->count())->toBe(1);
+});
+
+it('lets a new owner add a payout bank later in the wallet', function () {
+    config(['business_wallet.enabled' => true]);
+    expect(BusinessWalletLedger::enabled())->toBeTrue();
+    $payload = signupPayload();
+    unset($payload['bank']);
+
+    $response = $this->postJson('/api/business/register', $payload)->assertCreated();
+    $business = Business::findOrFail($response->json('data.business.id'));
+    expect($business->wallet_bank_profile)->toBeNull()
+        ->and($business->status)->toBe(Business::STATUS_PENDING)
+        ->and($response->json('data.token'))->not->toBeEmpty();
+    $this->assertDatabaseMissing('business_wallets', ['business_id' => $business->id]);
+});
+
+it('still rejects incomplete or malformed bank details submitted during signup', function ($bank) {
+    config(['business_wallet.enabled' => true]);
+    expect(BusinessWalletLedger::enabled())->toBeTrue();
+    $this->postJson('/api/business/register', signupPayload(['bank' => $bank]))->assertUnprocessable();
+    $this->assertDatabaseMissing('users', ['email' => SIGNUP_EMAIL]);
+    $this->assertDatabaseMissing('businesses', ['username' => 'lahoresports']);
+})->with([
+    'missing account details' => [['country' => 'US']],
+    'empty bank' => [[]],
+    'wrong type' => ['invalid'],
+]);
+
+it('keeps a valid payout bank submitted by an older signup form', function () {
+    config(['business_wallet.enabled' => true]);
+    $payload = signupPayload();
+    $response = $this->postJson('/api/business/register', $payload)->assertCreated();
+    $business = Business::findOrFail($response->json('data.business.id'));
+    expect($business->wallet_bank_profile['bank'])->toMatchArray($payload['bank']);
 });
 
 it('requires the existing customer password without an email code', function () {

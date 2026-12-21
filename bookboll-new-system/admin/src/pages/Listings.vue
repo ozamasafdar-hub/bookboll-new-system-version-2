@@ -41,12 +41,15 @@ import ListingLastMinuteOffer from '../components/ListingLastMinuteOffer.vue'
 import ListingComebackOffer from '../components/ListingComebackOffer.vue'
 import BusinessFeeManagement from '../components/BusinessFeeManagement.vue'
 import { depositError, listingPaymentPayload, listingPaymentSettings, paymentExample } from '../lib/listingPayments.js'
+import { setupAvailability } from '../lib/providerSetup.js'
 import { LISTING_STEPS, listingStepFor, listingStepIssue } from '../lib/creationFlow.js'
 import { adminBrandVars } from '../lib/adminBrand.js'
 import { useEditorDialog } from '../lib/editorDialog.js'
 const router = useRouter()
 const route = useRoute()
-const membershipTab = computed(() => route.query.type === 'membership')
+const props = defineProps({ guided: Boolean, setupVenueId: [String, Number] })
+const emit = defineEmits(['setup-saved', 'setup-close'])
+const membershipTab = computed(() => !props.guided && route.query.type === 'membership')
 const membershipCount = ref(null)
 const feeVenue = ref(null)
 async function refreshVenueFees() {
@@ -97,13 +100,17 @@ async function requestExitEditor() {
   registerDraftSaver(null)
   if (res === 'draft') toast.success('Draft saved — it will be offered when you reopen this form')
   view.value = 'list'
+  if (props.guided) emit('setup-close')
 }
 
 // ── Local "save as draft" for the listing editor ─────────────────────────────
 // Snapshots the whole editor state to localStorage (lib/formDrafts.js). Saved
 // via the footer button or the leave-confirm's "Save draft" choice; offered
 // back the next time the same form (new, or this listing's edit) opens.
-function listingDraftKey() { return editing.value?.id ? `listing_${editing.value.id}` : 'listing_new' }
+function listingDraftKey() {
+  if (props.guided) return `setup_listing_${currentOwnerUserId.value}_${currentUser.value?.id}_${form.value.location_id}`
+  return editing.value?.id ? `listing_${editing.value.id}` : 'listing_new'
+}
 function listingDraftSnapshot() {
   return {
     form: form.value, hours: hours.value, groups: groups.value,
@@ -139,6 +146,7 @@ async function offerListingDraft() {
   const key = listingDraftKey()
   const d = loadFormDraft(key)
   if (!d) return
+  if (props.guided && cid(d.data?.form?.location_id) !== cid(form.value.location_id)) return
   const resume = await askConfirm({
     title: 'Resume your draft?', danger: false,
     message: `You saved an unfinished version of this form ${draftAgeLabel(d.at)}. Continue where you left off?`,
@@ -161,6 +169,7 @@ function saveListingDraftNow() {
   registerDraftSaver(null)
   toast.success('Draft saved — it will be offered when you reopen this form')
   view.value = 'list'
+  if (props.guided) emit('setup-close')
 }
 // Platform staff manage the platform catalog (their cap is MANAGE_PLATFORM_CATALOG,
 // not the provider-side MANAGE_LISTINGS) — either cap unlocks this page's editing.
@@ -450,7 +459,7 @@ async function loadList() {
   // The GROUPED view pages over venue cards and then pulls only those venues'
   // listings; the FLAT view pages over listings directly. Either way one page of
   // rows crosses the wire instead of the entire catalogue.
-  const grouped = layout.value === 'grouped'
+  const grouped = !props.guided && layout.value === 'grouped'
 
   // `locations` is the page's venue LOOKUP table — every editor, picker and filter
   // dropdown resolves a venue through it — so it stays the full scoped list and is
@@ -477,6 +486,17 @@ async function loadList() {
   const venuePlans = new Map(ref.venues.map(v => [cid(v.id), v.business_plan]))
   locations.value = (venuesRes.data?.locations || []).map(v => ({ ...v, business_plan: venuePlans.get(cid(v.id)), booking_fees: ref.venues.find(r => cid(r.id) === cid(v.id))?.booking_fees }))
 
+  allAddons.value = addOnsRes.success ? (addOnsRes.data || []) : []
+  allResources.value = resourcesRes.success ? (resourcesRes.data || []) : []
+  const rates = {}
+  for (const row of ref.commissionRates) {
+    if (!rates[row.country_id]) rates[row.country_id] = { facility: 20, program: 20 }
+    rates[row.country_id][row.listing_type] = Number(row.rate_percent)
+  }
+  commissionRates.value = rates
+  // Guided creation needs the scoped editor data, but no catalogue pages.
+  if (props.guided) return
+
   venueCards.value = grouped ? (cardsRes?.data?.locations || []) : []
   venueTotal.value = cardsRes?.data?.pagination?.total ?? venueCards.value.length
   venueLastPage.value = cardsRes?.data?.pagination?.last_page ?? 1
@@ -497,25 +517,31 @@ async function loadList() {
   scopeTotal.value = listingsRes.data?.scope_total ?? flatTotal.value
   if (listingsRes.data?.sport_options) sportOptions.value = listingsRes.data.sport_options
 
-  allAddons.value = addOnsRes.success ? (addOnsRes.data || []) : []
-  allResources.value = resourcesRes.success ? (resourcesRes.data || []) : []
-  const rates = {}
-  for (const row of ref.commissionRates) {
-    if (!rates[row.country_id]) rates[row.country_id] = { facility: 20, program: 20 }
-    rates[row.country_id][row.listing_type] = Number(row.rate_percent)
-  }
-  commissionRates.value = rates
-  // Default: every location card starts uncollapsed. Reassign the Set (not just .add)
-  // so the change reliably triggers re-render. The size guard preserves the user's
-  // manual collapses when loadList re-runs (e.g. after saving a listing).
-
   } catch (error) {
     if (seq === listSeq) listError.value = error.message || 'Could not load the catalog. Please retry.'
   } finally {
     if (seq === listSeq) listLoading.value = false
   }
 }
+let setupExited = false
+onBeforeUnmount(() => { setupExited = true })
+async function openSetupBooking() {
+  if (listLoading.value || listingOpening.value) return
+  if (!can(CAP.MANAGE_LISTINGS) || !currentOwnerUserId.value) {
+    listError.value = 'You need permission to create listings for this business.'
+    return
+  }
+  await loadList()
+  if (setupExited || listError.value) return
+  const venue = listingFormLocations.value.find(item => item.id && cid(item.id) === cid(props.setupVenueId))
+  if (!venue) {
+    listError.value = 'This venue is unavailable. Go back and choose another venue.'
+    return
+  }
+  await loadListingEditor(() => openNewListingForm(venue.id, () => !setupExited))
+}
 function loadBookingTab() {
+  if (props.guided) return openSetupBooking()
   if (!membershipTab.value && !route.query.add && !route.query.schedule) loadList()
 }
 onMounted(loadBookingTab)
@@ -528,7 +554,7 @@ onMounted(() => loadApprovedTypes())
 // (openNewListing needs a usable location) evaluates real data. Watched, not
 // just mounted — the coach can fire it while already on this page.
 async function handleAddQuery(a) {
-  if (!a || !canManageListings.value) return
+  if (props.guided || !a || !canManageListings.value) return
   if (a === 'program') {
     router.replace({ path: '/listings', query: { type: 'membership', new: '1', venue: route.query.venue } })
     return
@@ -543,6 +569,7 @@ async function handleAddQuery(a) {
 onMounted(() => handleAddQuery(route.query.add))
 watch(() => route.query.add, (a) => { if (a) handleAddQuery(a) })
 async function openScheduleQuery(){
+ if (props.guided) return
  const kind=route.query.schedule,id=String(route.query.id||'');if(!kind||!id)return;
  await loadList();
  if(kind==='venue'){const venue=locations.value.find(v=>String(v.id)===id);if(venue){openEditLoc(venue);locInitialStep.value='schedule'}}
@@ -820,6 +847,10 @@ const listingStepDescription = computed(() => ({ details: 'Show customers what t
 const listingVenueName = computed(() => locations.value.find(loc => cid(loc.id) === cid(form.value.location_id))?.name || 'No venue selected')
 const listingDayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 function listingIssue(step) {
+  if (props.guided && step === 'details') {
+    const venue = locations.value.find(v => cid(v.id) === cid(form.value.location_id))
+    if (!setupAvailability(venue,cities.value).booking) return { section:'basic', message:'Bookings are unavailable in this city. Choose another venue.' }
+  }
   const paymentError = step === 'payments'
     ? depositError(pay.value, '', form.value.base_price, payExample.value.feePct, payCur.value)
       || depositError(pay.value, 'site_', form.value.base_price, payExample.value.sitePct, payCur.value)
@@ -1067,12 +1098,16 @@ async function loadListingEditor(task) {
   if (listingOpening.value) return
   listingOpening.value = true
   try { await task() }
-  catch (error) { toast.error(error?.message || 'Could not load the listing. Please try again.') }
+  catch (error) {
+    const message = error?.message || 'Could not load the listing. Please try again.'
+    if (props.guided) listError.value = message
+    else toast.error(message)
+  }
   finally { listingOpening.value = false }
 }
 function openNewListing(presetLocationId) { return loadListingEditor(() => openNewListingForm(presetLocationId)) }
 function openEditListing(listing) { return loadListingEditor(() => openEditListingForm(listing)) }
-async function openNewListingForm(presetLocationId) {
+async function openNewListingForm(presetLocationId, stillOpen = () => true) {
   if (!presetLocationId && !hasUsableLocation.value) { needLocationModal.value = true; return }
   const initialLocationId = presetLocationId || (listingFormLocations.value.length === 1 ? listingFormLocations.value[0].id : '')
   listingStep.value = 'details'
@@ -1092,6 +1127,7 @@ async function openNewListingForm(presetLocationId) {
   locationHours.value = []
   if (initialLocationId) {
     await loadLocationHours(initialLocationId)
+    if (!stillOpen()) return
     hours.value = hoursFromLocation()   // seed new listing from the location schedule
   }
   openSection.value = 'basic'
@@ -1099,6 +1135,7 @@ async function openNewListingForm(presetLocationId) {
   listingSaveError.value = ''
   clearDirty()
   await offerListingDraft()
+  if (!stillOpen()) return
   registerDraftSaver(() => saveFormDraft(listingDraftKey(), listingDraftSnapshot()))
   view.value = 'editor'
 }
@@ -1237,6 +1274,7 @@ async function openEditListingForm(l) {
 async function loadLocationHours(id) {
   if (!id) { locationHours.value = []; return }
   const res = await fetchVenueDashboard(id)
+  if (props.guided && listingOpening.value && !res.success) throw new Error('Could not load the venue’s opening hours.')
   if (!res.success) { locationHours.value = []; return }
   const raw = res.data?.hours || []
   // locationHoursGrouped expects flat rows (day_of_week, is_open, open_time, close_time).
@@ -1858,6 +1896,13 @@ async function save() {
   notifySetupChanged()   // moves the setup guide past "Add your first listing"
   clearDirty()
   clearFormDraft(savedDraftKey)   // a real save supersedes any local draft
+  if (props.guided) {
+    return { setupListing: {
+      id: savedListing?.id,
+      name: savedListing?.name || form.value.name,
+      location_id: savedListing?.location_id || form.value.location_id,
+    } }
+  }
   // Tell the provider exactly what happened. Operational-only edits are fully live —
   // no review, just a quiet confirmation. Content edits stay live on the approved
   // version while the new one is reviewed. First-time/paused go through full review.
@@ -1891,6 +1936,11 @@ async function saveAndClose() {
     result = await save()
     if (!result) return
     view.value = 'list'
+    if (result.setupListing) {
+      registerDraftSaver(null)
+      emit('setup-saved', result.setupListing)
+      return
+    }
     await nextTick()
     if (result.features.length) pricingReminder.value = result
   } catch (error) {
@@ -2248,10 +2298,18 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
 </script>
 
 <template>
-  <ExportDialog :open="showExportModal" title="Export listings" noun="listings" :filtered-count="layout === 'flat' && !listLoading ? flatTotal : null" :all-count="listLoading ? null : scopeTotal" :busy="exportingList" @close="showExportModal = false" @export="doExport" />
-  <div class="page">
+  <ExportDialog v-if="!guided" :open="showExportModal" title="Export listings" noun="listings" :filtered-count="layout === 'flat' && !listLoading ? flatTotal : null" :all-count="listLoading ? null : scopeTotal" :busy="exportingList" @close="showExportModal = false" @export="doExport" />
+  <div :class="{ page: !guided }">
+    <div v-if="guided && view === 'list'" class="setup-booking-status">
+      <template v-if="listError">
+        <p role="alert">{{ listError }}</p>
+        <button type="button" class="btn btn-secondary" @click="emit('setup-close')"><ArrowLeft :size="16" />Back</button>
+        <button type="button" class="btn btn-primary" @click="openSetupBooking"><RefreshCw :size="16" />Retry</button>
+      </template>
+      <span v-else role="status">Loading booking form…</span>
+    </div>
     <!-- LIST VIEW (kept mounted behind the editor drawer) -->
-    <template v-if="view === 'list' || view === 'editor'">
+    <template v-if="!guided && (view === 'list' || view === 'editor')">
       <div class="page-header">
         <div>
           <h1 class="page-title">Listings</h1>
@@ -2608,23 +2666,26 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
       </template>
     </template>
 
-    <PricingSetupReminder v-if="view === 'list' && !submittedInfo" :features="pricingReminder?.features || []" :listing-name="pricingReminder?.listing.name || ''" @close="closePricingReminder" @setup="setupSavedPricing" />
+    <PricingSetupReminder v-if="!guided && view === 'list' && !submittedInfo" :features="pricingReminder?.features || []" :listing-name="pricingReminder?.listing.name || ''" @close="closePricingReminder" @setup="setupSavedPricing" />
 
     <!-- EDITOR DRAWER (slides in from the right) -->
     <teleport to="body">
-    <div v-if="view === 'editor'" class="bb-drawer-backdrop" style="z-index:3000" @click.self="requestExitEditor">
+    <div v-if="view === 'editor'" class="bb-drawer-backdrop" :class="{ 'setup-booking': guided }" style="z-index:3000" @click.self="!guided && requestExitEditor()">
     <div ref="listingDialogEl" class="bb-drawer lf-drawer creation-drawer" :style="adminBrandVars" role="dialog" aria-modal="true" aria-labelledby="listing-editor-title" @keydown="listingEditorKeydown" @keydown.esc.stop="requestExitEditor" @input="markDirty" @change="markDirty">
       <div class="bb-drawer-header">
-        <div>
+        <div v-if="guided" id="listing-editor-title" class="bb-drawer-title" aria-live="polite">
+          <CalendarDays :size="21" aria-hidden="true" />{{ currentListingStep.label }}
+        </div>
+        <div v-else>
           <div id="listing-editor-title" class="bb-drawer-title">{{ editingExisting ? 'Edit listing' : 'Create a listing' }}</div>
           <div class="bb-drawer-subtitle">{{ editingExisting ? form.name : 'A listing is the service, activity or space a customer books.' }}</div>
         </div>
         <button class="bb-drawer-close" aria-label="Close listing editor" :disabled="listingSaving" @click="requestExitEditor"><X :size="18" /></button>
       </div>
       <div class="cf-workspace" :inert="listingSaving">
-      <CreationSteps :steps="LISTING_STEPS" :active="listingStep" :completed="completedListingSteps" @select="selectListingStep" />
+      <CreationSteps v-if="!guided" :steps="LISTING_STEPS" :active="listingStep" :completed="completedListingSteps" @select="selectListingStep" />
       <div ref="listingBodyEl" class="bb-drawer-body">
-      <div class="cf-context"><h2>{{ currentListingStep.label }}</h2><p v-if="listingStep !== 'payments'">{{ listingStep === 'review' && editingExisting ? 'Review your changes before saving them.' : listingStepDescription }}</p></div>
+      <div v-if="!guided" class="cf-context"><h2>{{ currentListingStep.label }}</h2><p v-if="listingStep !== 'payments'">{{ listingStep === 'review' && editingExisting ? 'Review your changes before saving them.' : listingStepDescription }}</p></div>
       <!-- editor state notice -->
       <template v-if="editing && rowState(form) !== 'active'">
         <div v-if="rowState(form) === 'resubmitted'" class="eligibility-notice notice-review" style="margin-bottom:16px;">
@@ -2660,7 +2721,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
       <div class="sections">
         <!-- BASIC INFORMATION -->
         <section v-show="listingStep === 'details'" class="section-card" >
-          <div class="section-head">
+          <div v-if="!guided" class="section-head">
             <span class="tick" :class="{ done: basicComplete }"><Check :size="12" /></span>
             <div class="section-title">
               <div>Listing details</div>
@@ -3196,9 +3257,10 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
       </div><!-- /.cf-workspace -->
       <div class="cf-footer">
         <p v-if="listingSaveError" class="cf-footer-error" role="alert">{{ listingSaveError }}</p>
-        <span class="cf-footer-note">{{ listingSaving ? 'Saving your listing…' : 'Changes are saved only when you finish. Drafts stay in this browser.' }}</span>
+        <span v-if="!guided" class="cf-footer-note">{{ listingSaving ? 'Saving your listing…' : 'Changes are saved only when you finish. Drafts stay in this browser.' }}</span>
         <button class="btn btn-secondary" :disabled="listingSaving || imageUploading" @click="saveListingDraftNow">Save draft &amp; exit</button>
         <button v-if="listingStepIndex > 0" class="btn btn-secondary" :disabled="listingSaving" @click="selectListingStep(LISTING_STEPS[listingStepIndex - 1].id)">Back</button>
+        <button v-else-if="guided" class="btn btn-secondary" :disabled="listingSaving" @click="requestExitEditor">Back</button>
         <button v-if="listingStep !== 'review'" class="btn btn-primary" :disabled="listingSaving" @click="continueListing">{{ listingStep === 'payments' ? 'Review listing' : 'Continue' }}</button>
         <button v-else class="btn btn-primary" :disabled="listingSaving || imageUploading" @click="saveAndClose">{{ listingSaving ? 'Saving…' : (editingExisting ? 'Save changes' : 'Create listing') }}</button>
       </div>
@@ -3212,7 +3274,7 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
     <BusinessFeeManagement v-if="feeVenue && isSuperAdmin" :venue="feeVenue" @close="feeVenue=null" @saved="refreshVenueFees" />
     <!-- LOCATION MODAL -->
     <!-- Shared location form (new / edit) -->
-    <LocationModal :open="locModal" :editing="locEditing" :initial-step="locInitialStep" @close="locModal=false; locFromListingForm=false" @saved="onLocationSaved" @fees-updated="refreshVenueFees" />
+    <LocationModal :guided="guided" :venue-countries="countries" :open="locModal" :editing="locEditing" :initial-step="locInitialStep" @close="locModal=false; locFromListingForm=false" @saved="onLocationSaved" @fees-updated="refreshVenueFees" />
 
     <!-- MARKETPLACE-OFF CONFIRM (icon-led) -->
     <div v-if="mktConfirm" class="modal-backdrop" style="z-index:3600" @click.self="keepOnMarketplace">
@@ -3470,6 +3532,19 @@ const flatTR = createTouchReorder({ attr: 'data-tr-flat', start: onFlatDragStart
 </template>
 
 <style scoped>
+.setup-booking-status { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:12px; padding:24px; color:var(--text-muted) }
+.setup-booking-status p { flex-basis:100%; text-align:center; color:var(--danger-ink) }
+.setup-booking { background:var(--bg); justify-content:center; align-items:center; padding:20px; animation:none; backdrop-filter:none }
+.setup-booking .creation-drawer { max-width:880px; max-height:980px; border:1px solid var(--border); border-radius:20px; overflow:hidden; box-shadow:none; animation:none }
+.setup-booking .cf-workspace { grid-template-columns:minmax(0,1fr) }
+.setup-booking .bb-drawer-title { display:flex; align-items:center; gap:12px }
+.setup-booking .bb-drawer-title svg { color:var(--primary-ink) }
+.setup-booking .cf-footer button:first-of-type { margin-inline-end:auto }
+@media (max-width:700px) {
+  .setup-booking { padding:0 }
+  .setup-booking .creation-drawer { max-height:none; border:none; border-radius:0 }
+  .setup-booking .cf-footer button { flex:auto; padding-inline:8px }
+}
 .catalog-load-message { color:var(--text-muted); font-size:14px; padding:12px 0; }
 .catalog-load-error { color:var(--danger-ink); }
 .section-card .section-head { cursor:default; }

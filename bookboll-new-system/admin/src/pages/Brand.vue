@@ -25,10 +25,12 @@ import BrandMark from '../components/BrandMark.vue'
 import { adminBrand, DEFAULT_ADMIN_PRIMARY, saveAdminBrand } from '../lib/adminBrand.js'
 import {
   Menu, Globe2, Upload, Image as ImageIcon, Copy, ExternalLink, Check, X,
-  Loader, Store, Dumbbell, GraduationCap, Newspaper, ArrowRight,
+  Loader, Store, Dumbbell, GraduationCap, Newspaper, ArrowLeft, ArrowRight,
   Search, Monitor, Smartphone, RefreshCw, Link2, Languages, LayoutDashboard, Settings, Images, MapPin, Mail, Palette, Eye, EyeOff, Pencil, GripVertical, ChevronUp, ChevronDown,
 } from 'lucide-vue-next'
 
+const props = defineProps({ guided: Boolean })
+const emit = defineEmits(['setup-back', 'setup-finished'])
 const { currentOwnerUserId, currentUsername, isSuperAdmin, role: actorRole, allUsers } = useCurrentUser()
 const { isPremium, requirePremium } = usePremium()
 const toast = useToast()
@@ -138,7 +140,7 @@ function trackEditorSection() {
 }
 const websiteTabs = computed(() => [
   { key: 'appearance', label: 'Appearance', icon: Palette },
-  { key: 'images', label: 'Images', icon: Images },
+  { key: 'images', label: props.guided ? 'Logo & banner' : 'Images', icon: Images },
   ...(!isPlatformMode.value ? [{ key: 'content', label: 'Content', icon: LayoutDashboard }] : []),
   { key: 'settings', label: 'Settings', icon: Settings },
 ])
@@ -531,7 +533,24 @@ const draftPages = computed(() => {
 const savedSnapshot = ref('')
 const snapshot = computed(() => JSON.stringify({ f: { ...f, brand_enabled: undefined, brand_whitelabel: undefined }, pages: draftPages.value }))
 const dirty = computed(() => !!savedSnapshot.value && snapshot.value !== savedSnapshot.value)
-onBeforeRouteLeave(() => !dirty.value || window.confirm('Leave Site Editor? Your unsaved changes will be lost.'))
+const setupBusy = computed(() => saving.value || publishing.value || wlbSaving.value ||
+  uploading.value || heroUploading.value || heroBgUploading.value || sectionsSaving.value || pagesSaving.value)
+const setupReady = computed(() => props.guided && !isPlatformMode.value && !!ownerId.value &&
+  !loading.value && !loadError.value && !setupBusy.value && !pageModal.value && canSave.value)
+function mayLeaveEditor() {
+  return !dirty.value || window.confirm('Leave Site Editor? Your unsaved changes will be lost.')
+}
+onBeforeRouteLeave(mayLeaveEditor)
+// The setup parent can change panels without leaving the current route.
+function backToListings() {
+  if (!setupBusy.value && mayLeaveEditor()) emit('setup-back')
+}
+async function finishSetup() {
+  if (!setupReady.value) return
+  const owner = ownerId.value
+  if (dirty.value && !await save()) return
+  if (ownerId.value === owner && setupReady.value && !dirty.value) emit('setup-finished')
+}
 function markSaved() { savedSnapshot.value = snapshot.value }
 watch(loading, async value => { if (!value && !loadError.value) { markSaved(); await nextTick(); observePreview(); sendDraft(); scrollToSection(websiteTab.value) } })
 function pickPalette(palette) { design.value.background = palette.background; f.brand_primary = palette.primary }
@@ -587,8 +606,18 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
 
 
 <template>
-  <div class="page website-page">
-    <header class="se-header">
+  <div class="page website-page" :class="{ 'se-guided': guided }">
+    <header v-if="guided" class="se-setup-header">
+      <button type="button" class="se-back" :disabled="setupBusy" @click="backToListings">
+        <ArrowLeft :size="17" aria-hidden="true" /> Back to listings
+      </button>
+      <h1>Your website</h1>
+      <span role="status">{{ saving ? 'Saving…' : dirty ? 'Unsaved changes' : '' }}</span>
+      <button type="button" class="wl-btn wl-btn-primary" :disabled="!setupReady" @click="finishSetup">
+        <Check :size="17" aria-hidden="true" /> Finish setup
+      </button>
+    </header>
+    <header v-else class="se-header">
       <div class="se-heading"><button v-if="dashboardNavigation" class="wl-icon-btn se-nav-toggle" aria-label="Open dashboard navigation" @click="dashboardNavigation.toggle"><Menu :size="21" /></button><span class="se-icon"><Globe2 :size="23" /></span><div><h1>Site Editor</h1><p>{{ isPlatformMode ? 'Bookboll marketplace' : (f.brand_name || 'Your business website') }}</p></div></div>
       <div class="se-header-actions"><span class="se-save-status" role="status">{{ saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'All changes saved' }}</span>
         <button class="wl-btn wl-btn-soft" @click="isPlatformMode ? openMarketplace() : openPreview()"><ExternalLink :size="15" /> Open</button>
@@ -612,9 +641,13 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
           </div>
           <section data-editor-section="appearance" class="wl-card se-site-card">
             <div class="se-row"><h2>{{ isPlatformMode ? 'Marketplace website' : 'Business website' }}</h2><span class="se-status" :class="{live: isPlatformMode || f.brand_enabled}"><i />{{ isPlatformMode || f.brand_enabled ? 'Live' : 'Unpublished' }}</span></div>
-            <p>Your colours, photos and content. Preview every change before saving.</p>
+            <p v-if="!guided">Your colours, photos and content. Preview every change before saving.</p>
             <div class="se-address"><Globe2 :size="15" /><span>{{ websiteAddress }}</span><button class="wl-icon-btn" aria-label="Copy website address" title="Copy link" @click="copyLink"><Copy :size="16" /></button><a class="wl-icon-btn" :href="websiteUrl" target="_blank" rel="noopener noreferrer" aria-label="Open website in a new tab" title="Open site"><ExternalLink :size="16" /></a></div>
-            <router-link to="/website-domain" class="wl-btn wl-btn-blue se-wide"><Link2 :size="15" /> {{ !isPlatformMode && f.brand_custom_domain ? 'Manage custom domain' : 'Connect custom domain' }} <ArrowRight :size="14" /></router-link>
+            <div v-if="guided" class="se-setup-actions">
+              <button type="button" class="wl-btn wl-btn-soft" :disabled="!setupReady || !dirty" @click="save">{{ f.brand_enabled ? 'Save changes' : 'Save draft' }}</button>
+              <button v-if="!f.brand_enabled" type="button" class="wl-btn wl-btn-blue" :disabled="!setupReady" @click="setPublished(true)"><Globe2 :size="15" aria-hidden="true" /> Publish site</button>
+            </div>
+            <router-link v-else to="/website-domain" class="wl-btn wl-btn-blue se-wide"><Link2 :size="15" /> {{ !isPlatformMode && f.brand_custom_domain ? 'Manage custom domain' : 'Connect custom domain' }} <ArrowRight :size="14" /></router-link>
           </section>
 
           <section class="wl-card se-appearance">
@@ -652,7 +685,7 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
               <div class="se-image-fields"><div><h3>Logo</h3><button class="se-image-upload logo" :disabled="uploading" @click="logoInput?.click()"><img v-if="f.brand_logo_url" :src="f.brand_logo_url" alt="Website logo" /><Upload v-else :size="25" /><span>{{ uploading ? 'Uploading…' : f.brand_logo_url ? 'Replace logo' : 'Add logo' }}</span></button><button v-if="f.brand_logo_url" class="se-text-btn" @click="f.brand_logo_url = ''">Remove</button></div>
                 <div v-if="!isPlatformMode"><h3>Welcome banner</h3><button class="se-image-upload banner" :disabled="heroBgUploading" @click="heroBgInput?.click()"><img v-if="pages.home.hero_image" :src="pages.home.hero_image" alt="Welcome banner" /><ImageIcon v-else :size="25" /><span>{{ heroBgUploading ? 'Uploading…' : pages.home.hero_image ? 'Replace banner' : 'Add banner' }}</span></button><button v-if="pages.home.hero_image" class="se-text-btn" @click="removeHeroBg">Remove</button></div></div>
               <input ref="logoInput" type="file" accept="image/*" hidden @change="onLogoPick" /><input ref="heroBgInput" type="file" accept="image/*" hidden @change="onHeroBgPick" />
-              <p>Images go live when you save changes.</p>
+              <p v-if="!guided">Images go live when you save changes.</p>
               <router-link to="/banners" class="wl-btn wl-btn-blue se-wide"><Images :size="15" /> Manage additional banners <ArrowRight :size="14" /></router-link>
             </div>
           </section>
@@ -674,7 +707,12 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
             </div>
           </section>
 
-          <section v-if="!isPlatformMode" data-editor-section="settings" class="wl-card"><h2>Publishing &amp; branding</h2><p>{{ f.brand_enabled ? 'Your website is available to customers.' : 'Your website is only available in preview.' }}</p><button class="wl-btn wl-btn-soft se-wide" :disabled="publishing || saving" @click="setPublished(!f.brand_enabled)">{{ f.brand_enabled ? 'Unpublish site' : 'Publish site' }}</button><div class="se-row se-branding-row"><div><h3>Bookboll branding</h3><p>Show the powered-by badge.</p></div><button class="se-switch" role="switch" :aria-checked="!f.brand_whitelabel" aria-label="Show Bookboll branding" :disabled="wlbSaving" @click="toggleWhitelabel"><i /></button></div></section>
+          <section v-if="!isPlatformMode" data-editor-section="settings" class="wl-card">
+            <h2>Publishing &amp; branding</h2>
+            <p>{{ f.brand_enabled ? 'Your website is available to customers.' : 'Your website is only available in preview.' }}</p>
+            <button v-if="!guided || f.brand_enabled" class="wl-btn wl-btn-soft se-wide" :disabled="publishing || saving" @click="setPublished(!f.brand_enabled)">{{ f.brand_enabled ? 'Unpublish site' : 'Publish site' }}</button>
+            <div class="se-row se-branding-row"><div><h3>Bookboll branding</h3><p>Show the powered-by badge.</p></div><button class="se-switch" role="switch" :aria-checked="!f.brand_whitelabel" aria-label="Show Bookboll branding" :disabled="wlbSaving" @click="toggleWhitelabel"><i /></button></div>
+          </section>
         <!-- Languages (provider storefront only) — one dropdown + compact code pills -->
         <div v-if="!isPlatformMode" class="wl-card">
           <div class="wl-card-title"><Languages :size="14" style="vertical-align:-2px" /> Site languages</div>
@@ -1243,4 +1281,38 @@ onUnmounted(() => { previewObserver?.disconnect(); clearTimeout(draftTimer); cle
 .se-address .wl-icon-btn { width: 30px; height: 32px; min-width: 30px; display: grid; place-items: center; background: #fff; border: 1px solid #dce5ed; border-radius: 7px; color: #345268; }
 .se-header { padding-inline-start: 28px; }
 @media(max-width:900px) { .se-nav-toggle { display: grid; place-items: center; } }
+
+/* The setup route hosts the same editor outside the dashboard navigation. */
+#app .website-page.se-guided {
+  display:flex; flex-direction:column; width:100%; max-width:none; min-width:0;
+  height:100dvh; margin:0; padding:0;
+}
+.se-setup-header {
+  display:flex; align-items:center; justify-content:space-between; gap:18px; flex:none;
+  background:var(--surface); color:var(--text); padding:14px 24px; border-bottom:1px solid var(--border);
+}
+.se-setup-header h1 { margin:0; font-size:20px; line-height:1.4; padding-inline-start:18px; border-inline-start:1px solid var(--border); }
+.se-setup-header > span { margin-inline-start:auto; font-size:12px; color:var(--text-secondary); }
+.se-back {
+  display:inline-flex; gap:8px; align-items:center; border:0; background:none; padding:0;
+  color:#1e51c1; min-height:44px; cursor:pointer; font:inherit; font-size:14px; font-weight:600;
+}
+.se-back:hover { text-decoration:underline; }
+.se-back:dir(rtl) svg { transform:rotate(180deg); }
+.se-setup-actions { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+.se-setup-actions .wl-btn { flex:1 0 auto; justify-content:center; margin:0; font-size:12px; padding:0 10px; }
+@media(max-width:760px) {
+  #app .website-page.se-guided { height:auto; min-height:100dvh; }
+  .se-setup-header { position:sticky; top:0; z-index:5; gap:8px; padding:10px 14px; }
+  .se-setup-header h1,.se-setup-header > span { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); }
+  .se-setup-header .wl-btn,.se-back { font-size:13px; gap:6px; }
+  .se-setup-header .wl-btn { padding-inline:12px; }
+  .se-guided .se-tabs { top:65px; }
+}
+@media(max-width:360px) {
+  .se-setup-header { padding-inline:10px; }
+  .se-setup-header .wl-btn,.se-back { font-size:12px; }
+  .se-guided .se-panel-scroll { padding:8px; }
+  .se-guided .se-panel .wl-card { padding:12px; }
+}
 </style>

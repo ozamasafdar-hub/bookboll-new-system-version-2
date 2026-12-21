@@ -147,11 +147,14 @@ class BusinessService
             'email'                 => 'required|email|max:255',
             'password'              => 'required|string|min:8|confirmed',
             'country_id'            => 'nullable|integer|exists:countries,id',
+            'bank'                  => 'sometimes|array',
             // Optional for older clients that already completed email verification.
             'email_verification_token' => 'nullable|string|max:128',
         ], \App\Support\BusinessPhone::messages());
-        $bank = \App\Services\BusinessWalletLedger::enabled() ? \App\Support\BusinessBankDetails::validate($request->input('bank',[])) : null;
-
+        // Owners can add a payout bank in their wallet. Older signup forms still submit one.
+        $bank = isset($data['bank']) && BusinessWalletLedger::enabled()
+            ? \App\Support\BusinessBankDetails::validate($data['bank'])
+            : null;
 
         $username = self::normalizeUsername($data['username']);
 

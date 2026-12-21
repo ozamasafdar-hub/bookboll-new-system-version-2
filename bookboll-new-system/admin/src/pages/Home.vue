@@ -2,6 +2,8 @@
 import { computed, inject, ref } from 'vue'
 import { ArrowUpRight, ChevronRight, Copy, ExternalLink, Globe2, Mail, MessageCircle, Pencil, Search, Share2, X } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
+import { setupState } from '../lib/providerSetup.js'
+import { supportSession } from '../lib/businessSupport.js'
 import HomeAnalytics from '../components/HomeAnalytics.vue'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { CAP } from '../lib/permissions.js'
@@ -91,6 +93,7 @@ function moveFocus(step) {
           <button type="button" @click="copyLink()"><Copy :size="16"/>Copy link</button>
           <button type="button" @click="shareSite"><Share2 :size="16"/>Share</button>
         </template>
+        <router-link v-if="editSite && can(CAP.MANAGE_LISTINGS) && !supportSession() && setupState(currentUser)" to="/setup"><ArrowUpRight :size="15"/>Resume setup</router-link>
         <router-link v-if="editSite" to="/brand"><Pencil :size="15"/>{{ live ? 'Edit site' : 'Edit & publish' }}</router-link>
       </div>
     </header>

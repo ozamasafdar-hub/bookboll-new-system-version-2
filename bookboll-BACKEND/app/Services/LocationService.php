@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 use Nnjeim\World\Models\City;
 use Nnjeim\World\Models\Country;
@@ -65,7 +66,13 @@ class LocationService
 
         $search = $request->query('search');
 
+        // World installations can omit coordinates. Keep the usual picker query unchanged.
+        $city = new City();
+        $withCenter = $request->boolean('map_center')
+            && Schema::connection($city->getConnectionName())->hasColumns($city->getTable(), ['latitude', 'longitude']);
+
         $cities = City::select('id', 'name', 'country_id', 'state_id')
+            ->when($withCenter, fn($query) => $query->addSelect('latitude', 'longitude'))
             ->when($request->filled('state_id'), fn($query) => $query->where('state_id', (int) $request->query('state_id')))
             ->when($request->filled('country_id') && ! $request->filled('state_id'), fn($query) => $query->where('country_id', (int) $request->query('country_id')))
             ->when($search, fn($query, $search) => $query->where('name', 'like', "%{$search}%"))
@@ -76,6 +83,10 @@ class LocationService
                 'name'       => $city->name,
                 'country_id' => $city->country_id,
                 'state_id'   => $city->state_id,
+                ...($withCenter ? [
+                    'latitude'  => is_numeric($city->latitude) ? (float) $city->latitude : null,
+                    'longitude' => is_numeric($city->longitude) ? (float) $city->longitude : null,
+                ] : []),
             ])
             ->values();
 

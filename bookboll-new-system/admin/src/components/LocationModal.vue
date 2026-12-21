@@ -24,6 +24,7 @@ import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import {
   fetchVenueDashboard, createVenue, updateVenue, applyVenueHoursToListings, resolveMapsLink, firstError,
 } from '../lib/venues.js'
+import { apiFetch } from '../lib/api.js'
 import { fetchGeographyCountries, fetchGeographyCities } from '../lib/geography.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { useToast } from '../lib/toast.js'
@@ -45,6 +46,8 @@ import {
 import { uploadImage } from '../lib/imageUpload.js'
 
 const props = defineProps({
+  guided:Boolean,
+  venueCountries: Array,
   open: { type: Boolean, default: false },
   initialStep: {type:String,default:'details'},
   editing: { type: Object, default: null },
@@ -225,7 +228,7 @@ function mapCountry(c) {
     id: String(c.id),
     name: c.name,
     iso_code: c.iso_code || c.iso2 || '',
-    currency_code: c.currency_code || null,
+    currency_code: c.currency_code || c.currency || null,
     currency_symbol: c.currency_symbol || null,
     timezone: c.timezone || null,
     status: c.status || 'active',
@@ -237,6 +240,7 @@ function mapCity(c) {
     id: String(c.id),
     name: c.name,
     country_id: String(c.country_id),
+    latitude: c.latitude, longitude: c.longitude,
     state_id: c.state_id != null ? String(c.state_id) : null,
     timezone: c.timezone || null,
     status: c.status || 'active',
@@ -245,6 +249,13 @@ function mapCity(c) {
 
 async function loadRefData() {
   if (countries.value.length) return
+  // Use scoped reference data. Geography settings require platform access.
+  if (isProviderScoped.value) {
+    const rows = props.venueCountries?.length ? props.venueCountries : (await apiFetch('/admin/reference-data')).data?.countries
+    if (!rows?.length) throw new Error('Could not load countries. Please try again.')
+    countries.value = rows.filter(c => c.status === 'active').map(mapCountry)
+    return
+  }
   const all = []
   let page = 1
   let lastPage = 1
@@ -258,12 +269,23 @@ async function loadRefData() {
   countries.value = all
 }
 
+const cityError = ref('')
+const loadingCities = ref('')
 async function ensureCities(countryId) {
+  cityError.value = ''
+  loadingCities.value = ''
   if (!countryId) return
   const cid = String(countryId)
   if (citiesLoadedFor.has(cid)) return
-  const res = await fetchGeographyCities(cid)
-  if (!res.success) return
+  loadingCities.value = cid
+  const res = isProviderScoped.value
+    ? await apiFetch('/admin/locations/cities', { query: { country_id: cid, map_center: 1 } })
+    : await fetchGeographyCities(cid)
+  if (loadingCities.value === cid) loadingCities.value = ''
+  if (!res.success) {
+    if (String(selectedCountryId.value) === cid) cityError.value = 'Could not load cities.'
+    return
+  }
   const mapped = (res.data?.cities || []).map(mapCity)
   cities.value = [
     ...cities.value.filter(c => String(c.country_id) !== cid),
@@ -329,6 +351,7 @@ watch(() => props.open, async (v) => {
   mapsLinkStatus.value = ''
   lastResolvedLink = ''
   pinPlace.value = null
+  typedAddress.value = false
   imgError.value = ''
   tab.value = props.initialStep==='schedule'?'schedule':'details'
   transferOpen.value=false
@@ -389,8 +412,8 @@ watch(() => props.open, async (v) => {
 })
 
 // ── Local "save as draft" for the location form ──────────────────────────────
-function locationDraftKey() { return props.editing?.id ? `location_${props.editing.id}` : 'location_new' }
-function locationDraftSnapshot() { return { form: form.value, hours: hours.value, selectedCountryId: selectedCountryId.value } }
+function locationDraftKey() { return props.editing?.id ? `location_${props.editing.id}` : props.guided ? 'setup_location_new_'+currentOwnerUserId.value : 'location_new' }
+function locationDraftSnapshot() { return { typedAddress: typedAddress.value, form: form.value, hours: hours.value, selectedCountryId: selectedCountryId.value } }
 async function offerLocationDraft() {
   const key = locationDraftKey()
   const d = loadFormDraft(key)
@@ -401,6 +424,7 @@ async function offerLocationDraft() {
     confirmText: 'Resume draft', cancelText: 'Start fresh',
   })
   if (resume) {
+    typedAddress.value = !!d.data.typedAddress
     if (d.data.form) form.value = { ...form.value, ...d.data.form }
     if (Array.isArray(d.data.hours)) hours.value = d.data.hours
     if (d.data.selectedCountryId !== undefined) selectedCountryId.value = d.data.selectedCountryId
@@ -410,9 +434,20 @@ async function offerLocationDraft() {
   }
 }
 
-// Re-fit the map whenever we return to the details tab (it was display:none).
+// Center the view on the city without saving a pin for the provider.
+const typedAddress = ref(false)
+function centerVenueMap() {
+  if (hasMapPin.value) {
+    mapInst.setView([Number(form.value.latitude), Number(form.value.longitude)], 14)
+    return
+  }
+  const city = cities.value.find(c => c.id === String(form.value.city_id))
+  const lat = parseFloat(city?.latitude), lng = parseFloat(city?.longitude)
+  if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) mapInst.setView([lat, lng], 12)
+  else mapInst.setView([20, 0], 2)
+}
 watch(tab, async (t) => {
-  if (t === 'map') { await nextTick(); if (mapInst) mapInst.invalidateSize(); else initMap() }
+  if (t === 'map') { await nextTick(); if (mapInst) { mapInst.invalidateSize(); centerVenueMap() } else initMap() }
 })
 
 // ── Leaflet map picker ──
@@ -480,9 +515,10 @@ function initMap() {
   if (!mapEl.value) return
   if (mapInst) { mapInst.invalidateSize(); return }
   const hasPoint = hasMapPin.value
-  const lat = hasPoint ? Number(form.value.latitude) : 25.2048
-  const lng = hasPoint ? Number(form.value.longitude) : 55.2708
-  mapInst = L.map(mapEl.value, { zoomControl: true }).setView([lat, lng], hasPoint ? 14 : 5)
+  const lat = Number(form.value.latitude)
+  const lng = Number(form.value.longitude)
+  mapInst = L.map(mapEl.value, { zoomControl: true })
+  centerVenueMap()
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
     attribution: '&copy; OpenStreetMap contributors',
@@ -494,7 +530,10 @@ function initMap() {
 function destroyMap() {
   if (mapInst) { mapInst.remove(); mapInst = null; markerInst = null }
 }
-onBeforeUnmount(destroyMap)
+onBeforeUnmount(() => {
+  destroyMap()
+  if (props.open) popDirtyScope()
+})
 
 // ── Reverse geocode (OpenStreetMap Nominatim) → auto-fill country/city/address ──
 const geoStatus = ref('idle')   // idle | detecting | done | error
@@ -518,13 +557,14 @@ async function reverseGeocode(lat, lng) {
       headers: { 'Accept-Language': 'en' },
     })
     const data = await res.json()
+    if (!props.open || Math.abs(form.value.latitude-lat) > 1e-6 || Math.abs(form.value.longitude-lng) > 1e-6) return
     const addr = data.address || {}
     const iso = (addr.country_code || '').toUpperCase()
     const matchedCountry = countries.value.find(c => c.iso_code === iso)
     const cityCandidates = [addr.city, addr.town, addr.municipality, addr.village, addr.city_district, addr.county, addr.state_district, addr.state, addr.region]
       .map(v => String(v || '').trim()).filter(Boolean)
     let matchedCity = null
-    if (matchedCountry) {
+    if (matchedCountry && !(props.guided && form.value.city_id)) {
       const countryChanged = String(selectedCountryId.value || '') !== String(matchedCountry.id)
       selectedCountryId.value = String(matchedCountry.id)
       await ensureCities(matchedCountry.id)
@@ -555,11 +595,9 @@ async function reverseGeocode(lat, lng) {
       countryKnown: !!matchedCountry,
       cityMatched: !!matchedCity,
     }
-    // The address follows the pin. This form has no address input, so whatever
-    // is in the field came from an earlier pin — keeping it after the pin moved
-    // left venues in Qatar labelled "Dubai Emirate, United Arab Emirates".
-    if (data.display_name) {
-      form.value.address = data.display_name.split(',').slice(0, 3).map(v => v.trim()).join(', ')
+    // Keep a manually entered street address when the pin is adjusted.
+    if (data.display_name && !typedAddress.value) {
+      form.value.address = data.display_name.split(',').slice(0, 3).map(v => v.trim()).join(', ').slice(0,255)
     }
   } catch { /* keep coords even if reverse geocode fails */ }
 }
@@ -679,6 +717,7 @@ async function save(andClose = true) {
       // Empty owner = Bookboll-owned facility (owner_user_id NULL drives the
       // payment-split logic in NewBookingDrawer / wallet).
       ...(editingExisting.value ? {} : { owner_user_id: form.value.owner_user_id || null }),
+      ...(props.guided && !editingExisting.value ? {approval_status:'pending'} : {}),
       name: form.value.name,
       city_id: form.value.city_id || null,
       // The venue is filed under its CITY's country. Said explicitly so a stale
@@ -724,7 +763,7 @@ async function save(andClose = true) {
     }
 
     if (andClose) {
-      toast.success(wasNew ? 'Venue created' : 'Venue updated')
+      if (!props.guided) toast.success(wasNew ? 'Venue created' : 'Venue updated')
       emit('saved', saved)
     } else {
       toast.success(wasNew ? 'Venue created — now set weekly hours' : 'Saved')
@@ -781,12 +820,12 @@ async function applyScheduleToSelected() {
   <teleport to="body">
   <VenueTransfer v-if="open && transferOpen" :venue-id="editingId" :venue-name="form.name" :current-owner="ownerLabel" @close="transferOpen=false" @transferred="transferred"/>
   <BusinessFeeManagement v-if="open && feeSettingsOpen && isSuperAdmin" :venue="{ id: editingId, name: form.name }" @close="feeSettingsOpen=false" @saved="emit('fees-updated')" />
-  <div v-if="open" class="bb-drawer-backdrop" style="z-index:3200" @click.self="close">
+  <div v-if="open" class="bb-drawer-backdrop" :class="{'ps-venue':guided}" style="z-index:3200" @click.self="!guided && close()">
     <div ref="dialogEl" class="bb-drawer creation-drawer" :style="adminBrandVars" role="dialog" aria-modal="true" aria-labelledby="venue-editor-title" @keydown="editorKeydown" @keydown.esc.stop="close" @input="markDirty" @change="markDirty">
       <div class="bb-drawer-header">
         <div>
           <div id="venue-editor-title" class="bb-drawer-title">{{ editingExisting ? 'Edit venue' : 'Add a venue' }}</div>
-          <div class="bb-drawer-subtitle">Set up your venue, then add the listings customers can book.</div>
+          <div v-if="!guided" class="bb-drawer-subtitle">Set up your venue, then add the listings customers can book.</div>
         </div>
         <button class="bb-drawer-close" aria-label="Close venue editor" :disabled="saving" @click="close"><X :size="18" /></button>
       </div>
@@ -794,9 +833,9 @@ async function applyScheduleToSelected() {
       <div v-if="loading" class="cf-loading" role="status">Loading venue settings…</div>
       <div v-else-if="loadFailed" class="cf-loading" role="alert">{{ errorMsg }} Your existing venue has not been changed.</div>
       <div v-show="!loading && !loadFailed" class="cf-workspace" :inert="saving || loading || loadFailed">
-        <CreationSteps :steps="VENUE_STEPS" :active="tab" @select="goVenueStep" />
+        <CreationSteps v-if="!guided" :steps="VENUE_STEPS" :active="tab" @select="goVenueStep" />
         <div ref="bodyEl" class="bb-drawer-body lm-body">
-          <div class="cf-context"><h2>{{ venueStep.label }}</h2><p>{{ venueStepDescription }}</p></div>
+          <div class="cf-context"><h2><component v-if="guided" :is="({details:Building2,map:MapPin,schedule:Clock,review:Check})[tab]" :size="19" aria-hidden="true"/>{{ venueStep.label }}</h2><p v-if="!guided">{{ venueStepDescription }}</p></div>
           <div v-show="tab === 'details'" class="cf-form-card">
           <!-- Facility ownership (admins only) -->
           <div v-if="isSuperAdmin || isCountryAdmin" class="form-group" style="margin-bottom:16px;">
@@ -813,7 +852,7 @@ async function applyScheduleToSelected() {
             <button v-if="editingExisting && isSuperAdmin" type="button" class="btn btn-secondary btn-sm" style="margin-top:12px" @click="beginTransfer">Change business</button>
             <button v-if="editingExisting && isSuperAdmin" type="button" class="btn btn-secondary btn-sm" style="margin-top:12px;margin-left:8px" @click="feeSettingsOpen=true"><DollarSign :size="14"/> Transaction fees</button>
           </div>
-          <div v-else class="assigned-chip" style="margin-bottom:16px;">
+          <div v-else-if="!guided" class="assigned-chip" style="margin-bottom:16px;">
             <Building2 :size="13" />Business: <strong>{{ providerName(form.owner_user_id) || 'Your business' }}</strong>
           </div>
 
@@ -834,22 +873,23 @@ async function applyScheduleToSelected() {
             </div>
             <div class="form-group">
               <label for="venue-city" class="form-label">City <span style="color:var(--danger-ink)">*</span></label>
-              <select id="venue-city" v-model="form.city_id" :class="{ 'input-invalid': triedSave && !form.city_id }" :disabled="!selectedCountryId">
-                <option value="">{{ selectedCountryId ? 'Select city' : 'Select country first' }}</option>
+              <select id="venue-city" v-model="form.city_id" :class="{ 'input-invalid': triedSave && !form.city_id }" :disabled="!selectedCountryId || !!loadingCities || !!cityError">
+                <option value="">{{ loadingCities ? 'Loading cities…' : selectedCountryId ? 'Select city' : 'Select country first' }}</option>
                 <option v-for="c in citiesForCountry" :key="c.id" :value="c.id">{{ c.name }}</option>
               </select>
+              <span v-if="cityError" role="alert" class="form-hint">{{ cityError }} <button type="button" class="btn btn-ghost" @click="ensureCities(selectedCountryId)">Try again</button></span>
             </div>
           </div>
 
           <!-- A payout wallet (any country) enables full online payments anywhere; a local
                wallet for this country is created automatically so earnings stay in local currency. -->
-          <p v-if="isProviderScoped && selectedCountryId" class="lm-country-hint">
+          <p v-if="!guided && isProviderScoped && selectedCountryId" class="lm-country-hint">
             Prices use this venue’s currency. Choose payment options when you create a listing.
           </p>
 
           <!-- Inherited geo preview -->
           <div v-if="resolvedGeo.timezone || resolvedGeo.currency" class="geo-inherited-preview">
-            <div class="geo-inherited-title">Currency &amp; time zone</div>
+            <div class="geo-inherited-title">{{ resolvedGeo.timezone ? 'Currency & time zone' : 'Venue currency' }}</div>
             <div class="geo-inherited-pills">
               <span v-if="resolvedGeo.timezone" class="geo-pill"><Clock :size="11" />{{ resolvedGeo.timezone }}</span>
               <span v-if="resolvedGeo.currency" class="geo-pill"><DollarSign :size="11" />{{ resolvedGeo.currencySymbol }} {{ resolvedGeo.currency }}</span>
@@ -888,6 +928,10 @@ async function applyScheduleToSelected() {
 
           </div>
           <div v-show="tab === 'map'" class="cf-form-card">
+          <div v-if="guided" class="form-group">
+            <label class="form-label" for="venue-address">Street address <span class="opt-tag">optional</span></label>
+            <input id="venue-address" v-model="form.address" maxlength="255" autocomplete="street-address" placeholder="Street, building and entrance" @input="typedAddress = true" />
+          </div>
           <!-- Map picker -->
           <div class="form-group" style="margin-top:14px;">
             <label class="form-label"><MapIcon :size="13" style="vertical-align:-2px;" /> Pin the location on the map</label>
@@ -1005,8 +1049,8 @@ async function applyScheduleToSelected() {
       </div>
       <div v-show="!loading && !loadFailed" class="cf-footer">
         <p v-if="errorMsg" class="cf-footer-error" role="alert">{{ errorMsg }}</p>
-        <span class="cf-footer-note">{{ saving ? 'Saving your venue…' : 'Changes are saved only when you finish. Drafts stay in this browser.' }}</span>
-        <button class="btn btn-secondary" :disabled="saving || uploading" @click="saveLocationDraftNow">Save draft &amp; exit</button>
+        <span v-if="!guided" class="cf-footer-note">{{ saving ? 'Saving your venue…' : 'Changes are saved only when you finish. Drafts stay in this browser.' }}</span>
+        <button class="btn btn-secondary" :disabled="saving || uploading" @click="saveLocationDraftNow">{{ guided ? 'Save draft' : 'Save draft & exit' }}</button>
         <button v-if="tab !== 'details'" class="btn btn-secondary" :disabled="saving" @click="goVenueStep(VENUE_STEPS[venueStepIndex - 1].id)">Back</button>
         <button v-if="tab !== 'review'" class="btn btn-primary" :disabled="saving || uploading" @click="saveAndContinue">{{ tab === 'schedule' ? 'Review venue' : 'Continue' }}</button>
         <button v-else class="btn btn-primary" :disabled="saving || uploading" @click="save()">{{ saving ? 'Saving…' : (editingExisting ? 'Save changes' : 'Create venue') }}</button>
@@ -1142,5 +1186,24 @@ async function applyScheduleToSelected() {
 
   /* Maps-link row: let the URL input shrink cleanly at 344px */
   .maps-link-row input { min-width: 0; }
+}
+</style>
+
+<style scoped>
+.bb-drawer-backdrop.ps-venue { justify-content:center; background:var(--bg) }
+.ps-venue .creation-drawer { width:min(880px,100%); max-width:100%; box-shadow:none; border-inline:1px solid var(--border); animation:none }
+@media (min-width:761px) {
+  .bb-drawer-backdrop.ps-venue { align-items:center; padding:20px; animation:none; backdrop-filter:none }
+  .ps-venue .creation-drawer { height:min(980px,100%); border:1px solid var(--border); border-radius:20px; overflow:hidden }
+}
+.ps-venue .cf-workspace { grid-template-columns:minmax(0,1fr) }
+.ps-venue .cf-context h2 { display:flex; align-items:center; gap:10px }
+.ps-venue .cf-context svg { color:var(--primary-ink) }
+.ps-venue .cf-footer .btn:first-of-type { margin-inline-end:auto }
+@media(max-width:530px) {
+  .ps-venue .cf-footer { display:flex; flex-wrap:wrap; padding:10px 12px max(12px,env(safe-area-inset-bottom)); gap:6px }
+  .ps-venue .cf-footer button.btn { width:auto; min-height:44px; padding-inline:10px; font-size:13px; flex:auto }
+  .ps-venue .cf-footer .btn:first-of-type { flex:0 1 auto; background:transparent; color:var(--primary-ink); border-color:transparent; padding-inline:3px }
+  .ps-venue .cf-footer-error { flex-basis:100% }
 }
 </style>

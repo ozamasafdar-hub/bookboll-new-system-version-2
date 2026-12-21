@@ -80,8 +80,8 @@ onMounted(() => { loadAdminBrand() })
 const area = computed(() => route.meta?.area || 'customer')
 
 // Apply the dashboard palette only while its shell is active.
-watch(area, (a) => {
-  if (typeof document !== 'undefined') document.documentElement.classList.toggle('adm-shell', a === 'admin')
+watch([area, () => route.path], ([a, path]) => {
+  if (typeof document !== 'undefined') document.documentElement.classList.toggle('adm-shell', a === 'admin' || path === '/get-started')
 }, { immediate: true })
 
 // Admin + auth areas are private — keep them out of search. On the public storefront this
@@ -97,6 +97,8 @@ const { currentUser, activeUserId, allUsers, switchableUsers, role, isSuperAdmin
 const policyUser = computed(() => authUser.value && isProviderScoped.value && !needsAccountChoice.value && !supportSession() ? currentUser.value?.id : null)
 const cleared = ref(null)
 watch(policyUser, () => { cleared.value = null }, {flush:'sync'})
+const setupPage = computed(() => route.path === '/setup')
+const setupAllowed = computed(() => !supportSession() && canAccessPage('/setup',role.value,currentOverrides.value))
 const canProceed = computed(() => !!currentUser.value && !needsAccountChoice.value && (!policyUser.value || cleared.value === policyUser.value))
 
 watch(() => canProceed.value && authUser.value, (u) => { if (u) ensurePlan() }, { immediate: true })
@@ -184,6 +186,7 @@ watch([role, () => route.path, currentUser], () => {
   // them a revoked page stays reachable by direct URL and a granted page
   // redirects away the moment it's opened.
   if (area.value !== 'admin' || !currentUser.value) return
+  if (setupPage.value && !setupAllowed.value) { router.replace('/admin'); return }
   if (['/bookboll-balance','/payout-requests'].includes(route.path) && !isSuperAdmin.value && !currentUser.value?.platform_scope_all) {router.replace('/bookings');return}
   if (route.path === '/team' && canAccessPage('/team/businesses', role.value, currentOverrides.value)) {
     router.replace({path:'/team/businesses', query:route.query, hash:route.hash})
@@ -231,6 +234,10 @@ const initials = computed(() => {
   <!-- Admin dashboard shell -->
   <div v-else class="app" :class="{ 'app--site-editor': isSiteEditor, 'app--nav-collapsed': railCollapsed }" :style="adminBrandVars">
     <template v-if="canProceed">
+    <main v-if="setupPage" class="provider-setup-main">
+      <router-view v-if="setupAllowed" :key="currentUser.id" />
+    </main>
+    <template v-else>
     <!-- Labeled desktop navigation; groups open by click and keyboard. -->
     <aside id="dashboard-rail" class="rail" aria-label="Dashboard navigation">
       <router-link to="/admin" class="rail-home" aria-label="Bookboll dashboard" :title="railCollapsed ? 'Bookboll dashboard' : undefined">
@@ -331,6 +338,7 @@ const initials = computed(() => {
 
     <div v-if="sidebarOpen" class="overlay" @click="sidebarOpen=false"></div>
 
+    </template>
     <ToastHost />
     <ConfirmDialog />
     <Teleport to="body"><div :style="adminBrandVars"><UpgradeModal /></div></Teleport>
@@ -343,6 +351,8 @@ const initials = computed(() => {
 </template>
 
 <style>
+#app .app:has(> .provider-setup-main) { display:block; height:auto; min-height:100dvh }
+.provider-setup-main { width:100%; min-width:0 }
 #app .app .rail, #app .app .topbar { top: var(--business-support-height, 0px); }
 #app .app .rail { height: calc(100vh - var(--business-support-height, 0px)); }
 </style>
