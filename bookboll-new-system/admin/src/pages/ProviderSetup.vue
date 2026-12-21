@@ -5,7 +5,6 @@ import { ArrowRight, CalendarDays, ChevronRight, CircleCheck, IdCard, MapPin, Pl
 import { apiFetch } from '../lib/api.js'
 import { firstError } from '../lib/venues.js'
 import { useCurrentUser } from '../lib/currentUser.js'
-import { notifySetupChanged } from '../lib/overview.js'
 import { setupState, rememberSetup, completeSetup, setupAvailability, setupListings, venueForSetup } from '../lib/providerSetup.js'
 import SetupThemeToggle from '../components/SetupThemeToggle.vue'
 import SetupCourt from '../components/SetupCourt.vue'
@@ -72,7 +71,6 @@ function venueAdded(venue) {
   // A nested venue response has no membership rates. Load those before
   // pricing without unmounting the membership the owner is working on.
   if (editor.value === 'membership') refresh()
-  notifySetupChanged()
 }
 async function venueSaved(venue) {
   openVenue.value = false
@@ -93,7 +91,6 @@ function returnToListings() {
 }
 function listingSaved(row,draft = false) {
   if (row?.location_id) venueId.value = String(row.location_id)
-  notifySetupChanged()
   returnToListings()
   saved.value = draft ? 'Membership draft saved' : 'Listing saved'
 }
@@ -105,7 +102,6 @@ function openSite() {
 }
 function finish() {
   completeSetup(account)
-  notifySetupChanged()
   router.replace('/admin')
 }
 </script>

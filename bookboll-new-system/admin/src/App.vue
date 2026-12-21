@@ -13,7 +13,6 @@ import { visibleNavigation, isCurrentItem } from './lib/navGroups.js'
 import DashboardNav from './components/DashboardNav.vue'
 import { useCurrentUser } from './lib/currentUser.js'
 import PublishNag from './components/PublishNag.vue'
-import SetupCoach from './components/SetupCoach.vue'
 import AppDownloadCard from './components/AppDownloadCard.vue'
 import { appPromptContext, insideInstalledApp } from './lib/mobileApps.js'
 import { adminTheme, toggleAdminTheme, setSetupMode } from './lib/adminTheme.js'
@@ -156,7 +155,6 @@ function businessNameFor(u) {
 }
 
 const currentBusinessName = computed(() => businessNameFor(currentUser.value))
-const appCardVisible = ref(false)
 const appContext = computed(() => appPromptContext({ audience: 'admin', path: route.path, signedIn: !!authUser.value && !!currentUser.value && !needsAccountChoice.value, businessUser: isProviderScoped.value }))
 const appDownloadCard = ref(null)
 const appDownloadAvailable = ref(false)
@@ -332,10 +330,8 @@ const initials = computed(() => {
       <main class="content">
         <PublishNag v-if="!isSiteEditor && route.path !== '/admin'" />
         <router-view :key="route.path.startsWith('/team') ? route.path : undefined" />
-        <AppDownloadCard v-if="showFloatingHelp" ref="appDownloadCard" :visit-key="route.path" :account-id="currentUser?.id" audience="admin" :context="appContext" :blocked="sidebarOpen || accountOpen" @visibility-change="appCardVisible = $event" />
+        <AppDownloadCard v-if="showFloatingHelp" ref="appDownloadCard" :visit-key="route.path" :account-id="currentUser?.id" audience="admin" :context="appContext" :blocked="sidebarOpen || accountOpen" />
       </main>
-      <!-- Floating setup guide (providers): one step at a time, bottom-right -->
-      <SetupCoach v-if="route.path !== '/admin'" v-show="showFloatingHelp && !sidebarOpen && !appCardVisible" />
     </div>
 
     <div v-if="sidebarOpen" class="overlay" @click="sidebarOpen=false"></div>

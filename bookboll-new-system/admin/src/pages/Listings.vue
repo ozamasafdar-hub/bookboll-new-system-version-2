@@ -69,7 +69,6 @@ const COMMON_TIMEZONES = [
 ]
 
 import WeeklyHours from '../components/WeeklyHours.vue'
-import { notifySetupChanged } from '../lib/overview.js'
 import LocationModal from '../components/LocationModal.vue'
 import EmptyState from '../components/EmptyState.vue'
 import PricingGrid from '../components/PricingGrid.vue'
@@ -615,9 +614,6 @@ async function onLocationSaved(loc) {
   if (!locEditing.value && !locFromListingForm.value && loc?.id) createdVenue.value = loc
   locModal.value = false
   await loadList()
-  // The setup guide sits on this same page — tell it the venue step is done,
-  // otherwise it keeps asking for the venue that was just added.
-  notifySetupChanged()
   // Created from the listing form's dropdown → assign it to the listing right
   // away (through the normal change path, so the add-on/resource detach
   // confirmation still applies when relevant).
@@ -1894,7 +1890,6 @@ async function save() {
     })
   }
 
-  notifySetupChanged()   // moves the setup guide past "Add your first listing"
   clearDirty()
   clearFormDraft(savedDraftKey)   // a real save supersedes any local draft
   if (props.guided) {
