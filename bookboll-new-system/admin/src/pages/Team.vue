@@ -24,7 +24,7 @@ import { askConfirm } from '../lib/confirm.js'
 import { pushToast } from '../lib/toast.js'
 import { markDirty, clearDirty, confirmDiscardIfDirty } from '../lib/unsavedGuard.js'
 import { useCurrentUser } from '../lib/currentUser.js'
-import { Clock3, UserRoundX, PhoneOff, ArrowDownWideNarrow, Phone, MessageCircle, Copy, KeyRound, RefreshCw, ExternalLink, Plus, Search, Trash2, Pencil as Edit2, X, Shield, ShieldCheck, Eye, BarChart3, UserCog, User, MapPin, Building2, AtSign, Users, UsersRound, ChevronDown, Info, Crown, CircleArrowDown } from 'lucide-vue-next'
+import { ShieldAlert, UserRoundX, PhoneOff, ArrowDownWideNarrow, Phone, MessageCircle, Copy, KeyRound, RefreshCw, ExternalLink, Plus, Search, Trash2, Pencil as Edit2, X, Shield, ShieldCheck, Eye, BarChart3, UserCog, User, MapPin, Building2, AtSign, Users, UsersRound, ChevronDown, Info, Crown, CircleArrowDown } from 'lucide-vue-next'
 import PaginationBar from '../components/PaginationBar.vue'
 import FilterBar from '../components/FilterBar.vue'
 import { idIn } from '../lib/geoFilter.js'
@@ -316,7 +316,7 @@ function defaultAdminForm() {
     // owner. Empty = create the business unclaimed, as before.
     assign_owner_user_id: '', assign_owner_role: 'provider_admin',
     commission_rate_facility: null, commission_rate_program: null,
-    business_status: 'approved', description: '', license_number: '',
+    description: '', license_number: '',
     platform_scope_all:false, assigned_city_ids:[], assigned_business_ids:[], assigned_country_ids: [], custom_permissions: {}, assigned_location_ids: [], assigned_listing_ids: [], assigned_program_ids: [],
   }
 }
@@ -364,7 +364,6 @@ function openAdminEdit(u) {
     username: u.username || '', phone: u.phone || '', city_id: u.city_id || '',
     commission_rate_facility: u.commission_rate_facility ?? null,
     commission_rate_program:  u.commission_rate_program  ?? null,
-    business_status: u.business_status || 'pending',
     description: u.description || '', license_number: u.license_number || '',
     platform_scope_all:!!u.platform_scope_all, assigned_city_ids:[...(u.assigned_city_ids||[])], assigned_business_ids:[...(u.assigned_business_ids||[])],
     custom_permissions: u.custom_permissions || {},
@@ -916,6 +915,8 @@ function matchesBusinessLocation(provider) {
     inSelection(filterCity.value, city.id) && inSelection(filterCountry.value, city.country_id ?? provider.country_id))
 }
 
+// Retain explicit restrictions from the former application workflow.
+const directoryState = status => ({ approved:'active', pending:'restricted', rejected:'restricted' }[status] || status)
 const businessMatches = computed(() => {
   const q = search.value.trim().toLowerCase()
   const phone = /^[+\d\s().-]+$/.test(q) ? q.replace(/\D/g, '') : ''
@@ -929,8 +930,9 @@ const businessMatches = computed(() => {
       if (!filterBizTypes.value.some(t => types.includes(t))) return false
     }
     if (filterPlan.value && (filterPlan.value === 'premium') !== isPremiumPlan(p)) return false
-    if (filterState.value && filterState.value !== (p.business_status === 'approved' ? 'active' : p.business_status)) return false
+    if (filterState.value && filterState.value !== directoryState(p.business_status)) return false
     if (!q) return true
+    if (/^#\d+$/.test(q)) return String(p.business_id) === q.slice(1)
     if ([p.business_name, p.username, '@'+p.username, countryName(p.country_id), ...p.cities.map(c => c.name)].some(contains)) return true
     if (phone && p.phone.replace(/\D/g, '').includes(phone)) return true
     return staff.some(u => accountMatch(u) && [u.full_name, u.email, roleLabel(u.role)].some(contains))
@@ -938,7 +940,7 @@ const businessMatches = computed(() => {
 })
 const businessTabs = computed(() => [
   {key:'all', label:'All businesses', icon:Building2, matches:() => true},
-  {key:'pending', label:'Pending review', icon:Clock3, matches:p => p.business_status === 'pending'},
+  {key:'suspended', label:'Suspended', icon:ShieldAlert, matches:p => p.business_status === 'suspended'},
   {key:'no_owner', label:'Needs owner', icon:UserRoundX, matches:p => !p.active_owner_count},
   {key:'no_phone', label:'Missing phone', icon:PhoneOff, matches:p => !p.contact},
 ].map(tab => ({...tab, count:businessMatches.value.filter(g => tab.matches(g.provider)).length})))
@@ -963,6 +965,18 @@ const teamAccessWarning = computed(() => ownerAccessWarning(editing.value, team.
 function clearBusinessFilters() {
   search.value = ''; filterState.value = ''; filterCountry.value = []; filterCity.value = []; filterBizTypes.value = []; filterPlan.value = ''; directoryStatus.value = ''; directoryRole.value = ''; directoryLogin.value = ''; businessQuickFilter.value = 'all'
 }
+
+// Signup alerts use the exact business ID. Only search records in the staff member's directory.
+watch(() => route?.query?.business, (id, previous) => {
+  if (teamView.value !== 'businesses') return
+  if (typeof id === 'string' && /^[1-9]\d*$/.test(id)) {
+    clearBusinessFilters()
+    search.value = '#' + id
+    if (previous !== undefined || businesses.value.length) load()
+  } else if (previous && search.value === '#' + previous) {
+    search.value = ''
+  }
+}, {immediate:true})
 
 // Open invite modal pre-filled with a company assignment
 function openAddStaffFor(providerId) {
@@ -1099,8 +1113,8 @@ function avatarColor(id) {
           <div v-if="teamView==='businesses'" class="lf-field">
             <label for="business-state">Business status</label>
             <select id="business-state" v-model="filterState" class="lf-select">
-              <option value="">All businesses</option><option value="active">Active</option><option value="pending">Pending review</option>
-              <option value="suspended">Suspended</option><option value="rejected">Not approved</option>
+              <option value="">All businesses</option><option value="active">Active</option>
+              <option value="suspended">Suspended</option><option v-if="providerGroups.some(g => directoryState(g.provider.business_status) === 'restricted')" value="restricted">Restricted</option>
             </select>
           </div>
           <div class="lf-field"><label for="account-state">Account status</label><select id="account-state" v-model="directoryStatus" class="lf-select"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="blocked">Blocked</option><option v-if="teamView==='platform'" value="pending">Pending</option></select></div>
@@ -1428,7 +1442,7 @@ function avatarColor(id) {
   font-size:13px; font-weight:550; padding:14px 2px; color:var(--text-secondary);
   background:transparent; border:0; border-bottom:2px solid transparent; margin-bottom:-1px;
 }
-.business-tabs .pending svg { color:var(--warning-ink); }
+.business-tabs .suspended svg { color:var(--danger-ink); }
 .business-tabs .no_owner svg { color:var(--purple-ink); }
 .business-tabs .no_phone svg { color:var(--info-ink); }
 .business-tabs b { font-size:11px; background:var(--surface-hover); border-radius:6px; padding:2px 6px; }

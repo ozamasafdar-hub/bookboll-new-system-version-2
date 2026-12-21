@@ -80,7 +80,6 @@ import PickerSelect from '../components/PickerSelect.vue'
 import InfoTip from '../components/InfoTip.vue'
 import { createTouchReorder } from '../lib/touchReorder.js'
 import { useCurrentUser } from '../lib/currentUser.js'
-import { logAudit } from '../lib/audit.js'
 import { useJurisdiction } from '../lib/jurisdiction.js'
 import { downloadCSV } from '../lib/useExport.js'
 import { SLOT_DURATIONS, BUFFER_OPTIONS, previewSlots, durationLabel, toMinutes, toTimeStr, generateSlots, fmt12, fmtRange12, bookableSlots, daysLabel, DAY_LABELS, normalizeCustomSlots, validateCustomSlots, slotLength } from '../lib/slots.js'
@@ -1916,11 +1915,6 @@ async function save() {
   }
   if (stageMode === 'full' && previousSnapshot) body.previous_snapshot = previousSnapshot
 
-  if (userRole.value === 'provider' && (stageMode === 'full' || stageMode === 'content')) {
-    body.submitted_at = new Date().toISOString()
-    body.submitted_by_name = currentUser.value?.full_name || currentUser.value?.business_name || currentUser.value?.name || ''
-  }
-
   const res = editing.value
     ? await updateListing(editing.value.id, body)
     : await createListing(body)
@@ -1933,15 +1927,6 @@ async function save() {
 
   const savedListing = res.data?.listing
   if (savedListing) editing.value = { ...editing.value, ...savedListing }
-
-  if (userRole.value === 'provider' && (stageMode === 'full' || stageMode === 'content')) {
-    logAudit({
-      action: 'submitted', entity_type: 'listing', entity_id: savedListing?.id || editing.value?.id,
-      details: stageMode === 'content'
-        ? `Submitted updated content (title/description/photos) for “${form.value.name}” for review`
-        : `${wasEdit ? 'Resubmitted' : 'Submitted'} listing “${form.value.name}” for review`,
-    })
-  }
 
   clearDirty()
   clearFormDraft(savedDraftKey)   // a real save supersedes any local draft

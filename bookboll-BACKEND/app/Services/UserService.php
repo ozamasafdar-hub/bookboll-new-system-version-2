@@ -1123,7 +1123,7 @@ class UserService
                     'username'        => $username,
                     'business_types'  => array_values($formData['business_types'] ?? []),
                     'country_id'      => $formData['country_id'] ?? null,
-                    'status'          => Business::STATUS_PENDING,
+                    'status'          => Business::STATUS_ACTIVE,
                     'brand_subdomain' => $username,
                 ]);
             }

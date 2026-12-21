@@ -17,11 +17,12 @@ for (const node of parseJs(code, { sourceType: 'module' }).program.body.slice().
   else if (node.type === 'ExportDefaultDeclaration') code = code.slice(0,node.start) + 'return ' + code.slice(node.declaration.start)
 }
 
-function mount(t, { role = 'super_admin', fail = false, supported = true } = {}) {
+function mount(t, { role = 'super_admin', fail = false, supported = true, route } = {}) {
   const scope = vue.effectScope(), requests = [], noop = () => {}
   const context = { loadUserContext: noop, isSuperAdmin: vue.ref(role === 'super_admin'), isCountryAdmin: vue.ref(false), role: vue.ref(role), currentUser: vue.ref({ id: 1 }), currentOwnerUserId: vue.ref(null), currentUsername: vue.ref(''), assignedCountryIds: vue.ref([]), assignedLocationIds: vue.ref([]) }
   const imports = new Proxy({
     vue: { ...vue, onMounted: noop },
+    'vue-router': { useRoute: () => route },
     '../lib/businessTeam.js': team,
     '../lib/businessPhone.js': phone,
     '../lib/businessTypes.js': types,
@@ -164,7 +165,7 @@ test('directory uses business and venue geography, independent of where staff li
 test('business filters and counts reflect search, dates, and listing totals', t => {
   const {state:s}=mount(t)
   s.businesses.value=[
-    {id:1,name:'New Club',username:'newclub',phone:'+97455500001',created_at:'2026-11-15',listing_count:3,status:'pending'},
+    {id:1,name:'New Club',username:'newclub',phone:'+97455500001',created_at:'2026-11-15',listing_count:3,status:'suspended'},
     {id:3,name:'Other Club',created_at:'2025-01-01',listing_count:6,status:'active'},
     {id:7,name:'Legacy',listing_count:0,status:'approved'}
   ]
@@ -176,7 +177,8 @@ test('business filters and counts reflect search, dates, and listing totals', t 
   s.filterState.value='active'
   assert.deepEqual(ids(),[3,7])
   s.clearBusinessFilters()
-  s.businessQuickFilter.value='pending'
+  assert.deepEqual(s.businessTabs.value.map(tab=>tab.key), ['all','suspended','no_owner','no_phone'])
+  s.businessQuickFilter.value='suspended'
   assert.deepEqual(ids(),[1])
   s.search.value='+974 5550 0001'
   assert.deepEqual(ids(),[1])
@@ -184,6 +186,16 @@ test('business filters and counts reflect search, dates, and listing totals', t 
   assert.deepEqual(ids(),[1])
   s.search.value='other'
   assert.deepEqual(s.businessTabs.value.map(t=>t.count),[1,0,1,1])
+})
+test('a signup alert finds exactly its business in the permitted directory', t => {
+  const {state:s}=mount(t,{ route:{path:'/team/businesses',query:{business:'12'}} })
+  assert.equal(s.search.value,'#12')
+  s.businesses.value=[{id:123,name:'Team #12',status:'active'}]
+  assert.equal(s.filteredProviderGroups.value.length,0)
+  s.businesses.value.push({id:12,name:'New signup',status:'active'})
+  assert.deepEqual(s.filteredProviderGroups.value.map(g=>g.provider.business_id),[12])
+  s.clearBusinessFilters()
+  assert.equal(s.filteredProviderGroups.value.length,2)
 })
 test('venue filtering includes full-access owners and handles string venue IDs',t=>{
   const {state:s}=mount(t,{role:'provider_admin'})

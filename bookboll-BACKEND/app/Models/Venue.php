@@ -120,6 +120,24 @@ class Venue extends Model
         return $query->where('approval_status', self::APPROVAL_APPROVED);
     }
 
+    /** Old onboarding drafts sometimes marked an untouched venue as pending. */
+    public function scopePendingReview($query)
+    {
+        return $query->where('approval_status', self::APPROVAL_PENDING)
+            ->where(fn ($q) => $q->whereNotNull('submitted_at')
+                ->orWhereNotNull('submitted_by_name')
+                ->orWhereNotNull('previous_snapshot')
+                ->orWhereNotNull('admin_note')
+                ->orWhereExists(fn ($history) => $history->selectRaw('1')->from('approval_decisions')
+                    ->where('entity_type', 'venue')->whereColumn('entity_id', 'venues.id')));
+    }
+
+    public function requiresReview(): bool
+    {
+        return $this->approval_status === self::APPROVAL_PENDING
+            && self::whereKey($this->getKey())->pendingReview()->exists();
+    }
+
     public function country()
     {
         return $this->belongsTo(Country::class);

@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Support\AdminAlerts;
 use App\Support\BusinessDirectory;
 
 use App\Models\Business;
@@ -252,9 +251,9 @@ class BusinessService
                 'username'        => $username,
                 'business_types'  => array_values($data['business_types']),
                 'country_id'      => $data['country_id'] ?? null,
-                'status'          => $this->business::STATUS_PENDING,
+                'status'          => $this->business::STATUS_ACTIVE,
                 'brand_subdomain' => $username,
-                // The site goes live at signup. Business and listing approvals remain separate.
+                // The site goes live at signup. Marketplace listings still need approval.
                 'brand_enabled'   => true,
             ]);
 
@@ -284,10 +283,8 @@ class BusinessService
             $this->emailVerification->consume($data['email']);
         }
 
-        AdminAlerts::toPlatform('provider', 'ok',
-            'New provider signed up — '.($business->name ?: $user->name),
-            'Review and approve their business', '/approvals?type=business&review='.$business->id,
-            $business->country_id ? (int) $business->country_id : null);
+        // Notify staff of the signup without creating a marketplace review.
+        rescue(fn () => PlatformActions::submission('business', $business->id));
 
         $token = $user->createToken('bookboll-business-api-token')->plainTextToken;
 

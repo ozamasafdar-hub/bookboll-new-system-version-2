@@ -35,6 +35,8 @@ class Business extends Model
         'other_venue',
     ];
 
+    protected $attributes = ['status' => self::STATUS_ACTIVE];
+
     protected $fillable = [
         'name',
         'phone',

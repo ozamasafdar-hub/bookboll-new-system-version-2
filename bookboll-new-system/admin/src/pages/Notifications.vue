@@ -18,7 +18,7 @@ import ChatNotificationSettings from '../components/ChatNotificationSettings.vue
 const route=useRoute()
 const endpoint='/admin/notifications/center'
 const attention=ref(false), staffRoutes=ref({})
-const staffLabels={signup:'New business signups',listing:'Listings awaiting approval',program:'Programs awaiting approval',venue:'Venues awaiting approval'}
+const staffLabels={signup:'New business signups',listing:'Listings awaiting approval',program:'Programs awaiting approval',venue:'Venue changes to review'}
 const staffIcons={signup:Building2,listing:ClipboardCheck,program:GraduationCap,venue:Building2}
 const tab=ref('mine'), data=ref(null), loading=ref(true), busy=ref(false), error=ref('')
 const prefs=ref({}), routes=ref({}), settings=ref({}), defaults=ref({}), saved=ref('')
@@ -163,7 +163,7 @@ const muted=k=>k.startsWith('email_platform_') ? !prefs.value[k.slice(6)] : k===
         <div v-if="!query&&!data.actionTypes?.length" class="note"><LockKeyhole/><div><b>{{local("Always sent")}}</b><small>{{local("Account security and required updates for your role.")}}</small></div></div>
       </fieldset>
       <fieldset v-else-if="audience==='platform'" :disabled="busy||data.readOnly">
-        <p>{{local('Applications go to global reviewers. Other reviews follow staff assignments.')}}</p>
+        <p>{{local('Signup alerts are informational. Listing reviews follow staff assignments.')}}</p>
         <section class="panel">
           <h2><Mail/>{{local('Optional email alerts')}}</h2>
           <p class="finance-copy">{{local('Staff can opt in with a verified email.')}}</p>

@@ -120,7 +120,9 @@ class BusinessIdentityService
                 'plan'            => 'free',
                 'business_types'  => $data['business_types'] ?? [],
                 'country_id'      => $data['country_id'] ?? null,
-                'status'          => $data['status'] ?? Business::STATUS_PENDING,
+                // Older admin clients still send "pending" when creating a provider.
+                'status'          => ($data['status'] ?? null) === Business::STATUS_SUSPENDED
+                    ? Business::STATUS_SUSPENDED : Business::STATUS_ACTIVE,
                 'idempotency_key' => $data['idempotency_key'],
                 'created_by'      => $user->id,
             ]);

@@ -1,7 +1,7 @@
 <script setup>
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 import {useRoute} from 'vue-router'
-import {Building2,MapPin,ClipboardCheck,GraduationCap,Landmark,TriangleAlert,RefreshCw,ChevronDown,ArrowUpRight,CheckCircle2} from 'lucide-vue-next'
+import {MapPin,ClipboardCheck,GraduationCap,Landmark,TriangleAlert,RefreshCw,ChevronDown,ArrowUpRight,CheckCircle2} from 'lucide-vue-next'
 import {local, tr} from '../lib/noticeLanguage.js'
 import {appLang} from '../lib/autoTranslate.js'
 import {apiFetch} from '../lib/api.js'
@@ -11,12 +11,12 @@ defineEmits(['close'])
 const route=useRoute()
 const categories={
   transfer:['Transfers to review',TriangleAlert],payout:['Payout requests',Landmark],
-  business:['Business applications',Building2],venue:['Venues awaiting approval',MapPin],
+  venue:['Venue changes to review',MapPin],
   listing:['Listings awaiting approval',ClipboardCheck],program:['Programs awaiting approval',GraduationCap]
 }
 const data=ref(null), loading=ref(false), failed=ref(false)
 const counts=computed(()=>props.compact?props.counts:data.value?.counts||{})
-const total=computed(()=>Object.values(counts.value).reduce((n,v)=>n+v,0))
+const total=computed(()=>groups.value.reduce((sum,group)=>sum+group.count,0))
 const groups=computed(()=>Object.keys(categories).filter(k=>counts.value[k]).map(key=>{
   const items=data.value?.items.filter(row=>row.type===key)||[]
   return {key,label:local(categories[key][0]),icon:categories[key][1],count:counts.value[key],items,

@@ -117,17 +117,15 @@ final class VerifyNotificationDelivery extends Command
             $reviewer->setRelation('roles',new \Illuminate\Database\Eloquent\Collection([
                 new \Spatie\Permission\Models\Role(['name'=>'super_admin','guard_name'=>'web']),
             ]));
-            // Only touch the current rollback fixtures. No actions on existing applications.
-            $business->forceFill(['status'=>Business::STATUS_PENDING])->saveQuietly();
+            // New businesses have no approval task. Listings still require review.
             $li->forceFill(['approval_status'=>'pending','submitted_at'=>now()->subDays(3)])->saveQuietly();
             $contains=static fn($type,$id)=>collect(\App\Services\PlatformActions::queue($reviewer)['items'])
                 ->contains(fn($r)=>$r['type']===$type && $r['id']===$id);
-            $check($contains('business',$business->id) && $contains('listing',$li->id),'open staff reviews');
-            $business->forceFill(['status'=>Business::STATUS_ACTIVE])->saveQuietly();
+            $check(!$contains('business',$business->id) && $contains('listing',$li->id),'listing-only staff reviews');
             $li->forceFill(['approval_status'=>'approved'])->saveQuietly();
             $check(!$contains('business',$business->id) && !$contains('listing',$li->id),'resolved staff reviews');
             $this->payoutChecks($business,$user,$check,$contains);
-            $this->info('Staff queue checks passed for business, listing, pending payout and processing transitions.');
+            $this->info('Staff queue checks passed for signups, listings, pending payout and processing transitions.');
             self::rolloutChecks($check);
             $this->info('Six category rollout and rollback checks passed.');
             $this->info('Notification delivery checks passed. Duplicate, schedule, retry, uncertain handoff, access, cancellation and outbound isolation verified.');
@@ -187,9 +185,13 @@ final class VerifyNotificationDelivery extends Command
         $outbox->attempt($again->value('id'));
         $check($again->value('state')==='suppressed','revoked invitation');
 
-        $decision=function($status) use($business,$owner){
-            $id=DB::table('approval_decisions')->insertGetId(['business_id'=>$business->id,'entity_type'=>'business',
-                'entity_id'=>$business->id,'review_version'=>hash('sha256',Str::random(32)),'decision'=>$status,
+        $venue=Venue::withoutEvents(fn()=>Venue::forceCreate(['name'=>'QA review venue','status'=>'active','business_id'=>$business->id,
+            'owner_user_id'=>$owner->id,'approval_status'=>'approved']));
+        $listing=Listing::withoutEvents(fn()=>Listing::forceCreate(['name'=>'QA review listing','venue_id'=>$venue->id,
+            'status'=>'active','base_price'=>100,'capacity'=>4,'slot_duration'=>60,'payment_options'=>[]]));
+        $decision=function($status) use($business,$owner,$listing){
+            $id=DB::table('approval_decisions')->insertGetId(['business_id'=>$business->id,'entity_type'=>'listing',
+                'entity_id'=>$listing->id,'review_version'=>hash('sha256',Str::random(32)),'decision'=>$status,
                 'reason'=>'QA review','actor_id'=>$owner->id,'reviewed'=>'{}','created_at'=>now()]);
             \App\Services\RequestNotices::decision($id);
             return $id;
@@ -199,7 +201,7 @@ final class VerifyNotificationDelivery extends Command
         $outbox->attempt($first->value('id'));
         $check($first->value('state')==='suppressed','superseded decision');
         $message=\App\Services\RequestNotices::resolve($latest->sole());
-        $check($message['to']===$owner->email && str_ends_with($message['body'],'/settings'),'current approval destination');
+        $check($message['to']===$owner->email && str_ends_with($message['body'],'/listings?type=venue'),'current approval destination');
         $outbox->attempt($latest->value('id'));
         $check($latest->value('state')==='preview','approval to current owner');
         $stale=$row('review_changes',$decision('changes_requested'));

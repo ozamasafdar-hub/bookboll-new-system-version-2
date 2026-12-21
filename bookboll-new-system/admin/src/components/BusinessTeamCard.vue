@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { Globe, MapPin, ArrowUpRight, Percent, Layers, LogIn, Ellipsis, ChevronDown, Plus, Phone, MessageCircle, Pencil, KeyRound, Trash2, Crown, Copy, UsersRound } from 'lucide-vue-next'
+import { Globe, MapPin, Percent, Layers, LogIn, Ellipsis, ChevronDown, Plus, Phone, MessageCircle, Pencil, KeyRound, Trash2, Crown, Copy, UsersRound } from 'lucide-vue-next'
 import BusinessPaymentPermission from './BusinessPaymentPermission.vue'
 import { roleLabel } from '../lib/permissions.js'
 import { ownerAccessWarning } from '../lib/businessTeam.js'
@@ -8,7 +8,7 @@ const props=defineProps({ group:Object, expanded:Boolean, superadmin:Boolean, cu
 defineEmits(['toggle','invite','assign','edit','security','remove','plan','fees','contact','copyWebsite','copyPhone','support'])
 const initials = name => (name || '?').split(' ').map(s=>s[0]).slice(0,2).join('').toUpperCase()
 const blocked = member => ownerAccessWarning(member,props.group.staff,props.currentUserId)
-const businessStatus = status => ({active:'Active',approved:'Active',pending:'Pending',suspended:'Suspended',rejected:'Not approved',inactive:'Inactive'}[status] || 'Unknown')
+const businessStatus = status => ({active:'Active',approved:'Active',pending:'Restricted',suspended:'Suspended',rejected:'Restricted',inactive:'Inactive'}[status] || 'Unknown')
 const p = computed(() => props.group.provider)
 const name = computed(() => p.value.business_name || p.value.full_name || 'Unnamed business')
 const siteLabel = computed(() => p.value.brand_enabled ? 'Open website' : 'Preview draft site')
@@ -62,8 +62,7 @@ const more = ref(false)
       </div>
       <div class="biz-joined"><time :datetime="joined ? p.created_at : undefined">{{ joined || '—' }}</time><small>Joined</small></div>
       <div class="biz-status">
-        <router-link v-if="superadmin && p.business_status==='pending'" :to="{path:'/approvals',query:{type:'business',review:p.business_id}}" class="state pending" :aria-label="'Review business '+name">Review <ArrowUpRight :size="13"/></router-link>
-        <span v-else class="state" :class="p.business_status">{{ businessStatus(p.business_status) }}</span>
+        <span class="state" :class="p.business_status">{{ businessStatus(p.business_status) }}</span>
         <small :class="{premium}" :title="premium && p.plan_override_expires_on ? 'Premium through '+p.plan_override_expires_on : ''">
           <Crown v-if="premium" :size="13"/>{{ premium ? 'Premium' : 'Free' }}
         </small>
@@ -150,7 +149,7 @@ const more = ref(false)
 .biz-status .active,.biz-status .approved { color:var(--positive-ink); background:var(--positive-bg); }
 .biz-status .active:before,.biz-status .approved:before { content:''; height:6px; width:6px; background:currentColor; border-radius:50%; }
 .biz-status .pending { color:var(--warning-ink); background:var(--warning-bg); }
-.biz-status a:hover,.business-summary .add-owner:hover { text-decoration:underline; }
+.business-summary .add-owner:hover { text-decoration:underline; }
 .biz-status .suspended,.biz-status .rejected { color:var(--danger-ink); background:var(--danger-bg); }
 .biz-status small { padding-inline:4px; }
 .biz-status .premium { color:var(--purple-ink); }

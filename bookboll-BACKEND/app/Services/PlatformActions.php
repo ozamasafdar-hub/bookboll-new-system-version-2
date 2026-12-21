@@ -13,13 +13,13 @@ use Ramsey\Uuid\Uuid;
 final class PlatformActions
 {
     public const LABELS = [
-        'business'=>'Business applications', 'venue'=>'Venues awaiting approval',
+        'venue'=>'Venue changes to review',
         'listing'=>'Listings awaiting approval', 'program'=>'Programs awaiting approval',
         'payout'=>'Payout requests', 'transfer'=>'Transfers to review',
     ];
     public const OPTIONAL = [
         'signup'=>'New business signups', 'listing'=>'Listings awaiting approval',
-        'program'=>'Programs awaiting approval', 'venue'=>'Venues awaiting approval',
+        'program'=>'Programs awaiting approval', 'venue'=>'Venue changes to review',
     ];
     public const SETTING = 'staff_alert_channels';
 
@@ -34,11 +34,23 @@ final class PlatformActions
         if ($user->status!==User::ACTIVE || !AccessScope::isPlatform($user) || BusinessSupport::session()) return [];
         $types=[];
         if ($user->hasCapability(C::APPROVE_LISTINGS)) {
-            if (AccessScope::isGlobal($user)) $types[]='business';
             array_push($types,'venue','listing','program');
         }
         if (PayoutNotifications::approver($user)) array_push($types,'payout','transfer');
         return $types;
+    }
+
+    // Signups are informational. Keep the existing recipient scope without adding
+    // a business to the list of items that need a decision or an overdue reminder.
+    private static function receivesSignups(User $user, array $types): bool
+    {
+        return in_array('listing',$types,true) && AccessScope::isGlobal($user);
+    }
+
+    public static function destination(User $user, string $type, int $id): string
+    {
+        if ($type !== 'business') return "/approvals?type=$type&review=$id";
+        return $user->hasCapability(C::MANAGE_TEAM) ? "/team/businesses?business=$id" : '/admin';
     }
 
     public static function preferences(User $u): array
@@ -47,7 +59,7 @@ final class PlatformActions
         $types=self::types($u);
         $channels=$types ? self::routes() : [];
         foreach (self::OPTIONAL as $key=>$label) {
-            if (!in_array($key==='signup'?'business':$key,$types,true)) continue;
+            if ($key==='signup' ? !self::receivesSignups($u,$types) : !in_array($key,$types,true)) continue;
             $inbox['platform_'.$key]=$label;
             if ($channels[$key] && $u->email_verified_at && ServiceNotices::valid($u->email)) $emails['email_platform_'.$key]=$label;
         }
@@ -63,20 +75,27 @@ final class PlatformActions
 
     private static function pending($item): bool
     {
-        if ($item instanceof Business) return $item->status===Business::STATUS_PENDING &&
-            !DB::table('approval_decisions')->where(['entity_type'=>'business','entity_id'=>$item->id,'review_version'=>ApprovalReview::version($item)])->exists();
-        return $item->approval_status==='pending' || (!($item instanceof Venue) && is_array($item->pending_content) && $item->pending_content!==[]);
+        if ($item instanceof Venue) return $item->requiresReview();
+        return ApprovalReview::marketplaceSubmission($item) && ($item->approval_status==='pending' || !empty($item->pending_content));
     }
 
     private static function revision($item): string
     {
+        if ($item instanceof Business) return hash('sha256','signup/'.$item->id.'/'.$item->getRawOriginal('created_at'));
         return hash('sha256',json_encode([$item->getRawOriginal('submitted_at'),$item->approval_status,
-            $item->pending_content,$item instanceof Business ? ApprovalReview::version($item) : null]));
+            $item->pending_content,null]));
     }
 
     public static function allowed(User $u,string $type,int $id,?string $revision=null): bool
     {
-        if (!in_array($type,['business','venue','listing','program'],true) || !in_array($type,self::types($u),true)) return false;
+        $types=self::types($u);
+        if ($type==='business') {
+            if (!self::receivesSignups($u,$types)) return false;
+            $business=Business::find($id);
+            return $business && $business->status===Business::STATUS_ACTIVE &&
+                (!$revision || self::revision($business)===$revision);
+        }
+        if (!in_array($type,['venue','listing','program'],true) || !in_array($type,$types,true)) return false;
         $item=ApprovalReview::model($type)::find($id);
         if (!$item || ($revision && self::revision($item)!==$revision)) return false;
         try { ApprovalReview::authorize($u,$item); }
@@ -96,31 +115,25 @@ final class PlatformActions
         };
         if (in_array('listing',$types,true)) {
             $venues=AccessScope::allowedVenueIds($user);
-            foreach (['business'=>Business::class,'venue'=>Venue::class,'listing'=>Listing::class,'program'=>ClassProgram::class] as $kind=>$model) {
+            foreach (['venue'=>Venue::class,'listing'=>Listing::class,'program'=>ClassProgram::class] as $kind=>$model) {
                 if (!in_array($kind,$types,true)) continue;
-                $q=$model::query();
-                if ($kind!=='business') {
-                    $q->select('id','name','approval_status','created_at','updated_at','submitted_at');
-                    if ($kind==='venue') $q->addSelect('business_id');
-                    else $q->addSelect('venue_id','pending_content');
+                $q=$model::query()->select('id','name','approval_status','created_at','updated_at','submitted_at');
+                if ($venues!==null) $q->whereIn($kind==='venue'?'id':'venue_id',$venues);
+                if ($kind==='venue') {
+                    $items=$q->addSelect('business_id')->pendingReview()->get();
+                } else {
+                    if ($kind==='program') $q->addSelect('is_draft');
+                    ApprovalReview::marketplaceQuery($q)->addSelect('venue_id','pending_content','show_on_marketplace')->with('venue:id,business_id')
+                        ->where(fn($q)=>$q->where('approval_status','pending')->orWhereNotNull('pending_content'));
+                    $items=$q->get()->filter(fn($i)=>self::pending($i));
                 }
-                if ($kind==='business') $q->where('status',Business::STATUS_PENDING);
-                else {
-                    if ($venues!==null) $q->whereIn($kind==='venue'?'id':'venue_id',$venues);
-                    $q->where(function ($q) use ($kind) {
-                        $q->where('approval_status','pending');
-                        if ($kind!=='venue') $q->orWhereNotNull('pending_content');
-                    });
-                    if ($kind!=='venue') $q->with('venue:id,business_id');
-                }
-                $items=$q->get()->filter(fn($i)=>self::pending($i));
                 if ($items->isEmpty()) continue;
                 $ids=$items->map(fn($i)=>ApprovalReview::venue($i)?->business_id)->filter()->unique();
                 $businesses=Business::whereIn('id',$ids)->pluck('name','id');
                 foreach ($items as $item) {
-                    $business=$kind==='business' ? $item->name : $businesses->get(ApprovalReview::venue($item)?->business_id);
-                    $date=$kind==='business' ? $item->created_at : ($item->submitted_at ??
-                        ($item->approval_status==='pending' ? $item->created_at : $item->updated_at));
+                    $business=$businesses->get(ApprovalReview::venue($item)?->business_id);
+                    $date=$item->submitted_at ??
+                        ($item->approval_status==='pending' ? $item->created_at : $item->updated_at);
                     $add($kind,$item,$business,$date ?? $item->created_at ?? $item->updated_at,"/approvals?type=$kind&review=".$item->id);
                 }
             }
@@ -152,16 +165,18 @@ final class PlatformActions
 
     public static function submission(string $type,int $id): void
     {
-        $item=ApprovalReview::model($type)::find($id);
-        if (!$item || !self::pending($item)) return;
+        $item=$type==='business' ? Business::find($id) : ApprovalReview::model($type)::find($id);
+        if (!$item || ($type==='business' ? $item->status!==Business::STATUS_ACTIVE : !self::pending($item))) return;
         $revision=self::revision($item);
         $key=$type==='business'?'signup':$type;
-        $link="/approvals?type=$type&review=$id";
         $email=self::routes()[$key];
         foreach (User::whereHas('roles',fn($q)=>$q->whereIn('name',C::platformRoles()))->where('status',User::ACTIVE)->get() as $user) {
             if (!self::wants($user,$key) || !self::allowed($user,$type,$id,$revision)) continue;
+            $link=self::destination($user,$type,$id);
             $alert=new AdminAlert($type==='business'?'provider':'approval','info',self::OPTIONAL[$key],$item->name ?? '',$link);
-            self::bell($user,"$type/$id/$revision",$alert->toArray($user)+['staff_revision'=>$revision]);
+            $data=$alert->toArray($user)+['staff_revision'=>$revision];
+            if ($type==='business') $data['signup_business']=$id;
+            self::bell($user,"$type/$id/$revision",$data);
             if ($email && self::wants($user,$key,true) && $user->email_verified_at && ServiceNotices::valid($user->email)) {
                 app(NotificationOutbox::class)->staff($type,$id,$revision,$user->id);
             }
@@ -176,9 +191,10 @@ final class PlatformActions
         if (!$u || !$u->email_verified_at || !ServiceNotices::valid($u->email) ||
             !self::wants($u,$key,true) || !(self::routes()[$key]??false) ||
             !self::allowed($u,$type,$row->source_id,$row->revision)) return null;
-        $url=rtrim(config('app.admin_url'),'/')."/approvals?type=$type&review=".$row->source_id;
+        $url=rtrim(config('app.admin_url'),'/').self::destination($u,$type,$row->source_id);
+        $action=$type==='business'?'Open Bookboll':'Review in Bookboll';
         return ['service'=>true,'to'=>$u->email,'subject'=>self::OPTIONAL[$key],
-            'body'=>self::OPTIONAL[$key]." · #".$row->source_id."\n\nReview in Bookboll\n".$url];
+            'body'=>self::OPTIONAL[$key]." · #".$row->source_id."\n\n$action\n".$url];
     }
 
     // One reminder per reviewer per UTC day, independent of read state and retries.

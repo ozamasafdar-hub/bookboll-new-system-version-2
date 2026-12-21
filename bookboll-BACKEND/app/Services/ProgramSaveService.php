@@ -211,7 +211,7 @@ class ProgramSaveService
 
         // Captured before the write so a re-save of something already queued does
         // not raise a second alert.
-        $wasPending = ($existing?->approval_status ?? null) === 'pending';
+        $wasPending = $existing?->approval_status === 'pending' && $existing->show_on_marketplace !== false && !$existing->is_draft;
         $entersReview = false;
 
         $result = DB::transaction(function () use ($request, $existing, $base, $content, $isAdmin, $isDraft, $data, $ownerId, $setPaymentPolicy, $authority, $venue, &$entersReview) {
@@ -244,7 +244,7 @@ class ProgramSaveService
             }
 
             // Submission stamp — only when something actually entered the queue.
-            if (! $isAdmin && in_array($stageMode, ['full', 'content'], true)) {
+            if (! $isAdmin && $program->show_on_marketplace !== false && in_array($stageMode, ['full', 'content'], true)) {
                 $program->forceFill([
                     'submitted_at'      => now(),
                     'submitted_by_name' => $request->user()?->name ?: '',
@@ -254,10 +254,11 @@ class ProgramSaveService
 
 
 
+            app(AuditLogService::class)->recordListingSave($program, !$existing, $entersReview);
             return sendSuccess($existing ? 'Program updated' : 'Program created', [
                 'program'    => $program->fresh(),
                 'stage_mode' => $stageMode,
-            ]);
+            ], logActivity: false);
         });
 
         // After the commit, never inside it: a rolled-back save must not leave staff
@@ -317,7 +318,7 @@ class ProgramSaveService
         }
 
         $isPaused   = $existing->eligibility_status === 'paused';
-        $notLiveYet = ($existing->approval_status ?: 'approved') !== 'approved' || $isPaused;
+        $notLiveYet = $existing->is_draft || ($existing->approval_status ?: 'approved') !== 'approved' || $isPaused;
 
         if ($notLiveYet) {
             // Offline anyway — write the content live and (re)submit the whole thing.

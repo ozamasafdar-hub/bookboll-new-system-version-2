@@ -33,14 +33,9 @@ class ApprovalsDashboardService
             $items[] = array_merge($row, ['_type' => 'program']);
         }
 
-        $venues = Venue::query()->where('approval_status', 'pending');
+        $venues = Venue::pendingReview();
         if (($allowed = AccessScope::allowedVenueIds($request->user())) !== null) $venues->whereIn('id', $allowed);
-        foreach ($venues->get() as $venue) $items[] = $this->mapSimple($venue, 'venue');
-        if (AccessScope::isGlobal($request->user())) foreach (Business::where('status', Business::STATUS_PENDING)->get() as $business) {
-            // A returned unchanged application belongs in History/Needs attention,
-            // not back in the approval queue until its contents change.
-            if (!DB::table('approval_decisions')->where(['entity_type'=>'business','entity_id'=>$business->id,'review_version'=>ApprovalReview::version($business)])->exists()) $items[] = $this->mapSimple($business, 'business');
-        }
+        foreach ($venues->get() as $venue) $items[] = $this->mapVenue($venue);
         if (AccessScope::isGlobal($request->user())) {
             foreach (DB::table('payment_refund_reviews as r')->leftJoin('businesses as b','b.id','=','r.business_id')
                 ->join('payments as p','p.id','=','r.payment_id')->where('r.status','pending')->whereNull('p.payment_refund_id')
@@ -123,6 +118,8 @@ class ApprovalsDashboardService
 
     private function decide($request, string $type, string $id, string $decision)
     {
+        // Old links must not be able to change an operator's status.
+        abort_if($type === 'business', 409, 'Business approvals have ended. Review the listing instead.');
         $data = $request->validate(['review_version'=>'required|string|size:64', 'admin_note'=> $decision === 'changes_requested' ? 'required|string|max:2000' : 'nullable|string|max:2000']);
         return DB::transaction(function () use ($request, $type, $id, $decision, $data) {
             $model = ApprovalReview::model($type);
@@ -130,62 +127,40 @@ class ApprovalsDashboardService
             ApprovalReview::authorize($request->user(), $item);
             abort_unless(hash_equals(ApprovalReview::version($item), $data['review_version']), 409, 'This submission changed after you opened it. Refresh and review the latest version.');
             abort_if(DB::table('approval_decisions')->where(['entity_type'=>$type,'entity_id'=>$id,'review_version'=>$data['review_version']])->exists(), 409, 'This version has already been reviewed.');
-            $pending = $item instanceof Business ? $item->status === Business::STATUS_PENDING : ($item->approval_status === 'pending' || !empty($item->pending_content));
+            $pending = $item instanceof Venue ? $item->requiresReview()
+                : ApprovalReview::marketplaceSubmission($item) && ($item->approval_status === 'pending' || !empty($item->pending_content));
             abort_unless($pending, 409, 'This record is not awaiting review.');
             if ($decision === 'approved') abort_if(($issues = ApprovalReview::readiness($item)) !== [], 422, implode(' ', $issues));
-            $reviewed = $type === 'listing' ? $this->mapListing($item) : ($type === 'program' ? $this->mapProgram($item) : $this->mapSimple($item, $type));
+            $reviewed = $type === 'listing' ? $this->mapListing($item) : ($type === 'program' ? $this->mapProgram($item) : $this->mapVenue($item));
             if (in_array($type, ['listing','program'], true)) {
                 $response = $decision === 'approved' ? ($type === 'listing' ? $this->approveListing($id) : $this->approveProgram($id))
                     : ($type === 'listing' ? $this->requestListingChanges($id, trim($data['admin_note'])) : $this->requestProgramChanges($id, trim($data['admin_note'])));
                 abort_if($response->getStatusCode() >= 400, $response->getStatusCode(), $response->getData()->message ?? 'Decision failed.');
             } else {
-                if ($decision === 'approved') $item->forceFill($type === 'business' ? ['status'=>Business::STATUS_ACTIVE] : ['approval_status'=>'approved','eligibility_status'=>'eligible'])->save();
+                if ($decision === 'approved') $item->forceFill(['approval_status'=>'approved'])->save();
                 else if ($type === 'venue') $item->forceFill(['approval_status'=>'changes_requested','admin_note'=>trim($data['admin_note'])])->save();
                 $response = sendSuccess($decision === 'approved' ? 'Approved' : 'Changes requested');
             }
             $venue = ApprovalReview::venue($item);
-            $decisionId=DB::table('approval_decisions')->insertGetId(['entity_type'=>$type,'entity_id'=>$id,'review_version'=>$data['review_version'],'decision'=>$decision,'actor_id'=>$request->user()->id,'venue_id'=>$venue?->id,'business_id'=>$item instanceof Business ? $item->id : $venue?->business_id,'reason'=>$data['admin_note'] ?? null,'reviewed'=>json_encode($reviewed),'created_at'=>now()]);
+            $decisionId=DB::table('approval_decisions')->insertGetId(['entity_type'=>$type,'entity_id'=>$id,'review_version'=>$data['review_version'],'decision'=>$decision,'actor_id'=>$request->user()->id,'venue_id'=>$venue?->id,'business_id'=>$venue?->business_id,'reason'=>$data['admin_note'] ?? null,'reviewed'=>json_encode($reviewed),'created_at'=>now()]);
             RequestNotices::decision($decisionId);
             return $response;
         });
     }
 
-    private function mapSimple($item, string $type): array
+    private function mapVenue(Venue $item): array
     {
-        $details = $item->only(['phone','address','username','business_types','photo_url','photos','previous_snapshot']);
-        if ($item instanceof Business) {
-            // Explicit review fields only: never expose bank, SMTP or WhatsApp credentials.
-            $owner = $item->ownerMembership?->user ?? $item->owner;
-            $creator = $item->created_by ? User::find($item->created_by) : null;
-            $venues = Venue::where('business_id', $item->id)->with(['city','country'])->orderBy('name')->get();
-            $details = array_merge($details, $item->only(['brand_name','brand_tagline','brand_logo_url','brand_enabled',
-                'brand_subdomain','brand_custom_domain','brand_domain_status','brand_languages','plan',
-                'brand_show_venues','brand_show_events','brand_show_programs']), [
-                'country_name'=>$item->country?->name,
-                'owner'=> $owner?->only(['id','name','email','phone']),
-                'created_by_account'=> $creator?->only(['id','name','email']),
-                'team_count'=>$item->activeMemberships()->count(),
-                'venues'=>$venues->map(fn ($venue)=>[
-                    'id'=>(string)$venue->id, 'name'=>$venue->name, 'address'=>$venue->address,
-                    'location'=>$venue->location_label, 'approval_status'=>$venue->approval_status,
-                    'listing_count'=>Listing::where('venue_id',$venue->id)->count(),
-                    'membership_count'=>ClassProgram::where('venue_id',$venue->id)->count(),
-                ])->values()->all(),
-            ]);
-        } else {
-            $details = array_merge($details, [
-                'country_name'=>$item->country?->name, 'city_name'=>$item->city?->name,
-                'maps_url'=>$item->maps_url, 'timezone'=>$item->timezone_override,
-                'currency'=>$item->currency_override,
-                'submitted_at'=>$item->submitted_at?->toIso8601String(),
-                'submitted_by_name'=>$item->submitted_by_name,
-            ]);
-        }
-        return array_merge($details, ['id'=>(string)$item->id, '_type'=>$type, 'name'=>$item->name,
-            'business_name'=>$type === 'business' ? $item->name : ($item->business_id ? Business::find($item->business_id)?->name : 'Bookboll'),
-            'description'=>$item->description, 'created_at'=>$item->created_at?->toIso8601String(),
-            'updated_at'=>$item->updated_at?->toIso8601String(), 'review_version'=>ApprovalReview::version($item),
-            'readiness'=>ApprovalReview::readiness($item), 'prerequisites'=>ApprovalReview::prerequisites($item), 'approval_status'=>'pending']);
+        return $item->only(['phone','address','photo_url','photos','previous_snapshot']) + [
+            'id'=>(string)$item->id, '_type'=>'venue', 'name'=>$item->name,
+            'business_name'=>$item->business_id ? Business::find($item->business_id)?->name : 'Bookboll',
+            'country_name'=>$item->country?->name, 'city_name'=>$item->city?->name,
+            'maps_url'=>$item->maps_url, 'timezone'=>$item->timezone_override,
+            'currency'=>$item->currency_override, 'description'=>$item->description,
+            'submitted_at'=>$item->submitted_at?->toIso8601String(), 'submitted_by_name'=>$item->submitted_by_name,
+            'created_at'=>$item->created_at?->toIso8601String(), 'updated_at'=>$item->updated_at?->toIso8601String(),
+            'review_version'=>ApprovalReview::version($item), 'readiness'=>ApprovalReview::readiness($item),
+            'prerequisites'=>ApprovalReview::prerequisites($item), 'approval_status'=>'pending',
+        ];
     }
 
     // ── Listing ──────────────────────────────────────────────────────────────
@@ -406,12 +381,12 @@ class ApprovalsDashboardService
 
     protected function pendingListings(): array
     {
-        $pending = Listing::query()
+        $pending = ApprovalReview::marketplaceQuery(Listing::query())
             ->with(['venue', 'sportsCategory'])
             ->where('approval_status', Listing::APPROVAL_PENDING)
             ->get();
 
-        $content = Listing::query()
+        $content = ApprovalReview::marketplaceQuery(Listing::query())
             ->with(['venue', 'sportsCategory'])
             ->whereNotNull('pending_content')
             ->get();
@@ -437,11 +412,11 @@ class ApprovalsDashboardService
 
     protected function pendingPrograms(): array
     {
-        $pending = ClassProgram::query()
+        $pending = ApprovalReview::marketplaceQuery(ClassProgram::query())
             ->where('approval_status', 'pending')
             ->get();
 
-        $content = ClassProgram::query()
+        $content = ApprovalReview::marketplaceQuery(ClassProgram::query())
             ->whereNotNull('pending_content')
             ->get();
 

@@ -3,7 +3,10 @@
 namespace App\Services;
 
 use App\Models\AuditLog;
+use App\Models\ClassProgram;
+use App\Models\Listing;
 use App\Models\User;
+use App\Support\BusinessSupport;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 
@@ -29,6 +32,27 @@ class AuditLogService
         ]);
 
         return $log;
+    }
+
+    /** Record the saved row once, with the authenticated actor and database ID. */
+    public function recordListingSave(Listing|ClassProgram $item, bool $created, bool $submitted): void
+    {
+        $resource = $item instanceof Listing ? 'listing' : 'program';
+        $action = $created ? 'Created' : 'Updated';
+        $details = "$action $resource #{$item->id}";
+        if ($submitted) {
+            $action = 'submitted';
+            $verb = $created ? 'Submitted' : 'Resubmitted';
+            $details = "$verb $resource #{$item->id} for marketplace review";
+        }
+
+        try {
+            $actor = BusinessSupport::session() ? User::find(BusinessSupport::actorId()) : auth()->user();
+            $this->logActivity($action, $resource, (string) $item->id, $details, $actor);
+        } catch (\Exception $e) {
+            // Keep the same best-effort behaviour as sendSuccess.
+            report($e);
+        }
     }
 
     public function getLogs(Request $request)

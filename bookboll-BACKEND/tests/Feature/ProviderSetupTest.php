@@ -8,7 +8,7 @@ use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 
-it('lets a pending provider accept the terms, add a venue and both listing types, then save their website', function () {
+it('lets a new active provider accept the terms, add a venue and both listing types, then save their website', function () {
     Http::preventStrayRequests();
     Mail::fake();
     Notification::fake();
@@ -45,7 +45,7 @@ it('lets a pending provider accept the terms, add a venue and both listing types
     $owner = $signup['user']['id'];
     $business = $signup['business']['id'];
     expect($signup['business']['brand_enabled'])->toBeTrue()
-        ->and($signup['business']['status'])->toBe(Business::STATUS_PENDING);
+        ->and($signup['business']['status'])->toBe(Business::STATUS_ACTIVE);
     $storefront = '/api/marketplace/brand?slug=city-club';
     $this->getJson($storefront)->assertOk()->assertJsonPath('data.brand.businessId', (string) $business)
         ->assertJsonPath('data.brand.name', 'City Club')->assertJsonPath('data.brand.enabled', true);
@@ -124,7 +124,7 @@ it('lets a pending provider accept the terms, add a venue and both listing types
         ->assertJsonPath('data.settings.brand_primary', '#2463EB')
         ->assertJsonPath('data.settings.brand_logo_url', 'https://example.test/logo.png');
     $saved = Business::findOrFail($business);
-    expect($saved->status)->toBe(Business::STATUS_PENDING)->and($saved->wallet_bank_profile)->toBeNull();
+    expect($saved->status)->toBe(Business::STATUS_ACTIVE)->and($saved->wallet_bank_profile)->toBeNull();
 
     // Neither content editor should undo an explicit unpublish.
     $this->putJson('/api/admin/site-settings', ['brand_enabled' => false])->assertOk();

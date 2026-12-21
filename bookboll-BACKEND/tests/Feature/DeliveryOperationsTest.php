@@ -86,7 +86,8 @@ it('uses the submission date for overdue reviews even after unrelated edits',fun
         \App\Models\Venue::withoutEvents(fn()=>\App\Models\Venue::forceCreate(['name'=>'Queue QA','status'=>'active',
             'approval_status'=>'pending','business_id'=>$this->biz->id,'submitted_at'=>$date,'created_at'=>$old,'updated_at'=>now()]));
     }
-    expect(DeliveryOperations::issues($this->actor)['approvals'])->toBe(2);
+    // Only the old explicit submission needs attention. A legacy default pending flag does not.
+    expect(DeliveryOperations::issues($this->actor)['approvals'])->toBe(1);
 });
 
 it('rehearses enabling only one outbound category at a time',function(){

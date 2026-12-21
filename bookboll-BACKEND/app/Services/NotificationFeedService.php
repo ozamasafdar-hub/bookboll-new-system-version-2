@@ -48,6 +48,9 @@ class NotificationFeedService
         $rows=$rows->filter(function ($n,$i) use ($user,$restricted,$ids,$bookings,$payments,$links,$due,$actions) {
             $kind=$n->data['kind'] ?? '';
             $link=$n->data['link']??'';
+            if (isset($n->data['signup_business'])) {
+                return PlatformActions::allowed($user,'business',(int)$n->data['signup_business'],$n->data['staff_revision'] ?? null);
+            }
             if (isset($n->data['staff_due'])) return $due && $n->data['staff_due']===now('UTC')->toDateString();
             // Unscoped legacy links cannot establish an active review for this user.
             if (($link==='/approvals' && $kind==='approval') || ($link==='/team' && $kind==='provider')) return false;
@@ -92,12 +95,14 @@ class NotificationFeedService
                 'tone'  => $n->data['tone'] ?? 'info',
                 'title' => $n->data['title'] ?? '',
                 'sub'   => $n->data['sub'] ?? '',
-                'to'    => $n->data['link'] ?? '/admin',
+                'to'    => isset($n->data['signup_business'])
+                    ? PlatformActions::destination($user,'business',(int)$n->data['signup_business'])
+                    : ($n->data['link'] ?? '/admin'),
                 'ts'    => optional($n->created_at)?->toIso8601String(),
                 'read'  => (bool) $n->read_at,
-                'action'=> array_key_exists('refund_business',$n->data) ? !$n->data['refund_business']
+                'action'=> !isset($n->data['signup_business']) && (array_key_exists('refund_business',$n->data) ? !$n->data['refund_business']
                     : ($n->data['tone'] ?? '')==='warn' || (($n->data['tone'] ?? '')==='info' &&
-                    in_array($n->data['kind'] ?? '',['approval','provider','wallet'],true)),
+                    in_array($n->data['kind'] ?? '',['approval','provider','wallet'],true))),
             ])->values(),
             'unread' => $rows->whereNull('read_at')->count(),
         ]);

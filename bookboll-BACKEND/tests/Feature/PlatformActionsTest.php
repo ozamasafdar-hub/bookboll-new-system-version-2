@@ -120,15 +120,20 @@ it('escalates once per UTC day and clears withdrawn work',function () {
 });
 
 it('separates signups from decisions and keeps the payout route restricted',function () {
-    $b=Business::create(['name'=>'Business','username'=>'businessqa','status'=>Business::STATUS_PENDING]);
+    $b=Business::create(['name'=>'Business','username'=>'businessqa','status'=>Business::STATUS_ACTIVE]);
     PlatformActions::submission('business',$b->id);
-    $this->getJson($this->url.'feed')->assertJsonPath('data.actionCounts.business',1)->assertJsonCount(1,'data.items');
-    $b->update(['status'=>'active']);
+    PlatformActions::submission('business',$b->id);
+    $this->getJson($this->url.'feed')->assertJsonMissingPath('data.actionCounts.business')->assertJsonCount(1,'data.items')
+        ->assertJsonPath('data.items.0.to','/team/businesses?business='.$b->id)->assertJsonPath('data.items.0.action',false);
+    expect(PlatformActions::preferences($this->reviewer)[0])->toHaveKey('platform_signup');
+    expect(collect(PlatformActions::queue($this->reviewer)['items'])->contains('type','business'))->toBeFalse();
     $wallet=app(BusinessWalletLedger::class)->wallet($b->id,'AUD');
     $p=$wallet->payouts()->create(['cycle'=>'2026-11','amount_minor'=>10000,'bank_snapshot'=>[],'sandbox_only'=>true]);
     PayoutNotifications::changed($p);
     PayoutNotifications::changed($p);
-    $this->getJson($this->url.'feed')->assertJsonPath('data.actionCounts.business',0)->assertJsonPath('data.actionCounts.payout',1)->assertJsonCount(1,'data.items');
+    $this->getJson($this->url.'feed')->assertJsonMissingPath('data.actionCounts.business')->assertJsonPath('data.actionCounts.payout',1)->assertJsonCount(2,'data.items');
     $p->update(['status'=>'cancelled']);
-    $this->getJson($this->url.'feed')->assertJsonPath('data.actionCounts.payout',0)->assertJsonCount(0,'data.items');
+    $this->getJson($this->url.'feed')->assertJsonPath('data.actionCounts.payout',0)->assertJsonCount(1,'data.items');
+    $b->update(['status'=>Business::STATUS_SUSPENDED]);
+    $this->getJson($this->url.'feed')->assertJsonCount(0,'data.items');
 });

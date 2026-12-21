@@ -61,7 +61,7 @@ export const CAP = {
   MANAGE_PLATFORM_BLOG:       'manage_platform_blog',       // Marketplace blog posts
   MANAGE_PROMOCODES_PLATFORM: 'manage_promocodes_platform', // Platform-fee promocodes
   MANAGE_PLATFORM_CATALOG:    'manage_platform_catalog',    // Venues & program listings on the platform
-  APPROVE_LISTINGS:           'approve_listings',           // Approvals: venues & programs
+  APPROVE_LISTINGS:           'approve_listings',           // Marketplace listings
   APPROVE_WITHDRAWALS:        'approve_withdrawals',        // Approvals: withdrawal requests (wallet verification)
   APPROVE_PAYOUTS:            'approve_payouts',            // Approvals: manual payout-method KYC setup
   DRAFT_POLICIES:              'draft_platform_policies',
@@ -306,7 +306,7 @@ export const CAP_INFO = {
   [CAP.MANAGE_PLATFORM_BLOG]:       { label: 'Manage platform blog posts', group: 'Platform admin', side: 'platform' },
   [CAP.MANAGE_PROMOCODES_PLATFORM]: { label: 'Manage platform-fee promocodes', group: 'Platform admin', side: 'platform' },
   [CAP.MANAGE_PLATFORM_CATALOG]:    { label: 'Manage platform listings',   group: 'Platform admin', side: 'platform' },
-  [CAP.APPROVE_LISTINGS]:           { label: 'Approve venues & programs',   group: 'Platform admin', side: 'platform' },
+  [CAP.APPROVE_LISTINGS]:           { label: 'Approve marketplace listings',   group: 'Platform admin', side: 'platform' },
   [CAP.APPROVE_WITHDRAWALS]:        { label: 'Approve withdrawal requests', group: 'Platform admin', side: 'platform' },
   [CAP.APPROVE_PAYOUTS]:            { label: 'Approve payout-method setup', group: 'Platform admin', side: 'platform' },
   [CAP.DRAFT_POLICIES]: { label:'Draft platform policies', group:'Platform admin', side:'platform' },

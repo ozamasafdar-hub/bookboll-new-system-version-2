@@ -103,7 +103,7 @@ it('registers and logs in a provider without sending or verifying an email code'
     expect($user->email_verified_at)->toBeNull()
         ->and($user->hasRole('provider_admin'))->toBeTrue()
         ->and($business->owner_id)->toBe($user->id)
-        ->and($business->status)->toBe(Business::STATUS_PENDING)
+        ->and($business->status)->toBe(Business::STATUS_ACTIVE)
         ->and($response->json('data.token'))->not->toBeEmpty();
     $this->assertDatabaseHas('business_memberships', [
         'business_id' => $business->id, 'user_id' => $user->id,
@@ -126,7 +126,7 @@ it('lets a new owner add a payout bank later in the wallet', function () {
     $response = $this->postJson('/api/business/register', $payload)->assertCreated();
     $business = Business::findOrFail($response->json('data.business.id'));
     expect($business->wallet_bank_profile)->toBeNull()
-        ->and($business->status)->toBe(Business::STATUS_PENDING)
+        ->and($business->status)->toBe(Business::STATUS_ACTIVE)
         ->and($response->json('data.token'))->not->toBeEmpty();
     $this->assertDatabaseMissing('business_wallets', ['business_id' => $business->id]);
 });

@@ -71,6 +71,7 @@ it('creates a business with no owner and invents no user to hold it', function (
         ->postJson('/api/admin/businesses', createPayload())
         ->assertOk()
         ->assertJsonPath('data.contract_version', 1)
+        ->assertJsonPath('data.business.status', Business::STATUS_ACTIVE)
         ->assertJsonPath('data.business.brand_enabled', true)
         ->assertJsonPath('data.business.owner_user_id', null);
 
@@ -82,6 +83,12 @@ it('creates a business with no owner and invents no user to hold it', function (
         ->and($business->isOwnerless())->toBeTrue()
         // No placeholder account was minted to stand in for an owner.
         ->and(User::count())->toBe($before);
+});
+
+it('activates an ownerless business from a legacy client without publishing an intentional draft', function () {
+    $this->actingAs(actorWithRole('super_admin'))
+        ->postJson('/api/admin/businesses', createPayload(['status' => 'pending', 'publish_website' => false]))
+        ->assertOk()->assertJsonPath('data.business.status', 'active')->assertJsonPath('data.business.brand_enabled', false);
 });
 
 it('keeps a suspended business unpublished at creation', function () {

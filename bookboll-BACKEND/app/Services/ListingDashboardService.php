@@ -394,7 +394,7 @@ class ListingDashboardService
                 'resource_id' => (string) $r->id,
                 'quantity'    => (int) ($r->pivot->quantity ?? 1),
             ])->values()->all(),
-        ]);
+        ], logActivity: false); // Reads inside store, update and duplicate are not separate writes.
     }
 
     /**
@@ -623,9 +623,11 @@ class ListingDashboardService
                 $attrs['payment_options'] = $paySeed['payment_options'];
             }
 
+            $submitted = $this->prepareProviderSubmission($attrs);
             $listing = $this->listingModel::create($attrs);
             if ($setPaymentPolicy) $listing->forceFill(['offline_payment_authority' => $authority])->save();
             $this->syncChildren($listing, $validated);
+            app(AuditLogService::class)->recordListingSave($listing, true, $submitted);
 
             DB::commit();
 
@@ -673,7 +675,7 @@ class ListingDashboardService
             $authority = $setPaymentPolicy ? \App\Support\BusinessPaymentPolicy::authority(
                 $request->user(), \App\Models\Venue::findOrFail($venueId), (bool) $validated['full_online_disabled'], $listing->offline_payment_authority
             ) : null;
-            $wasPending = ($listing->approval_status ?? null) === Listing::APPROVAL_PENDING;
+            $wasPending = $listing->approval_status === Listing::APPROVAL_PENDING && $listing->show_on_marketplace !== false;
 
             $attrs = $this->normalizeListingAttrs($validated);
             // Fee-only and other partial edits must never reset prices, names,
@@ -685,11 +687,13 @@ class ListingDashboardService
                 if (!$sent) unset($attrs[$key]);
             }
             $attrs['venue_id'] = $venueId;
+            $submitted = $this->prepareProviderSubmission($attrs, $listing);
             if ($setPaymentPolicy) $listing->offline_payment_authority = $authority;
             $agreements = CommissionAgreements::item($listing,$attrs);
             $listing->update($attrs);
             $agreements?->finish($request->user()->id);
             $this->syncChildren($listing->fresh(), $validated);
+            app(AuditLogService::class)->recordListingSave($listing, false, $submitted);
 
             DB::commit();
 
@@ -707,6 +711,54 @@ class ListingDashboardService
 
             return sendError('Failed to update listing');
         }
+    }
+
+    /** Providers submit content. Only platform staff can issue a review decision. */
+    private function prepareProviderSubmission(array &$attrs, ?Listing $listing = null): bool
+    {
+        $actor = auth()->user();
+        if (!AccessScope::isProviderScoped($actor)) {
+            return false;
+        }
+
+        $resubmit = ($attrs['approval_status'] ?? null) === Listing::APPROVAL_PENDING;
+        unset($attrs['approval_status'], $attrs['eligibility_status'], $attrs['admin_note'],
+            $attrs['submitted_at'], $attrs['submitted_by_name'], $attrs['previous_snapshot']);
+        $marketplace = $attrs['show_on_marketplace'] ?? $listing?->show_on_marketplace ?? true;
+
+        if (!$listing) {
+            $attrs['approval_status'] = Listing::APPROVAL_PENDING;
+            $attrs['eligibility_status'] = Listing::ELIGIBILITY_ELIGIBLE;
+            unset($attrs['pending_content']);
+        } elseif (($listing->approval_status ?? Listing::APPROVAL_APPROVED) === Listing::APPROVAL_APPROVED
+            && $listing->eligibility_status !== Listing::ELIGIBILITY_PAUSED) {
+            // Keep the approved copy live even when a client sends its edits directly.
+            $keys = array_flip(['name', 'description', 'photo_url', 'photos']);
+            $live = array_intersect_key($this->mapDashboardListing($listing), $keys);
+            $edits = array_intersect_key($attrs['pending_content'] ?? $attrs, $keys);
+            $attrs = array_diff_key($attrs, $keys);
+            if ($edits) {
+                $candidate = array_replace($live, $edits);
+                $attrs['pending_content'] = $candidate === $live ? null : $candidate;
+            }
+            if (empty($attrs['pending_content']) || $attrs['pending_content'] == $listing->pending_content) {
+                return false;
+            }
+        } else {
+            unset($attrs['pending_content']);
+            if (!$resubmit && !($listing->show_on_marketplace === false && $marketplace)) {
+                return false;
+            }
+            $attrs['approval_status'] = Listing::APPROVAL_PENDING;
+            $attrs['previous_snapshot'] = $listing->previous_snapshot ?: $listing->only(['name', 'description', 'photo_url', 'photos']);
+        }
+
+        if (!$marketplace) {
+            return false;
+        }
+        $attrs['submitted_at'] = now();
+        $attrs['submitted_by_name'] = $actor->name;
+        return true;
     }
 
     public function destroy($id)
@@ -762,16 +814,24 @@ class ListingDashboardService
             'pending_content'        => 'nullable|array',
         ]);
 
+        if (AccessScope::isProviderScoped($request->user())) {
+            abort_if(array_intersect(['approval_status', 'eligibility_status', 'admin_note', 'previous_snapshot', 'pending_content'], array_keys($data)), 403, 'Only platform staff can change review decisions.');
+        }
         \App\Support\ListingFeeControl::guardBookingAccess($request, $data, $listing);
         if ($err = $this->guardOffMarketplace($request, $data, $listing)) {
             return $err;
         }
 
+        $submitted = $this->prepareProviderSubmission($data, $listing);
         $listing->update($data);
+        if ($submitted) {
+            app(AuditLogService::class)->recordListingSave($listing, false, true);
+            $this->alertPlatformIfAwaitingReview($listing, false);
+        }
 
         return sendSuccess('Listing patched', [
             'listing' => $this->mapDashboardListing($listing->fresh()),
-        ]);
+        ], logActivity: !$submitted);
     }
 
     public function sort($request)

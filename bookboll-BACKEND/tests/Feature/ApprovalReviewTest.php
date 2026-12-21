@@ -38,32 +38,70 @@ it('keeps approved content live when an edit is returned',function () {
     expect($this->submission->fresh()->name)->toBe('Court A')->and($this->submission->fresh()->approval_status)->toBe('approved');
     expect(json_decode(DB::table('approval_decisions')->value('reviewed'),true)['pending_content']['name'])->toBe('Proposed new name');
 });
-it('requires business and venue readiness before new publication',function () {
-    $business=Business::create(['username'=>'venue-'.uniqid(),'name'=>'Pending operator','status'=>'pending']);
-    $this->reviewVenue->forceFill(['business_id'=>$business->id])->save();
-    $this->postJson('/api/admin/approvals/listing/'.$this->submission->id.'/approve',['review_version'=>ApprovalReview::version($this->submission->fresh())])->assertUnprocessable();
-    expect($this->submission->fresh()->approval_status)->toBe('pending');
+it('allows the listing and membership to be decided directly without business or setup venue approvals',function () {
+    $business=Business::create(['username'=>'venue-'.uniqid(),'name'=>'New operator','status'=>'pending']);
+    $this->reviewVenue->forceFill(['business_id'=>$business->id,'approval_status'=>'pending','phone'=>'+97455222222'])->save();
+    $program=ClassProgram::create(['name'=>'Club membership','venue_id'=>$this->reviewVenue->id,'monthly_price'=>100,
+        'currency'=>'QAR','show_on_marketplace'=>true,'is_draft'=>false,'approval_status'=>'pending']);
+    $items=collect($this->getJson('/api/admin/approvals/dashboard')->assertOk()->json('data.items'));
+    expect($items->pluck('_type')->sort()->values()->all())->toBe(['listing','program']);
+    foreach (['business'=>$business,'venue'=>$this->reviewVenue] as $kind=>$model) {
+        foreach (['approve','request-changes'] as $action) {
+            $this->postJson("/api/admin/approvals/$kind/{$model->id}/$action", [
+                'review_version'=>ApprovalReview::version($model->fresh()),'admin_note'=>'Unnecessary',
+            ])->assertStatus(409);
+        }
+    }
+    foreach (['listing'=>$this->submission,'program'=>$program] as $kind=>$model) {
+        $row=$items->firstWhere('_type',$kind);
+        expect($row['prerequisites'])->toBe([])->and($row['readiness'])->toBe([]);
+        $this->postJson("/api/admin/approvals/$kind/{$model->id}/approve",[
+            'review_version'=>$row['review_version'],
+        ])->assertOk();
+        expect($model->fresh()->approval_status)->toBe('approved');
+    }
+    $this->assertDatabaseCount('approval_decisions',2);
 });
-it('lets a pending business be approved before returning to its listing review', function () {
-    $business=Business::create(['username'=>'operator-'.uniqid(),'name'=>'Pending operator','status'=>'pending']);
-    $this->reviewVenue->forceFill(['business_id'=>$business->id])->save();
-    $listing=$this->submission->fresh();
-    $stale=ApprovalReview::version($listing);
-    expect(ApprovalReview::readiness($business))->toBe([])
-        ->and(ApprovalReview::prerequisites($listing))->toBe([['type'=>'business','id'=>(string)$business->id]])
-        ->and(ApprovalReview::readiness($listing)[0])->toContain('Approve “Pending operator”');
-    $queue=$this->getJson('/api/admin/approvals/dashboard')->assertOk()->json('data.items');
-    $row=collect($queue)->first(fn($i)=>$i['_type']==='listing' && (int)$i['id']===$listing->id);
-    expect($row['business_name'])->toBe('Pending operator')->and($row['prerequisites'][0]['id'])->toBe((string)$business->id);
 
-    $this->postJson('/api/admin/approvals/business/'.$business->id.'/approve',['review_version'=>ApprovalReview::version($business->fresh())])->assertOk();
-    expect($business->fresh()->status)->toBe('active')->and($listing->fresh()->approval_status)->toBe('pending');
-    $this->postJson('/api/admin/approvals/listing/'.$listing->id.'/approve',['review_version'=>$stale])->assertStatus(409);
-    $listing=$listing->fresh();
-    expect(ApprovalReview::readiness($listing))->toBe([])->and(ApprovalReview::prerequisites($listing))->toBe([]);
-    $this->postJson('/api/admin/approvals/listing/'.$listing->id.'/approve',['review_version'=>ApprovalReview::version($listing)])->assertOk();
-    expect($listing->fresh()->approval_status)->toBe('approved');
+it('excludes provider-only and draft submissions from marketplace moderation',function () {
+    $this->submission->update(['show_on_marketplace'=>false]);
+    $program=ClassProgram::create(['name'=>'Club membership','venue_id'=>$this->reviewVenue->id,'monthly_price'=>100,
+        'currency'=>'QAR','show_on_marketplace'=>true,'is_draft'=>true,'approval_status'=>'pending']);
+    $this->getJson('/api/admin/approvals/dashboard')->assertOk()->assertJsonCount(0,'data.items');
+    $program->update(['is_draft'=>false,'show_on_marketplace'=>false]);
+    $this->getJson('/api/admin/approvals/dashboard')->assertOk()->assertJsonCount(0,'data.items');
+    foreach (['listing'=>$this->submission,'program'=>$program] as $kind=>$model) {
+        $this->postJson("/api/admin/approvals/$kind/{$model->id}/approve",[
+            'review_version'=>ApprovalReview::version($model->fresh()),
+        ])->assertStatus(409);
+    }
 });
+
+it('activates existing unreviewed providers without touching visibility, restrictions or listing decisions',function () {
+    $create=fn($attrs=[])=>Business::create($attrs+['username'=>'legacy-'.uniqid(),'name'=>'Operator','status'=>'pending']);
+    $owner=User::factory()->create(['business_status'=>'suspended']);
+    $active=$create(['brand_enabled'=>false]);
+    $other=$create(['brand_enabled'=>true]);
+    $suspended=$create(['status'=>'suspended']);
+    $restricted=$create(['owner_id'=>$owner->id]);
+    $changes=$create();
+    DB::table('approval_decisions')->insert(['entity_type'=>'business','entity_id'=>(string)$changes->id,
+        'review_version'=>str_repeat('a',64),'decision'=>'changes_requested','reviewed'=>'{}','created_at'=>now()]);
+    $migration=require database_path('migrations/2026_12_21_000003_activate_unreviewed_providers.php');
+    $migration->activateUnreviewed();
+    $migration->activateUnreviewed();
+    expect($active->fresh()->status)->toBe('active')->and($active->fresh()->brand_enabled)->toBeFalse()
+        ->and($other->fresh()->status)->toBe('active')->and($other->fresh()->brand_enabled)->toBeTrue()
+        ->and($suspended->fresh()->status)->toBe('suspended')
+        ->and($restricted->fresh()->status)->toBe('pending')->and($changes->fresh()->status)->toBe('pending')
+        ->and($this->submission->fresh()->approval_status)->toBe('pending');
+    foreach ([$restricted,$changes] as $operator) {
+        $this->reviewVenue->forceFill(['business_id'=>$operator->id])->save();
+        expect(ApprovalReview::readiness($this->submission->fresh()))->not->toBeEmpty();
+    }
+    $this->assertDatabaseCount('approval_decisions',1);
+});
+
 it('corrects only accidental setup reviews without approving a business or a listing', function () {
     $owner = User::factory()->create(['status' => User::ACTIVE]);
     $business = Business::create([
@@ -93,20 +131,19 @@ it('corrects only accidental setup reviews without approving a business or a lis
     expect($this->reviewVenue->fresh()->approval_status)->toBe('approved')
         ->and($business->fresh()->status)->toBe('pending')
         ->and($this->submission->fresh()->approval_status)->toBe('pending')
-        ->and(ApprovalReview::prerequisites($this->submission->fresh()))->toBe([['type' => 'business', 'id' => (string) $business->id]]);
+        ->and(ApprovalReview::prerequisites($this->submission->fresh()))->toBe([]);
     foreach ($protected as $venue) {
         expect($venue->fresh()->approval_status)->toBe($venue->approval_status);
     }
     $this->assertDatabaseCount('approval_decisions', 1);
 });
-it('keeps explicitly submitted venue reviews separate after business approval', function () {
+it('retains explicit venue moderation without business approval', function () {
     $business=Business::create(['username'=>'parent-'.uniqid(),'name'=>'New operator','status'=>'pending']);
     $this->reviewVenue->forceFill(['business_id'=>$business->id,'approval_status'=>'pending','submitted_at'=>now()])->save();
     expect(ApprovalReview::prerequisites($this->submission->fresh()))->toBe([
-        ['type'=>'business','id'=>(string)$business->id],['type'=>'venue','id'=>(string)$this->reviewVenue->id],
+        ['type'=>'venue','id'=>(string)$this->reviewVenue->id],
     ]);
-    $this->postJson('/api/admin/approvals/business/'.$business->id.'/approve',['review_version'=>ApprovalReview::version($business->fresh())])->assertOk();
-    expect(ApprovalReview::readiness($this->submission->fresh()))->toBe(['The venue must be approved.']);
+    expect(ApprovalReview::readiness($this->submission->fresh()))->toBe(['The submitted venue changes need review.']);
     $venue=$this->reviewVenue->fresh();
     $this->postJson('/api/admin/approvals/venue/'.$venue->id.'/approve',['review_version'=>ApprovalReview::version($venue)])->assertOk();
     expect(ApprovalReview::readiness($this->submission->fresh()))->toBe([]);
@@ -132,18 +169,15 @@ it('does not assign an explicitly company-operated membership to its previous ow
     $program=ClassProgram::create(['name'=>'Transferred membership','venue_id'=>$this->reviewVenue->id,'owner_user_id'=>(string)$owner->id,'mapped_owner_user_id'=>$owner->id,'monthly_price'=>100,'currency'=>'QAR']);
     expect(App\Support\MembershipListingPolicy::business($program))->toBeNull();
 });
-it('provides business review context without exposing integration or bank secrets', function () {
+it('keeps provider identity and integration secrets out of the listing queue', function () {
     $owner=User::factory()->create(['name'=>'Review owner']);
     $business=Business::create(['username'=>'review-details-'.uniqid(),'name'=>'Detailed business','status'=>'pending',
         'owner_id'=>$owner->id,'created_by'=>$this->reviewer->id,'phone'=>'+97412345678','brand_name'=>'Court club',
         'smtp_config'=>['password'=>'private-smtp-secret'],'whatsapp_config'=>['token'=>'private-wa-secret']]);
     $this->reviewVenue->forceFill(['business_id'=>$business->id])->save();
     $rows=$this->getJson('/api/admin/approvals/dashboard')->assertOk()->json('data.items');
-    $row=collect($rows)->first(fn($i)=>$i['_type']==='business'&&(int)$i['id']===$business->id);
-    expect($row['owner']['id'])->toBe($owner->id)->and($row['created_by_account']['id'])->toBe($this->reviewer->id)
-        ->and($row['brand_name'])->toBe('Court club')->and($row['venues'][0]['listing_count'])->toBe(1)
-        ->and($row)->not->toHaveKeys(['smtp_config','whatsapp_config','wallet_bank_profile'])
-        ->and($row['owner'])->not->toHaveKey('password');
+    expect(collect($rows)->contains('_type','business'))->toBeFalse()
+        ->and(json_encode($rows))->not->toContain('private-smtp-secret','private-wa-secret','Review owner');
 });
 it('includes venue submission metadata and its previous snapshot for a real comparison', function () {
     $this->reviewVenue->forceFill(['approval_status'=>'pending','submitted_by_name'=>'Venue submitter',
