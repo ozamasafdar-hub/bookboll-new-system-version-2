@@ -462,22 +462,27 @@ const cityCenter = computed(() => {
 const showMap = computed(() => locationMethod.value === 'map' || hasMapPin.value)
 function centerVenueMap() {
   if (hasMapPin.value) {
-    mapInst.setView([Number(form.value.latitude), Number(form.value.longitude)], 14)
+    mapInst.setView([Number(form.value.latitude), Number(form.value.longitude)], 16, { animate:false })
     return
   }
   if (cityCenter.value) mapInst.setView(cityCenter.value, 12)
   else mapInst.setView([20, 0], 2)
 }
 watch([tab, showMap], ([step, visible]) => {
-  if (step !== 'map' || !visible || !props.open) return
-  if (mapInst) { mapInst.invalidateSize(); centerVenueMap() }
-  else initMap()
+  // A hidden Leaflet container measures 0 × 0. Recreate it after Vue
+  // shows the map so switching location methods cannot offset the pin.
+  if (step !== 'map' || !visible || !props.open) {
+    destroyMap()
+    return
+  }
+  initMap()
 }, { flush:'post' })
 
 // ── Leaflet map picker ──
 const mapEl = ref(null)
 let mapInst = null
 let markerInst = null
+let mapResize = null
 
 function pinIcon() {
   return L.divIcon({
@@ -567,9 +572,13 @@ function initMap() {
   }).addTo(mapInst)
   if (hasPoint) addMarker(lat, lng)
   mapInst.on('click', e => chooseMapPoint(e.latlng))
-  setTimeout(() => mapInst && mapInst.invalidateSize(), 250)
+  // Leaflet needs to know when the drawer resizes or a phone rotates.
+  mapResize = new ResizeObserver(() => mapInst?.invalidateSize({ animate:false }))
+  mapResize.observe(mapEl.value)
 }
 function destroyMap() {
+  mapResize?.disconnect()
+  mapResize = null
   if (mapInst) { mapInst.remove(); mapInst = null; markerInst = null }
 }
 onBeforeUnmount(() => {
@@ -655,7 +664,7 @@ function detectGeoLocation() {
       if (revision !== locationRevision) return
       const { latitude, longitude } = pos.coords
       setPoint(latitude, longitude, true)
-      if (mapInst) mapInst.setView([latitude, longitude], 15)
+      if (mapInst && hasMapPin.value) centerVenueMap()
     },
     () => { if (revision === locationRevision) geoStatus.value = 'error' },
     { timeout: 10000 }
@@ -722,7 +731,7 @@ async function applyMapsLink() {
   if (!point || !validVenuePin(point)) { mapsLinkStatus.value = 'nocoords'; return }
   setPoint(point.latitude, point.longitude, true, true)
   if (!hasMapPin.value) return
-  mapInst?.setView([point.latitude, point.longitude], 16)
+  if (mapInst) centerVenueMap()
   mapsLinkStatus.value = point.source === 'geocoded' ? 'approx' : 'ok'
   return true
 }
