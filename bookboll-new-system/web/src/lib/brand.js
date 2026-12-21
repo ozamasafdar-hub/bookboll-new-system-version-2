@@ -167,12 +167,17 @@ function isDevTunnel(host) {
   return /\.trycloudflare\.com$/.test(host) || /\.ngrok(-free)?\.(app|io)$/.test(host) || /\.ngrok\.app$/.test(host)
 }
 
-/** Dashboard "live preview" flag (?preview=1) — resolve the brand even if not yet
- *  enabled/published, so a provider can preview their site while setting it up. */
+/** Only the editor's explicit preview link should request a disabled site. */
+export function isDraftPreview(params) {
+  if (typeof window === 'undefined') return false
+  return (params || new URLSearchParams(window.location.search)).get('preview') === '1'
+}
+
+/** Tracking must also stay off for ordinary provider links on staging. */
 export function isBrandPreview() {
   if (typeof window === 'undefined') return false
   const params = new URLSearchParams(window.location.search)
-  if (params.get('preview') === '1') return true
+  if (isDraftPreview(params)) return true
   // On a preview host a `?b=` / `?bid=` override is by definition a preview: the
   // provider's analytics and custom <head> code must not run on the staging origin.
   return isPreviewHost(window.location.hostname) && !!(params.get('b') || params.get('bid'))
@@ -320,7 +325,7 @@ export async function resolveBrand() {
   }
   try {
     const slug = detectBrandSlug()
-    const preview = isBrandPreview()
+    const preview = isDraftPreview()
     // Dashboard live preview can target a provider by owner id (`?bid=`) so it resolves
     // even before they've chosen/saved a web address. Preview-only (needs `preview=1`).
     const bid = preview ? detectBrandOwnerId() : ''

@@ -45,7 +45,7 @@ function at(url) {
   Object.assign(location, { hostname: u.hostname, search: u.search, origin: u.origin, protocol: u.protocol, href: url })
 }
 const brand = await vite.ssrLoadModule('/src/lib/brand.js')
-const { detectBrandSlug, isBrandPreview, marketplaceUrl, brandPreviewUrl, isPreviewHost } = brand
+const { detectBrandSlug, isBrandPreview, isDraftPreview, marketplaceUrl, brandPreviewUrl, isPreviewHost } = brand
 
 console.log('\nAllowlist')
 check(isPreviewHost('new.bookboll.com'), 'new.bookboll.com is a preview host')
@@ -60,7 +60,13 @@ check(detectBrandSlug() === 'alamgir', '?b=alamgir shows that provider\'s white-
 check(isBrandPreview() === true, '…and counts as a preview, so the provider\'s pixels stay off the staging origin')
 check(marketplaceUrl('/venues') === 'https://new.bookboll.com/venues', '"browse Bookboll" stays on new.bookboll.com, not production')
 check(brandPreviewUrl('alamgir') === 'https://new.bookboll.com/?b=alamgir', 'preview links are built with ?b= on this host')
+check(!isDraftPreview(), 'shared provider links require a published website')
+at('https://new.bookboll.com/?b=alamgir&preview=0')
+check(!isDraftPreview() && isBrandPreview(), 'preview=0 requires publication and still suppresses tracking')
+at('https://new.bookboll.com/?b=alamgir&preview=1')
+check(isDraftPreview() && isBrandPreview(), 'the editor can explicitly open an unpublished provider website')
 at('https://new.bookboll.com/?bid=42&preview=1')
+check(isDraftPreview(), 'owner previews can open a draft before a slug is assigned')
 check(isBrandPreview() === true && detectBrandSlug() === '', '?bid=42&preview=1 resolves by owner id before a slug exists')
 
 console.log('\nThe real apex, bookboll.com — nothing changes')
