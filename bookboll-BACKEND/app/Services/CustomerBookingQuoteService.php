@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\AddOn;
 use App\Models\Listing;
 use App\Models\SpecialDay;
+use App\Support\SpecialHours;
 use Carbon\Carbon;
 
 class CustomerBookingQuoteService
@@ -93,7 +94,7 @@ class CustomerBookingQuoteService
         string $startTime,
         string $endTime,
         int $quantity = 1,
-        ?SpecialDay $specialDay = null
+        SpecialDay|SpecialHours|null $specialDay = null
     ): array {
         $weekday    = strtolower(Carbon::parse($date)->format('l'));
         $slotWindows = $this->splitBlockIntoSlots($listing, $startTime, $endTime);
@@ -111,7 +112,7 @@ class CustomerBookingQuoteService
                 $weekday,
                 $window['start_time'],
                 $window['end_time'],
-                $specialDay
+                $specialDay instanceof SpecialHours ? $specialDay->at($window['start_time']) : $specialDay
             );
 
             $fullTotal += $fullPrice;
@@ -161,7 +162,7 @@ class CustomerBookingQuoteService
             $date = $block['date'];
 
             if (! isset($specialDays[$date])) {
-                $specialDays[$date] = SpecialDay::forBookingDate($listing, $date);
+                $specialDays[$date] = SpecialHours::forDate($listing, $date);
             }
 
             $quoted = $this->quoteBlock(
@@ -276,7 +277,7 @@ class CustomerBookingQuoteService
             usort($daySlots, fn ($a, $b) => strcmp($a['start_time'], $b['start_time']));
 
             if (! isset($specialDays[$date])) {
-                $specialDays[$date] = SpecialDay::forBookingDate($listing, $date);
+                $specialDays[$date] = SpecialHours::forDate($listing, $date);
             }
 
             $weekday = strtolower(Carbon::parse($date)->format('l'));
@@ -293,7 +294,7 @@ class CustomerBookingQuoteService
                         $weekday,
                         $startTime,
                         $endTime,
-                        $specialDays[$date]
+                        $specialDays[$date]->at($startTime)
                     );
 
                     $offer = \App\Support\ListingLastMinuteOffer::quote($listing, $date, $startTime, $fullPrice);

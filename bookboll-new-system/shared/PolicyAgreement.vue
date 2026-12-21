@@ -20,6 +20,14 @@ const t=(en,arabic)=>ar.value ? arabic : en
 const name=computed(()=>provider.value ? t('Provider terms','شروط مقدمي الخدمة') : t('Customer terms','شروط العملاء'))
 const ownerNeeded=computed(()=>state.value?.pending && !state.value?.subject.can_sign)
 const release=computed(()=>state.value?.current)
+const showChanges=computed(()=>{
+  const data=state.value
+  if(!data?.changes?.length)return false
+  if(data.current?.scope)return true
+  if(data.previous_version!=null)return data.previous_version>0
+  // Older servers label private addenda but leave general signatures unlabelled.
+  return data.history?.some(item=>!item.label && item.version<data.current.version)
+})
 const date=value=>new Date(value.replace(' ','T')+'Z').toLocaleDateString(ar.value?'ar':'en-GB',{year:'numeric',month:'short',day:'numeric'})
 let generation=0, previous='review'
 let checking, timer, removeGuard
@@ -201,7 +209,7 @@ onUnmounted(()=>{
         <template v-else-if="view==='review' && release">
           <p v-if="ownerNeeded">{{t('Ask a business owner to sign in and accept the terms for your team.','اطلب من مالك النشاط تسجيل الدخول وقبول الشروط لفريقك.')}}</p>
           <p v-else>{{provider?t('Accept on behalf of your business to continue managing it.','وافق نيابةً عن نشاطك لمتابعة إدارته.'):t('Accept the terms to continue to your account.','وافق على الشروط للمتابعة إلى حسابك.')}}</p>
-          <div class="changes">
+          <div v-if="showChanges" class="changes">
             <h3>{{release.label || t('What changed','ما الذي تغير؟')}}</h3>
             <div dir="ltr" lang="en">{{state.changes[0].summary}}</div>
             <details v-if="state.changes.length>1">

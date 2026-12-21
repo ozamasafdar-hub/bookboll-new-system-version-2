@@ -1,15 +1,16 @@
 <script setup>
 import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import DonutChart from './viz/DonutChart.vue'
 import ServiceRevenue from './ServiceRevenue.vue'
-import { currentFeeOptions, reportCurrency } from '../lib/serviceAnalytics.js'
+import { currentFeeOptions, reportCurrency, venuePerformance } from '../lib/serviceAnalytics.js'
 import PaymentStatusBreakdown from './PaymentStatusBreakdown.vue'
 import PaymentOutcomeCharts from './PaymentOutcomeCharts.vue'
 import FeeTypeBreakdown from './FeeTypeBreakdown.vue'
 import FeeAnalyticsOverview from './FeeAnalyticsOverview.vue'
 import { paymentRegisterLocation, paymentViewScope, readPaymentView, writePaymentView } from '../lib/paymentViewHistory.js'
 import { supportSession } from '../lib/businessSupport.js'
-import { RefreshCw, ChevronRight, ArrowUpRight } from 'lucide-vue-next'
+import { RefreshCw, ChevronRight, ArrowUpRight, Banknote, Wallet } from 'lucide-vue-next'
 import { apiFetch } from '../lib/api.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { paymentBreakdown, metricValue } from '../lib/paymentMetrics.js'
@@ -65,6 +66,7 @@ const trendTitle = computed(() => metricOptions.value.find(([key]) => key === tr
 const trendPoints = computed(() => analytics.value.timeline.map(row => ({label:row.key,value:metricValue(row.summary,chartCurrency.value,trendMetric.value)})))
 const methodBars = computed(() => analytics.value.methods.map(row => ({label:labelFor(methodOptions,row.key),value:metricValue(row.summary,chartCurrency.value,receivedKey.value)})).filter(row => row.value).sort((a,b) => b.value-a.value))
 const venues = computed(() => [...analytics.value.venues].filter(row => row.summary.some(s => s.currency === chartCurrency.value)).sort((a,b) => value(b,'total_sales')-value(a,'total_sales')))
+const performance = computed(() => venuePerformance(analytics.value.venues, chartCurrency.value, platform.value))
 const channels = computed(() => analytics.value.channels.filter(row => row.summary.some(s => s.currency === chartCurrency.value)))
 function value(row,key) { return metricValue(row.summary,chartCurrency.value,key) }
 function amount(row,key) { return money(value(row,key),chartCurrency.value) }
@@ -138,6 +140,11 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
     <p v-if="!feeRegister && usable && data.fee_split_count" class="pay-notice">{{ data.fee_split_count.toLocaleString() }} own-venue allocations need a fee split. Confirmed receipts count once. Fee and venue amounts may be incomplete.</p>
     <template v-if="usable && !feeRegister && summary.length">
       <PaymentTotalsOverview v-model:currency="chartCurrency" :platform="platform" :summary="summary" :available="usable" />
+      <PaymentStatusBreakdown :report="data.customer_payment_outcomes?.[chartCurrency] || {}" :currency="chartCurrency" />
+      <div class="venue-shares" v-if="performance.sales.rows.length">
+        <DonutChart title="Sales by venue" :icon="Banknote" :currency="chartCurrency" :slices="performance.sales.rows" />
+        <DonutChart title="Net revenue by venue" :icon="Wallet" :currency="chartCurrency" :slices="performance.revenue.rows" :provisional="performance.revenue.provisional" />
+      </div>
       <ServiceRevenue :currency="chartCurrency" :groups="analytics.purposes || []" :summary="summary" :platform="platform" />
     </template>
     <p v-if="loading" class="pa-state" role="status">{{ feeRegister ? 'Loading fee analytics…' : 'Loading payment analytics…' }}</p>
@@ -147,7 +154,6 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
       <p v-if="!summary.length" class="pa-state">No classified payment records match these filters.</p>
       <template v-else>
         <div class="pa-chart-toolbar"><h3>Payment activity · {{ chartCurrency }}</h3></div>
-        <PaymentStatusBreakdown :report="data.customer_payment_outcomes?.[chartCurrency] || {}" :currency="chartCurrency" />
         <PaymentOutcomeCharts :analytics="analytics" :currency="chartCurrency" />
         <div class="pa-grid">
           <section class="pay-panel"><div class="pa-panel-head"><div><h3>{{ trendTitle }}</h3><p>{{ analytics.grain === 'month' ? 'Monthly' : 'Daily' }} · {{ chartCurrency }}</p></div><label class="pa-metric-label">Show<select v-model="trendMetric" aria-label="Payment trend metric"><option v-for="[key,title] in metricOptions" :key="key" :value="key">{{ title }}</option></select></label></div><TrendChart :points="trendPoints" color="#0d9488" :prefix="chartCurrency + ' '" :value-formatter="v => money(v,chartCurrency)" :height="210" /><p v-if="analytics.undated_allocations" class="pa-note">{{ analytics.undated_allocations }} undated allocations are included in totals but cannot appear on the timeline.</p></section>
@@ -159,13 +165,15 @@ onBeforeUnmount(() => { ++requestId; clearTimeout(timer) })
           <details v-if="platform" class="pay-panel pay-collapsible"><summary class="pay-panel-heading"><h2>External businesses</h2><ChevronRight :size="16" /></summary><ExternalBusinessTotals :amounts="amounts" /></details>
           <section v-else class="pay-panel"><h3>Sales &amp; staff bookings</h3><dl><div><dt>Total sales · paid + pending</dt><dd><span v-for="text in amounts('total_sales')" :key="text">{{ text }}</span></dd></div><div><dt>Collected from staff-added bookings<small>Direct payments recorded by staff</small></dt><dd><span v-for="text in amounts('provider_manual')" :key="text">{{ text }}</span></dd></div></dl></section>
         </div>
-        <section class="pay-panel pa-table-panel"><h3>Venue performance</h3><p>{{ chartCurrency }} · Sorted by total sales. Pending external-business payments are managed by each business.</p><div class="pay-table-wrap"><table class="pay-table"><thead><tr><th>Venue</th><th>Total sales</th><th>{{ platform ? 'Bookboll received' : 'Your business received' }}</th><th>{{ platform ? 'Platform fees' : 'Bookboll fees' }}</th><th v-if="platform">Own venue revenue</th><th>{{ platform ? 'Own bookings to collect' : 'Still to collect' }}</th><th v-if="platform">External businesses received</th></tr></thead><tbody><tr v-for="row in venues" :key="row.key"><td>{{ row.label }}</td><td>{{ amount(row,'total_sales') }}</td><td>{{ amount(row,receivedKey) }}</td><td>{{ amount(row,'platform_fees') }}</td><td v-if="platform">{{ amount(row,'owned_venue_received') }}</td><td>{{ amount(row,pendingKey) }}</td><td v-if="platform">{{ amount(row,'provider_received') }}</td></tr></tbody></table></div></section>
+        <section class="pay-panel pa-table-panel"><h3>Venue payment details</h3><p>{{ chartCurrency }} · Total sales include paid and pending payments.</p><div class="pay-table-wrap"><table class="pay-table"><thead><tr><th>Venue</th><th>Total sales</th><th>{{ platform ? 'Bookboll received' : 'Your business received' }}</th><th>{{ platform ? 'Platform fees' : 'Bookboll fees' }}</th><th v-if="platform">Own venue revenue</th><th>{{ platform ? 'Own bookings to collect' : 'Still to collect' }}</th><th v-if="platform">External businesses received</th></tr></thead><tbody><tr v-for="row in venues" :key="row.key"><td>{{ row.label }}</td><td>{{ amount(row,'total_sales') }}</td><td>{{ amount(row,receivedKey) }}</td><td>{{ amount(row,'platform_fees') }}</td><td v-if="platform">{{ amount(row,'owned_venue_received') }}</td><td>{{ amount(row,pendingKey) }}</td><td v-if="platform">{{ amount(row,'provider_received') }}</td></tr></tbody></table></div></section>
       </template>
     </template>
   </div>
 </template>
 
 <style scoped>
+.venue-shares { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; }
+@media(max-width:850px) { .venue-shares { grid-template-columns:minmax(0,1fr); } }
 .pa-controls{background:var(--surface);border:1px solid var(--border);border-radius:12px;min-width:0}.payment-analytics{min-width:0}.payment-analytics .pay-stat h2{font-size:12px}.payment-analytics .pay-panel-heading h2{font-size:14px}
 .payment-analytics{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}.pa-heading,.pa-chart-toolbar,.pa-panel-head{display:flex;justify-content:space-between;gap:20px;align-items:center}.payment-analytics h2{font-size:18px;margin:0}.payment-analytics h3{font-size:15px;margin:0 0 6px}.payment-analytics p{color:var(--muted);font-size:12px;line-height:1.6;margin:6px 0 14px}.pa-heading .pay-actions{flex-shrink:0}.payment-analytics .pay-period,.payment-analytics .pay-summary,.payment-analytics .pay-breakdown,.payment-analytics .pay-notice{margin:0}.pa-chart-toolbar label,.pa-metric-label{display:grid;gap:5px;font-size:11px;font-weight:600}.pa-chart-toolbar select,.pa-metric-label select{padding:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:7px;font:inherit;max-width:240px}.pa-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:18px}.pa-grid .pay-panel{min-width:0}.pa-filters{border:1px solid var(--border);border-radius:10px;background:var(--surface)}.pa-state{padding:24px;text-align:center}.pa-table-panel .pay-table{min-width:680px}.pa-table-panel td:not(:first-child){white-space:nowrap;font-variant-numeric:tabular-nums}.pa-table-panel .pay-table td:nth-child(4){min-width:130px}small{display:block;color:var(--muted);margin-top:5px;font-size:11px}.pa-note{font-size:11px!important}@media(max-width:1000px){.pa-grid{grid-template-columns:1fr}.pa-heading{align-items:flex-start}}@media(max-width:600px){.pa-heading,.pa-chart-toolbar,.pa-panel-head{flex-direction:column;align-items:stretch}.pa-heading .pay-actions{flex-wrap:wrap}.pa-metric-label select{max-width:100%}}
 </style>

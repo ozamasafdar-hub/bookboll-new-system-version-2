@@ -20,7 +20,7 @@ export const NAV_GROUPS = [
     { path: '/membership-calendar', label: 'Class calendar', icon: CalendarRange, desc: 'Class schedules and attendance registers' },
   ] },
   { section: 'Operations', key: 'customers', label: 'Customers', icon: Users, to: '/customers' },
-  { section: 'Operations', key: 'events', label: 'Venue events', platformLabel: 'Event moderation', icon: Flag, to: '/moderation' },
+  { section: 'Operations', key: 'events', label: 'Event moderation', icon: Flag, to: '/moderation' },
 
   { section: 'Business tools', key: 'listings', label: 'Listings & hours', icon: Building2, items: [
     { path: '/listings', query: { type: 'venue' }, label: 'Venue listings', icon: Building2, desc: 'Spaces, opening hours and prices' },

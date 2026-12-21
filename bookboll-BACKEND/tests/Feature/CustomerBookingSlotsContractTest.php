@@ -277,3 +277,61 @@ it('honours a listing exception through slot selection, checkout pricing and boo
     $booked = Booking::where('user_id', $this->customer->id)->sole();
     expect((float) $booked->subtotal)->toBe(137.50);
 })->with([true, false]);
+
+it('books and prices overnight exception slots on the actual start date while preserving the next day', function () {
+    $this->actingAs($this->customer);
+    $next = \Carbon\Carbon::parse($this->date)->addDay();
+    $day = \App\Models\SpecialDay::create([
+        'date'=>$this->date, 'venue_id'=>$this->venue->id, 'status'=>'active', 'type'=>'special',
+    ]);
+    $day->timeBlocks()->create(['start_time'=>'10:00', 'end_time'=>'02:00', 'price_per_hour'=>137.50]);
+    $regular = ['day'=>strtolower($next->format('l')), 'venue_id'=>$this->venue->id, 'is_open'=>true, 'start_time'=>'00:00', 'end_time'=>'04:00'];
+    \App\Models\Schedule::create($regular);
+    \App\Models\Schedule::create($regular + ['listing_id'=>$this->listing->id, 'inherit_from_location'=>true]);
+
+    $slots = fn ($date) => $this->getJson('/api/fetch-time-slots?'.http_build_query([
+        'listing_id'=>$this->listing->id, 'date'=>$date,
+    ]))->assertSuccessful()->json('data.timeSlots');
+    $today = $slots($this->date);
+    expect(array_column($today, 'start_time'))->toBe(array_map(fn ($hour) => "$hour:00", range(10,23)));
+    expect((float) $today[13]['price'])->toBe(137.50);
+    $tomorrow = $slots($next->toDateString());
+    expect(array_column($tomorrow, 'start_time'))->toBe(['00:00','01:00','02:00','03:00']);
+    expect(array_map('floatval', array_column($tomorrow, 'price')))->toBe([137.5,137.5,45.0,45.0]);
+    $payload = [
+        'venue_id'=>$this->venue->id,'listing_id'=>$this->listing->id,'payment_method'=>'cash_on_arrival',
+        'slots'=>[['date'=>$this->date,'start_time'=>'01:00','end_time'=>'02:00','quantity'=>1]],
+    ];
+    $this->postJson('/api/customer/bookings/confirm', $payload)->assertUnprocessable()
+        ->assertJsonPath('message', 'Outside special day blocks');
+    $payload['slots'][0]['date'] = $next->toDateString();
+    $this->postJson('/api/customer/bookings/confirm', $payload)->assertSuccessful();
+    $booked = Booking::where('user_id', $this->customer->id)->sole();
+    expect(substr((string)$booked->date,0,10))->toBe($next->toDateString());
+    expect((float)$booked->subtotal)->toBe(137.50);
+    expect($slots($next->toDateString())[1]['booked'])->toBe(1);
+
+    $day->timeBlocks()->delete();
+    $day->delete();
+    expect((float)$slots($next->toDateString())[1]['price'])->toBe(45.0);
+});
+
+it('aligns slots across midnight and never sells a continuation through a next-day closure', function () {
+    $this->actingAs($this->customer);
+    $next = \Carbon\Carbon::parse($this->date)->addDay()->toDateString();
+    $base = ['listing_id'=>$this->listing->id,'venue_id'=>$this->venue->id,'status'=>'active'];
+    $day = \App\Models\SpecialDay::create($base + ['date'=>$this->date, 'type'=>'special']);
+    $day->timeBlocks()->create(['start_time'=>'21:30', 'end_time'=>'02:00', 'price_per_hour'=>90]);
+    $slots = fn ($date) => $this->getJson('/api/fetch-time-slots?'.http_build_query([
+        'listing_id'=>$this->listing->id, 'date'=>$date,
+    ]))->assertSuccessful()->json('data.timeSlots');
+    expect(array_column($slots($this->date),'start_time'))->toBe(['21:30','22:30','23:30']);
+    expect(array_column($slots($next),'start_time'))->toBe(['00:30']);
+    \App\Models\SpecialDay::create($base + ['date'=>$next, 'type'=>'holiday']);
+    expect(array_column($slots($this->date),'start_time'))->toBe(['21:30','22:30']);
+    expect($slots($next))->toBe([]);
+    $this->postJson('/api/customer/bookings/confirm', [
+        'venue_id'=>$this->venue->id,'listing_id'=>$this->listing->id,'payment_method'=>'cash_on_arrival',
+        'slots'=>[['date'=>$this->date,'start_time'=>'23:30','end_time'=>'00:30','quantity'=>1]],
+    ])->assertUnprocessable();
+});

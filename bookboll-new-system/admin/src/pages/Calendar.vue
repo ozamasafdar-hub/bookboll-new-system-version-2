@@ -370,9 +370,10 @@ const openIntervalsByLoc = computed(() => {
   for (const loc of locations.value) {
     const sd = locationSpecials.value[loc.id]
     if (!sd) continue
-    map[loc.id] = sd.closed
-      ? { configured: true, open: [] }
-      : { configured: true, open: sd.windows.map(w => ({ startM: w.openMins, endM: w.closeMins })) }
+    const open = sd.carryOnly ? map[loc.id]?.open : []
+    if (open) map[loc.id] = { configured:true, open:sd.closed ? [] : [
+      ...open, ...sd.windows.map(w => ({ startM:w.openMins, endM:w.closeMins })),
+    ] }
   }
   return map
 })
@@ -685,7 +686,7 @@ function hasPendingPayment(bk) {
                   <component :is="locationSpecials[loc.id]?.closed ? CalendarX : CalendarClock" :size="11" />
                   <template v-if="locationSpecials[loc.id]?.closed">Closed — {{ locationSpecials[loc.id].name }}</template>
                   <template v-else-if="locationSpecials[loc.id]">
-                    {{ locationSpecials[loc.id].name }} · {{ locationSpecials[loc.id].windows.map(w => fmtRange12(toTimeStr(w.openMins), toTimeStr(w.closeMins))).join(', ') }}
+                    {{ locationSpecials[loc.id].name }} · {{ locationSpecials[loc.id].windows.map(w => fmtRange12(toTimeStr(w.openMins), toTimeStr(w.closeMins)) + (w.closeMins > 1440 ? ' (next day)' : '')).join(', ') }}
                   </template>
                   <template v-else>Special hours · {{ listingSpecialsAt(loc.id).length }} listing{{ listingSpecialsAt(loc.id).length > 1 ? 's' : '' }}</template>
                 </div>

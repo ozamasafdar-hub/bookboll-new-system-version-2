@@ -21,7 +21,7 @@
  *   2. venue-wide row        (closed beats custom)
  */
 import { apiFetch } from './api.js'
-import { toMinutes, endMinutes, generateSlots, customSlotsForDay } from './slots.js'
+import { toMinutes, endMinutes, generateSlots, customSlotsForDay, fmtRange12, normalizeDuration, toTimeStr } from './slots.js'
 
 // Regular-schedule fallback when a listing has no listing_hours rows at all —
 // the same 06:00–23:00 window generateSlots() defaults to.
@@ -105,11 +105,34 @@ export function firstError(res, fallback = 'Something went wrong.') {
   return res.message || fallback
 }
 
+export function isOvernight(row) {
+  return !!(row.open_time && row.close_time && endMinutes(row.close_time) < toMinutes(row.open_time))
+}
+
+export function specialWindowLabel(row) {
+  return fmtRange12(row.open_time, row.close_time) + (isOvernight(row) ? ' (next day)' : '')
+}
+
+function closingMinute(row) {
+  return endMinutes(row.close_time) + (isOvernight(row) ? 1440 : 0)
+}
+
+export function validSpecialWindows(windows) {
+  if (!windows.length) return false
+  let previousEnd = 0
+  for (const row of [...windows].sort((a,b) => toMinutes(a.open_time) - toMinutes(b.open_time))) {
+    if (!row.open_time || !row.close_time || toMinutes(row.open_time) < previousEnd) return false
+    previousEnd = closingMinute(row)
+    if (previousEnd <= toMinutes(row.open_time)) return false
+  }
+  return true
+}
+
 // A row is usable when it closes the day or carries a valid replacement window.
 function usable(r) {
   if (r.is_closed) return true
   if (!r.open_time || !r.close_time) return false
-  return endMinutes(r.close_time) > toMinutes(r.open_time)
+  return closingMinute(r) > toMinutes(r.open_time)
 }
 
 // Best row within one scope: closure wins over a custom window.
@@ -122,7 +145,7 @@ function pickRow(scope) {
   const parentId = row => String(row.id).split('-')[0]
   const active = scope.filter(row => parentId(row) === parentId(scope[0]))
   const windows = active.map(row => ({
-    openMins: toMinutes(row.open_time), closeMins: endMinutes(row.close_time),
+    openMins: toMinutes(row.open_time), closeMins: closingMinute(row),
     customPrice: row.custom_price == null ? null : Number(row.custom_price),
     multiplier: Number(row.price_multiplier) || 1,
   })).sort((a, b) => a.openMins - b.openMins)
@@ -134,7 +157,7 @@ function pickRow(scope) {
  * the regular schedule applies.
  * → { closed:true, name } | { closed:false, openMins, closeMins, name } | null
  */
-export function resolveSpecialDay(rows, { date, locationId, listingId }) {
+function specialOn(rows, { date, locationId, listingId }) {
   const relevant = (rows || []).filter(r =>
     r.date === date &&
     (!locationId || r.location_id === locationId) &&
@@ -144,6 +167,34 @@ export function resolveSpecialDay(rows, { date, locationId, listingId }) {
   if (!relevant.length) return null
   const own = relevant.filter(r => r.listing_id)
   return (own.length && pickRow(own)) || pickRow(relevant.filter(r => !r.listing_id))
+}
+
+function dateOffset(date, days) {
+  const day = new Date(date + 'T00:00:00Z')
+  day.setUTCDate(day.getUTCDate() + days)
+  return day.toISOString().slice(0, 10)
+}
+
+// Mirror SpecialHours in the API. Preserve all regular hours that begin
+// after the overnight portion, and let explicit next-day closures win.
+export function resolveSpecialDay(rows, options) {
+  const today = specialOn(rows, options)
+  if (!rows?.length || !options.date || today?.closed) return today
+  const adjacent = days => specialOn(rows, { ...options, date: dateOffset(options.date, days) })
+  const prev = adjacent(-1)
+  const carry = prev?.windows?.find(w => w.closeMins > 1440)
+  const windows = (today?.windows || []).map(w => {
+    if (w.closeMins <= 1440) return w
+    const next = adjacent(1)
+    const limit = next?.closed ? 0 : next?.windows?.[0]?.openMins ?? 1440
+    return { ...w, closeMins: Math.min(w.closeMins, 1440 + limit), strictClose:true }
+  })
+  if (carry) {
+    const closeMins = Math.min(carry.closeMins - 1440, windows[0]?.openMins ?? 1440)
+    if (closeMins > 0) windows.unshift({ ...carry, openMins:0, closeMins, overnightOrigin:carry.openMins })
+  }
+  if (!windows.length) return null
+  return { ...today, closed:false, name:today?.name || prev.name, ...windows[0], windows, carryOnly:!today }
 }
 
 /**
@@ -167,7 +218,7 @@ export function dayWindows(options) {
     if (w.openMins > continuation) break
     continuation = Math.max(continuation, w.closeMins)
   }
-  return { ...day, windows: day.windows.map(w => w.closeMins === 1440 ? { ...w, flexibleCloseMins: 1440 + continuation } : w) }
+  return { ...day, windows: day.windows.map(w => w.closeMins === 1440 && !w.strictClose ? { ...w, flexibleCloseMins: 1440 + continuation } : w) }
 }
 
 function calendarDayWindows({ date, listing, hoursRows, specialRows }) {
@@ -175,12 +226,21 @@ function calendarDayWindows({ date, listing, hoursRows, specialRows }) {
     date, locationId: listing?.location_id, listingId: listing?.id,
   })
   if (sd?.closed) return { closed: true, special: true, name: sd.name, windows: [] }
-  if (sd) return {
-    closed: false, special: true, name: sd.name,
-    windows: sd.windows,
-    pricing: { customPrice: sd.customPrice ?? null, multiplier: sd.multiplier ?? 1 },
+  if (!sd) return regularWindows(date, listing, hoursRows)
+  const windows = [...sd.windows]
+  if (sd.carryOnly) {
+    const after = windows[0].closeMins
+    for (const window of regularWindows(date, listing, hoursRows).windows) {
+      if (window.closeMins > after) windows.push({ ...window, openMins: Math.max(window.openMins, after) })
+    }
   }
+  return {
+    closed: false, special: true, name: sd.name, windows,
+    pricing: sd.carryOnly ? null : { customPrice: sd.customPrice ?? null, multiplier: sd.multiplier ?? 1 },
+  }
+}
 
+function regularWindows(date, listing, hoursRows) {
   // A custom-slot listing is open exactly when its slots are, whatever its
   // weekly rows say (the venue's hours are enforced server-side on save).
   if (listing?.start_time_mode === 'custom' && Array.isArray(listing.custom_slots) && listing.custom_slots.length) {
@@ -217,8 +277,18 @@ export function slotsForWindows(listing, windows, date = null) {
   const out = []
   const dow = date ? new Date(date + 'T00:00:00').getDay() : null
   for (const w of windows || []) {
-    for (const s of generateSlots(listing, w.openMins, w.flexibleCloseMins ?? w.closeMins, dow)) {
-      if (!seen.has(s.start_time)) { seen.add(s.start_time); out.push(s) }
+    let start = w.openMins
+    if (w.overnightOrigin != null && !['flexible','custom'].includes(listing?.start_time_mode)) {
+      const step = normalizeDuration(listing?.slot_duration) + (Number(listing?.buffer_time) || 0)
+      start = (step - (1440 - w.overnightOrigin) % step) % step
+    }
+    for (const s of generateSlots(listing, start, w.flexibleCloseMins ?? w.closeMins, dow)) {
+      // A booking is always stored under the date on which its slot begins.
+      if (toMinutes(s.start_time) >= 1440 || seen.has(s.start_time)) continue
+      if (w.strictClose && !slotInWindows(s, [w])) continue
+      if (endMinutes(s.end_time) > 1440) s.end_time = toTimeStr(endMinutes(s.end_time) - 1440)
+      seen.add(s.start_time)
+      out.push(s)
     }
   }
   return out.sort((a, b) => toMinutes(a.start_time) - toMinutes(b.start_time))
@@ -227,9 +297,8 @@ export function slotsForWindows(listing, windows, date = null) {
 /** Does [start_time, end_time] fit fully inside one of the windows? */
 export function slotInWindows(slot, windows) {
   const s = toMinutes(slot.start_time), e = endMinutes(slot.end_time)
-  return (windows || []).some(w => s >= w.openMins && (w.flexibleCloseMins == null
-    ? e <= w.closeMins
-    : (e <= s ? e + 1440 : e) <= w.flexibleCloseMins))
+  const finish = e <= s ? e + 1440 : e
+  return (windows || []).some(w => s >= w.openMins && finish <= (w.flexibleCloseMins ?? w.closeMins))
 }
 
 /**

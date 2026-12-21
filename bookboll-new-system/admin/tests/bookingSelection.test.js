@@ -33,3 +33,42 @@ test('each recurring date uses its own dynamic price and occupied times',()=>{
   assert.equal(monday.find(s=>s.start_time==='18:00').blocked,false)
   assert.equal(scheduledSlots(listing,'2027-01-26',data).find(s=>s.start_time==='18:00').price,100)
 })
+
+const {validSpecialWindows, specialWindowLabel, slotInWindows} = await import(dataUrl(specialSource))
+const night = { id:'1-4', location_id:'2', listing_id:null, date:'2026-12-31', open_time:'10:00', close_time:'02:00', custom_price:125 }
+const listing = {id:'1', location_id:'2', slot_duration:60, base_price:80}
+
+test('overnight exception windows accept earlier closes, flag overlaps and clearly label the next day',()=>{
+  assert.equal(validSpecialWindows([night]), true)
+  assert.equal(specialWindowLabel(night), '10:00 AM – 2:00 AM (next day)')
+  assert.equal(validSpecialWindows([night,{open_time:'23:00',close_time:'23:30'}]), false)
+  assert.equal(validSpecialWindows([night,{open_time:'07:00',close_time:'10:00'}]), true)
+  assert.equal(validSpecialWindows([{open_time:'14:00',close_time:'14:00'}]), false)
+  assert.equal(validSpecialWindows([{open_time:'00:00',close_time:'00:00'}]), true)
+  assert.equal(validSpecialWindows([{open_time:'17:00',close_time:'00:00'}]), true)
+})
+
+test('bookable starts keep the true calendar date, exception price and regular hours after the overnight close',()=>{
+  const data={special_days:[night],listing_hours:[{day_of_week:5,is_open:true,open_time:'00:00',close_time:'04:00'}]}
+  const first=scheduledSlots(listing,night.date,data)
+  assert.equal(first.length,14)
+  assert.equal(first[0].start_time,'10:00')
+  assert.equal(first.at(-1).start_time,'23:00')
+  const next=scheduledSlots(listing,'2027-01-01',data)
+  assert.deepEqual(next.map(s=>[s.start_time,s.price]),[['00:00',125],['01:00',125],['02:00',80],['03:00',80]])
+  assert(next.every(s=>s.booking_date==='2027-01-01'))
+  data.special_days.push({...night,id:'2-5',date:'2027-01-01',is_closed:true})
+  assert.deepEqual(scheduledSlots(listing,'2027-01-01',data),[])
+})
+
+test('an offset slot may cross midnight once and the next grid resumes in step unless the next day is closed',()=>{
+  const data={special_days:[{...night,open_time:'21:30'}],listing_hours:[{day_of_week:5,is_open:false}]}
+  const crossing=scheduledSlots(listing,night.date,data).at(-1)
+  assert.equal(crossing.start_time,'23:30')
+  assert.equal(crossing.end_time,'00:30')
+  assert.equal(slotInWindows(crossing,[{openMins:1290,closeMins:1560}]),true)
+  assert.equal(slotInWindows(crossing,[{openMins:1290,closeMins:1440}]),false)
+  assert.deepEqual(scheduledSlots(listing,'2027-01-01',data).map(s=>s.start_time),['00:30'])
+  data.special_days.push({...night,id:'2-5',date:'2027-01-01',is_closed:true})
+  assert.deepEqual(scheduledSlots(listing,night.date,data).map(s=>s.start_time),['21:30','22:30'])
+})

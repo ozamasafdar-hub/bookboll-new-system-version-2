@@ -36,7 +36,7 @@ test('scoped admins only use their aggregate dashboard', t => {
 
 test('platform, business, support and custom grants use only their analytics tabs', t => {
   const all = ['activity', 'customers', 'payments', 'fees', 'programs', 'events']
-  const business = all.filter(tab => tab !== 'fees')
+  const business = all.filter(tab => tab !== 'fees' && tab !== 'events')
   assert.deepEqual(mount(t, { role: 'super_admin' }).tabs(), all)
   assert.deepEqual(mount(t, { role: 'super_admin' }, true).tabs(), business)
   assert.deepEqual(mount(t, { role: 'provider_admin' }).tabs(), business)
@@ -63,4 +63,13 @@ test('a change of scope clears totals, discards in-flight responses and distingu
   assert.equal(state.totals.value.activity, '0')
   assert.equal(state.totals.value.payments, '—')
   assert.equal(state.pending.value, 0)
+})
+
+test('event pages and reports stay with platform roles, including with custom provider grants', t => {
+  const grants = { grant:['view_events','moderate_events','view_analytics'] }
+  for (const role of permissions.PROVIDER_ROLES) {
+    assert.equal(permissions.canAccessPage('/moderation', role, grants), false, role)
+    assert.equal(mount(t, { role, custom_permissions:grants }).tabs().includes('events'), false, role)
+  }
+  assert.equal(permissions.canAccessPage('/moderation', 'super_admin'), true)
 })

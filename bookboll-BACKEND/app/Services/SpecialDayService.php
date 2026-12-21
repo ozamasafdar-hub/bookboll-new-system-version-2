@@ -503,8 +503,13 @@ class SpecialDayService
         $previousEnd = null;
         foreach (collect($payload['windows'])->sortBy('open_time') as $window) {
             $start = $window['open_time'];
-            $end = $window['close_time'] === '00:00' ? '24:00' : $window['close_time'];
-            if (!$start || !$end || $end <= $start) return sendError('Each closing time must follow its opening time.', [], 422);
+            $end = $window['close_time'];
+            if (!$start || !$end || ($start === $end && $start !== '00:00')) {
+                return sendError('Choose a different opening and closing time.', [], 422);
+            }
+            $start = timeToMinutes($start);
+            $end = timeToMinutes($end);
+            if ($end <= $start) $end += 1440;
             if ($previousEnd !== null && $start < $previousEnd) return sendError('Opening hours cannot overlap.', [], 422);
             $previousEnd = $end;
         }

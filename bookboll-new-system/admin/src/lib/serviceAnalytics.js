@@ -25,6 +25,40 @@ export function serviceRevenue(groups, currency, platform) {
   return keys.map(service => ({ ...service, ...revenueFigures(rows.get(service.key),platform) }))
 }
 
+// The report already apportions each payment to venues. Match the selected
+// currency and perspective in Payment summary, without counting pending sales.
+export function venuePerformance(groups, currency, platform) {
+  const venues = []
+  const names = new Set()
+  const duplicates = new Set()
+  for (const group of groups) {
+    const summary = group.summary.find(row => row.currency === currency)
+    if (!summary) continue
+    const key = String(group.key ?? '')
+    const assigned = !!key && key !== 'unassigned' && key !== '0'
+    const name = group.label?.trim()
+    const label = !assigned ? 'No venue' : !name || name === '—' ? 'Venue #' + key : name
+    if (names.has(label)) duplicates.add(label)
+    names.add(label)
+    venues.push({ key, assigned, label, figures:revenueFigures(summary, platform) })
+  }
+
+  function rank(metric) {
+    // Keep losses and unattributed amounts for reconciliation, never as pie
+    // slices or candidates for the highest-earning venue.
+    const rows = venues.map(({ key, assigned, label, figures }) => ({
+      key, assigned, value:figures[metric],
+      label:assigned && duplicates.has(label) ? label + ' (#' + key + ')' : label,
+    })).sort((a,b) => (b.value ?? -Infinity) - (a.value ?? -Infinity) || a.label.localeCompare(b.label))
+    return {
+      rows,
+      leader: rows.find(row => row.assigned && row.value > 0) ?? null,
+      provisional: metric === 'net' && venues.some(row => row.figures.provisional),
+    }
+  }
+  return { sales:rank('sales'), revenue:rank('net') }
+}
+
 // Keep the existing QAR default. Amounts in different currencies have no common scale.
 export function orderedCurrencies(summary) {
   return [...summary].sort((a,b) => Number(b.currency === 'QAR') - Number(a.currency === 'QAR')

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
-import { currentFeeOptions, serviceRevenue, share } from '../src/lib/serviceAnalytics.js'
+import { currentFeeOptions, serviceRevenue, share, venuePerformance } from '../src/lib/serviceAnalytics.js'
 import { bookbollFeeTypes } from '../src/lib/bookbollFeeTypes.js'
 
 const vite = await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'})
@@ -61,6 +61,48 @@ test('sales after refunds and net figures are read directly from the correct cur
   assert.match(html,/100\.00/)
   assert.match(html,/Provisional/)
   assert.doesNotMatch(html,/960|NaN|undefined/)
+})
+test('venue rankings use paid sales and the selected net revenue, independently in each currency',()=>{
+  const qar = {currency:'QAR',commission_fees:7,bank_charges:1,provider_bank_charges:0}
+  const groups = [
+    {key:'1',label:'North',summary:[
+      {currency:'CAD',collected_sales:1000,current_provider_sales_net:985},
+      {...qar,collected_sales:110,total_sales:110,current_sales_net:89,current_provider_sales_net:91},
+    ]},
+    {key:'2',label:'South',summary:[
+      {...qar,collected_sales:100.35,total_sales:180.35,customer_pending:80,current_sales_net:88,current_provider_sales_net:93.35},
+    ]},
+    {key:'3',label:'West',summary:[{currency:'AUD',collected_sales:500}]},
+  ]
+  const {sales,revenue} = venuePerformance(groups,'QAR',false)
+  assert.equal(sales.leader.label,'North')
+  assert.deepEqual(sales.rows.map(row=>row.value),[110,100.35])
+  assert.equal(revenue.leader.label,'South')
+  assert.deepEqual(revenue.rows.map(row=>row.value),[93.35,91])
+  assert.equal(revenue.provisional,false)
+  const platform = venuePerformance(groups,'QAR',true)
+  assert.equal(platform.revenue.leader.label,'North')
+  assert.deepEqual(platform.revenue.rows.map(row=>row.value),[89,88])
+  assert.equal(venuePerformance(groups,'CAD',false).sales.leader.value,1000)
+  assert.deepEqual(venuePerformance(groups,'PKR',false).sales.rows,[])
+})
+test('unknown venues, pending amounts and losses cannot win a venue ranking',()=>{
+  const row = {currency:'QAR',commission_fees:0,provider_bank_charges:0}
+  const groups = [
+    {key:'unassigned',label:'—',summary:[{...row,collected_sales:990,current_provider_sales_net:900}]},
+    {key:'1',label:'Court',summary:[{...row,collected_sales:0,customer_pending:500,current_provider_sales_net:0}]},
+    {key:'2',label:'Court',summary:[{...row,collected_sales:0,provider_bank_charges_incomplete:true,current_provider_sales_net:-2}]},
+  ]
+  const {sales,revenue} = venuePerformance(groups,'QAR',false)
+  assert.equal(sales.leader,null)
+  assert.equal(revenue.leader,null)
+  assert.equal(sales.provisional,false)
+  assert.equal(revenue.provisional,true)
+  assert.deepEqual(revenue.rows.map(r=>[r.assigned,r.label,r.value]),[
+    [false,'No venue',900],[true,'Court (#1)',0],[true,'Court (#2)',-2],
+  ])
+  groups.push({key:'5',label:'—',summary:[{...row,collected_sales:12,current_provider_sales_net:12}]})
+  assert.equal(venuePerformance(groups,'QAR',false).sales.leader.label,'Venue #5')
 })
 test('the analytics filter offers active fee types and leaves the historical register intact',async()=>{
   const types=currentFeeOptions(bookbollFeeTypes)

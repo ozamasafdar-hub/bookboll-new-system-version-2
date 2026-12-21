@@ -93,6 +93,7 @@ final class PolicyAgreements
                 : json_decode(DB::table('platform_policies')->where('id',$required->id)->value('content'),true)['summary'];
             $changes[] = ['version'=>$required->version,'summary'=>$summary];
         } elseif ($required) {
+            // Cached clients always read changes[0] when a signature is required.
             $changes = $this->versions($workspace,$document)
                 ->whereBetween('version',[$last+1,$current->version])->orderByDesc('version')
                 ->get(['version','content'])->map(fn($row)=>[
@@ -101,6 +102,7 @@ final class PolicyAgreements
         }
         return [
             'subject'=>$subject, 'user_id'=>$request->user()->id, 'document'=>$document,
+            'previous_version'=>(int)$last,
             'current'=>$current, 'pending'=>(bool)$required, 'changes'=>$changes, 'history'=>$history,
         ];
     }

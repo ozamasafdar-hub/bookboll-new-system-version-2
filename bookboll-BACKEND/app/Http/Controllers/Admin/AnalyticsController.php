@@ -66,7 +66,7 @@ class AnalyticsController extends Controller
                     ->when(AccessScope::pinnedProgramIds($actor), fn ($q, $ids) => $q->whereIn('id', $ids));
                 $counts['programs'] = ProviderMember::whereIn('program_id', $programs->select('id'))->count();
             }
-            if ($actor->hasCapability(C::VIEW_EVENTS)) {
+            if (AccessScope::isPlatform($actor) && !BusinessSupport::session() && $actor->hasCapability(C::VIEW_EVENTS)) {
                 $counts['events'] = EventAccessScope::apply(HostedGame::query(), $actor)->count();
             }
         }

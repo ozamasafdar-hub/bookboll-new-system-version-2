@@ -26,7 +26,7 @@ const cards = computed(() => {
     { tab: 'payments', label: 'Paid receipts', icon: CreditCard, show: payments, section: 'payments' },
     { tab: 'fees', label: 'Fee records', icon: ReceiptText, show: fees, section: 'fees' },
     { tab: 'programs', label: 'Enrolments', icon: GraduationCap, show: can(CAP.VIEW_SUBSCRIPTIONS) },
-    { tab: 'events', label: 'Events', icon: Trophy, show: can(CAP.VIEW_EVENTS) },
+    { tab: 'events', label: 'Events', icon: Trophy, show: !supportSession() && canAccessPage('/moderation', role.value, currentOverrides.value) && can(CAP.VIEW_EVENTS) },
   ].filter(card => card.show)
 })
 

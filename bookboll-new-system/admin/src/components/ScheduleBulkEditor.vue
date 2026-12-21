@@ -3,8 +3,7 @@ import { computed, ref } from 'vue'
 import { CalendarClock, Plus, Trash2, X, Layers } from 'lucide-vue-next'
 import PickerSelect from './PickerSelect.vue'
 import { adminBrandVars } from '../lib/adminBrand.js'
-import { updateSpecialDays, firstError } from '../lib/specialDays.js'
-import { toMinutes, endMinutes } from '../lib/slots.js'
+import { updateSpecialDays, firstError, validSpecialWindows, isOvernight } from '../lib/specialDays.js'
 const props = defineProps({ rows: { type:Array, required:true } })
 const emit = defineEmits(['close','saved'])
 const schedule = ref('keep'), changeLabel = ref(false), label = ref('')
@@ -14,8 +13,7 @@ const saving = ref(false), error = ref('')
 const problem = computed(() => {
   if (schedule.value === 'keep' && !changeLabel.value) return 'Choose what to change.'
   if (schedule.value !== 'custom') return ''
-  const sorted = [...windows.value].sort((a,b) => a.open_time.localeCompare(b.open_time))
-  if (!sorted.length || sorted.some((w,i) => !w.open_time || !w.close_time || endMinutes(w.close_time) <= toMinutes(w.open_time) || i > 0 && endMinutes(sorted[i-1].close_time) > toMinutes(w.open_time))) return 'Add valid opening hours without overlaps.'
+  if (!validSpecialWindows(windows.value)) return 'Choose different opening and closing times without overlaps.'
   if (priceMode.value === 'flat' && (price.value === '' || !Number.isFinite(Number(price.value)) || Number(price.value) < 0)) return 'Enter a price of 0 or more.'
   if (priceMode.value === 'percent' && (percent.value === '' || !Number.isFinite(Number(percent.value)) || Number(percent.value) < -99)) return 'Enter a percentage of −99 or more.'
   return ''
@@ -53,7 +51,7 @@ async function save() {
               <template v-if="schedule==='custom'">
                 <div v-for="(w,i) in windows" :key="i" class="bulk-window">
                   <label>Opens at<input v-model="w.open_time" type="time" required :aria-label="'Window '+(i+1)+' opens at'"/></label>
-                  <label>Closes at<input v-model="w.close_time" type="time" required :aria-label="'Window '+(i+1)+' closes at'"/></label>
+                  <label>{{isOvernight(w) ? 'Closes next day' : 'Closes at'}}<input v-model="w.close_time" type="time" required :aria-label="'Window '+(i+1)+' closes at'"/></label>
                   <button class="btn btn-secondary btn-icon" type="button" :disabled="windows.length===1" :aria-label="'Remove window '+(i+1)" @click="windows.splice(i,1)"><Trash2 :size="15"/></button>
                 </div>
                 <button class="bulk-link" type="button" :disabled="windows.length>=24" @click="windows.push({open_time:'',close_time:''})"><Plus :size="14"/> Add time window</button>

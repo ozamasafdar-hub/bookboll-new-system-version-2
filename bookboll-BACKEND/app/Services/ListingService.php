@@ -10,6 +10,7 @@ use App\Models\Schedule;
 use App\Models\Setting;
 use App\Models\SlotLock;
 use App\Models\SpecialDay;
+use App\Support\SpecialHours;
 use App\Models\SportsCategory;
 use App\Models\SportsType;
 use App\Models\Venue;
@@ -1301,7 +1302,8 @@ class ListingService
         $weekday     = strtolower($date->format('l'));
         $slotMinutes = $listing->slotDurationMinutes();
 
-        $specialDay = SpecialDay::forBookingDate($listing, $date);
+        $hours = SpecialHours::forDate($listing, $date);
+        $specialDay = $hours->today;
 
         $isHoliday = $specialDay?->type === 'holiday';
 
@@ -1311,27 +1313,33 @@ class ListingService
 
         $availableBlocks = $this->effectiveScheduleBlocks($listing, $weekday, $specialDay);
 
+        $overnight = $specialDay?->timeBlocks->contains(fn ($b) => SpecialHours::overnight($b));
+        if ($hours->carry) {
+            // Resume the previous window's slot grid, without dropping the rest
+            // of today's hours or offering two prices for the same early slot.
+            $availableBlocks = $this->trimBlocksByLeadingMinutes($availableBlocks, $hours->carryUntil);
+            $resume = 0;
+            if (in_array($listing->startTimeMode(), [Listing::START_TIME_AUTO, Listing::START_TIME_FIXED], true)) {
+                $origin = $hours->previous->timeBlocks->first(fn ($b) => SpecialHours::overnight($b));
+                $resume = ($slotMinutes - (1440 - timeToMinutes($origin->start_time)) % $slotMinutes) % $slotMinutes;
+            }
+            if ($resume < $hours->carryUntil) {
+                $availableBlocks->prepend(['start_time' => sprintf('%02d:%02d', intdiv($resume, 60), $resume % 60),
+                    'end_time' => $hours->carry->timeBlocks->first()->end_time, 'exception' => $hours->carry]);
+            }
+        } elseif ($listing->startTimeMode() !== Listing::START_TIME_FLEXIBLE && !$hours->previous?->timeBlocks->contains(fn ($b) => SpecialHours::overnight($b))) {
+            // A regular slot starting before midnight may still occupy the first minutes of today.
+            $spill = $this->computePrevDaySpilloverMinutes($listing, $date, $slotMinutes, $hours->previous);
+            $availableBlocks = $this->trimBlocksByLeadingMinutes($availableBlocks, $spill);
+        }
         if ($availableBlocks->isEmpty()) {
             return sendSuccess('No available schedule for this day', ['timeSlots' => [], 'currency' => $currency]);
-        }
-
-        // If the previous day's schedule generated any slot that crosses
-        // midnight into today (e.g. yesterday's 23:00 -> 01:00 slot spilling
-        // into today 00:00-01:00), advance today's first block past that
-        // spillover so today's slots never physically overlap yesterday's tail.
-        $prevSpilloverMinutes = $listing->startTimeMode() === Listing::START_TIME_FLEXIBLE
-            ? 0 : $this->computePrevDaySpilloverMinutes($listing, $date, $slotMinutes);
-        if ($prevSpilloverMinutes > 0) {
-            $availableBlocks = $this->trimBlocksByLeadingMinutes($availableBlocks, $prevSpilloverMinutes);
-            if ($availableBlocks->isEmpty()) {
-                return sendSuccess('No available schedule for this day', ['timeSlots' => [], 'currency' => $currency]);
-            }
         }
 
         $prevDate = $date->copy()->subDay()->toDateString();
         $nextOpenMinutes = $listing->startTimeMode() === Listing::START_TIME_FLEXIBLE
             ? $this->nextOpenMinutes($listing, $date, $availableBlocks) : 0;
-        $throughDate = $nextOpenMinutes ? $date->copy()->addDay()->toDateString() : $date->toDateString();
+        $throughDate = ($nextOpenMinutes || $overnight) ? $date->copy()->addDay()->toDateString() : $date->toDateString();
 
         $venueBookings = Booking::where('venue_id', $listing->venue_id)
             ->whereBetween('date', [$date->toDateString(), $throughDate])
@@ -1398,13 +1406,14 @@ class ListingService
                 $slotMinutes,
                 $listing,
                 $weekday,
-                $specialDay,
+                $block['exception'] ?? $specialDay,
                 $venueBookings,
                 $isHoliday,
                 $venueLocks,
                 $sessionId,
                 $date,
-                $nextOpenMinutes
+                $nextOpenMinutes,
+                (bool) $overnight
             );
             $timeSlots = $timeSlots->merge($slots);
         }
@@ -1449,7 +1458,7 @@ class ListingService
      * from the previous day's schedule (a "cross-midnight tail"). Returns 0
      * when no prev-day slot spills into $date.
      */
-    protected function computePrevDaySpilloverMinutes(Listing $listing, Carbon $date, int $slotMinutes): int
+    protected function computePrevDaySpilloverMinutes(Listing $listing, Carbon $date, int $slotMinutes, ?SpecialDay $prevSpecialDay): int
     {
         if ($slotMinutes <= 0) {
             return 0;
@@ -1480,8 +1489,6 @@ class ListingService
                 ->values();
 
         $customSlots = $listing->startTimeMode() === Listing::START_TIME_CUSTOM;
-
-        $prevSpecialDay = SpecialDay::forBookingDate($listing, $prevDate);
 
         if ($prevSpecialDay && $prevSpecialDay->type === 'holiday') {
             return 0;
@@ -1715,7 +1722,7 @@ class ListingService
         }
 
         $weekday = strtolower($date->format('l'));
-        $blocks = $this->effectiveScheduleBlocks($listing, $weekday, SpecialDay::forBookingDate($listing, $date));
+        $blocks = $this->effectiveScheduleBlocks($listing, $weekday, SpecialHours::forDate($listing, $date)->at($start));
         $nextOpen = $endMinute > 1440 ? $this->nextOpenMinutes($listing, $date, $blocks) : 0;
         return $blocks->contains(function ($block) use ($startMinute, $endMinute, $nextOpen) {
             $opens = $this->timeToMinutes($block['start_time']);
@@ -1826,7 +1833,7 @@ class ListingService
         return $merged;
     }
 
-    protected function generateTimeSlots($startTime, $endTime, $slotMinutes, $listing, $weekday, $specialDay, $venueBookings, $isHoliday, $venueLocks = null, $sessionId = null, $date = null, int $nextOpenMinutes = 0)
+    protected function generateTimeSlots($startTime, $endTime, $slotMinutes, $listing, $weekday, $specialDay, $venueBookings, $isHoliday, $venueLocks = null, $sessionId = null, $date = null, int $nextOpenMinutes = 0, bool $overnight = false)
     {
         $start = Carbon::parse($startTime);
         $end   = Carbon::parse($endTime);
@@ -1848,7 +1855,7 @@ class ListingService
         // Which windows this block sells depends on the listing's slot mode —
         // equal pieces, a subset of them, or the provider's own list. Everything
         // after this point treats a candidate the same way whatever produced it.
-        $bookingDate = $listing->startTimeMode() === Listing::START_TIME_FLEXIBLE && $date
+        $bookingDate = ($overnight || $listing->startTimeMode() === Listing::START_TIME_FLEXIBLE) && $date
             ? Carbon::parse($date)->toDateString() : null;
         $intervals = [];
         if ($bookingDate) {
@@ -1857,6 +1864,8 @@ class ListingService
             }
         }
         foreach ($this->slotCandidates($start, $end, $endTime, $slotMinutes, $listing, $weekday, $nextOpenMinutes) as [$slotStartCarbon, $slotEndCarbon, $slotLength]) {
+            // Never return tomorrow’s starts against today’s booking date.
+            if (!$slotStartCarbon->isSameDay($loopOrigin)) continue;
             $start     = $slotStartCarbon;
             $slotStart = $start->format('H:i');
             $slotEnd   = $slotEndCarbon->format('H:i');
@@ -2146,7 +2155,7 @@ class ListingService
             };
 
             $specialDays = SpecialDay::with('timeBlocks')->applicableTo($listing)
-                ->whereBetween('date', [$startDate->toDateString(), $endDate->toDateString()])
+                ->whereBetween('date', [$fetchFrom, $fetchTo])
                 ->get()
                 ->groupBy(fn ($day) => $day->date->toDateString())
                 ->map(fn ($days) => $days->first());
@@ -2211,7 +2220,9 @@ class ListingService
                         ->whereNotNull('end_time')
                         ->values();
 
-                $specialDay = $specialDays->get($dateStr);
+                $hours = new SpecialHours($specialDays->get($currentDate->copy()->subDay()->toDateString()),
+                    $specialDays->get($dateStr), $specialDays->get($currentDate->copy()->addDay()->toDateString()));
+                $specialDay = $hours->at($startTime);
                 $isHoliday  = $specialDay && $specialDay->type === 'holiday';
                 $isOpenOnDay = ($specialDay && $specialDay->timeBlocks->isNotEmpty())
                     || ($venueSchedules->isNotEmpty() && $listingSchedules->isNotEmpty());
@@ -2222,9 +2233,13 @@ class ListingService
                 } elseif ($isOpenOnDay && ! $isHoliday) {
                     if ($specialDay && $specialDay->timeBlocks->isNotEmpty()) {
                         $isTimeSlotAvailable = $specialDay->timeBlocks->contains(function ($block) use ($startTime, $endTime) {
-                            $blockStart = $block->start_time;
-                            $blockEnd   = $block->end_time;
-                            return $this->slotsOverlap($startTime, $endTime, $blockStart, $blockEnd);
+                            $begin = timeToMinutes($startTime);
+                            $finish = timeToMinutes($endTime);
+                            $open = timeToMinutes($block->start_time);
+                            $close = timeToMinutes($block->end_time);
+                            if ($finish <= $begin) $finish += 1440;
+                            if ($close <= $open) $close += 1440;
+                            return $begin >= $open && $finish <= $close;
                         });
                     } else {
                         $overlappingBlocks   = $this->findOverlappingScheduleBlocks($listingSchedules, $venueSchedules);

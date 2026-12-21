@@ -20,6 +20,7 @@ use App\Models\Resource;
 use App\Models\Schedule;
 use App\Models\SlotLock;
 use App\Models\SpecialDay;
+use App\Support\SpecialHours;
 use App\Models\SportsCategory;
 use App\Models\Transaction;
 use App\Models\User;
@@ -1018,7 +1019,7 @@ class BookingService
      * $schedules can be any iterable of objects/arrays exposing start_time and
      * end_time (Schedule rows, SpecialDay time blocks, etc.).
      */
-    private function bookingFitsInSchedules(iterable $schedules, string $bookingDate, string $bookingStart, string $bookingEnd): bool
+    private function bookingFitsInSchedules(iterable $schedules, string $bookingDate, string $bookingStart, string $bookingEnd, bool $exception = false): bool
     {
         try {
             $bookingDate = Carbon::parse($bookingDate)->format('Y-m-d');
@@ -1076,7 +1077,7 @@ class BookingService
             $blocks[] = [
                 'start'            => $sStartAbs,
                 'end'              => $sEndAbs,
-                'ends_at_midnight' => $endsAtMidnight,
+                'ends_at_midnight' => $endsAtMidnight && empty($schedule->strictClose),
             ];
         }
 
@@ -1114,7 +1115,7 @@ class BookingService
                 break;
             }
         }
-        if ($midnightStart !== null) {
+        if (!$exception && $midnightStart !== null) {
             foreach ($merged as $block) {
                 if ($block['start']->format('H:i') === '00:00') {
                     continue;
@@ -1137,6 +1138,9 @@ class BookingService
                 return true;
             }
         }
+
+        // Exceptions carry their early starts onto their actual booking date.
+        if ($exception) return false;
 
         // Cross-midnight schedules also produce post-midnight slots whose
         // start_time is numerically < the schedule's start_time. Try shifting
@@ -1199,14 +1203,14 @@ class BookingService
             $errors['start_time'] = $minAdvanceError;
         }
 
-        $specialDay = SpecialDay::forBookingDate($listing, $bookingDate);
+        $specialDay = SpecialHours::forDate($listing, $bookingDate)->at($bookingStart);
 
         if ($specialDay && $specialDay->type == 'holiday') {
             $errors['date'] = 'Holiday - closed';
         } elseif ($specialDay && $specialDay->timeBlocks && $specialDay->timeBlocks->isNotEmpty()) {
             // When a special day defines time blocks, they REPLACE the regular
             // venue + listing schedules for that date (matches the read side).
-            if (! $this->bookingFitsInSchedules($specialDay->timeBlocks, $bookingDate, $bookingStart, $bookingEnd)) {
+            if (! $this->bookingFitsInSchedules($specialDay->timeBlocks, $bookingDate, $bookingStart, $bookingEnd, true)) {
                 $errors['start_time'] = 'Outside special day blocks';
             }
         } else {
@@ -1635,8 +1639,8 @@ class BookingService
         if ($venueIds) {
             $sdReq = Request::create('/admin/bookings/special-days', 'GET', [
                 'location_ids' => implode(',', $venueIds),
-                'from'         => $from,
-                'to'           => $to,
+                'from'         => Carbon::parse($from)->subDay()->toDateString(),
+                'to'           => Carbon::parse($to)->addDay()->toDateString(),
             ]);
             $sdReq->setUserResolver(fn() => $user);
             $sdRes = $this->dashboardSpecialDays($sdReq);
@@ -1936,7 +1940,7 @@ class BookingService
 
             $weekday = strtolower(Carbon::parse($request->date)->format('l'));
 
-            $specialDay = SpecialDay::forBookingDate($listing, $request->date);
+            $specialDay = SpecialHours::forDate($listing, $request->date)->at($formData['start_time']);
 
             $basePrice = determineSlotPrice(
                 $listing,
@@ -3037,7 +3041,7 @@ class BookingService
 
                 $weekday = strtolower(Carbon::parse($date)->format('l'));
 
-                $specialDay = SpecialDay::forBookingDate($listing, $date);
+                $specialDay = SpecialHours::forDate($listing, $date)->at($startTime);
 
                 $basePrice = round(determineSlotPrice($listing, $weekday, $startTime, $endTime, $specialDay), 2);
 
@@ -5784,12 +5788,9 @@ class BookingService
 
     protected function mapDashboardSpecialDays(Listing $listing, string $date)
     {
-        return SpecialDay::with('timeBlocks')
-            ->whereDate('date', $date)
-            ->where(function ($q) use ($listing) {
-                $q->where('venue_id', $listing->venue_id);
-                $q->orWhere('listing_id', $listing->id);
-            })
+        $day = Carbon::parse($date);
+        return SpecialDay::with('timeBlocks')->applicableTo($listing)
+            ->whereBetween('date', [$day->copy()->subDay()->toDateString(), $day->copy()->addDay()->toDateString()])
             ->get()
             ->flatMap(fn(SpecialDay $sd) => $this->expandSpecialDayRow($sd))
             ->values();

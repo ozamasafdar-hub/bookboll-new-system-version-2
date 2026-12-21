@@ -119,3 +119,25 @@ it('allows a provider to edit owned rows but atomically rejects foreign rows and
     $this->patchJson('/api/admin/special-days/dashboard-bulk', ['ids'=>[$ids[1]],'changes'=>['name'=>'Allowed']])->assertOk();
     expect(\App\Models\SpecialDay::find($ids[1])->description)->toBe('Allowed');
 });
+
+it('saves an overnight window against one date, preserves midnight and rejects overlapping hours', function () {
+    $row = $this->schedule;
+    $row['windows'] = [['open_time'=>'10:00','close_time'=>'02:00']];
+    $saved = $this->postJson($this->url, ['create_only'=>true,'rows'=>[$row]])
+        ->assertOk()->assertJsonCount(1, 'data.special_days')->assertJsonPath('data.special_days.0.close_time', '02:00')
+        ->json('data.special_days.0');
+    expect($saved['date'])->toBe($row['date']);
+    $id = explode('-', $saved['id'])[0];
+    $invalid = $row;
+    $invalid['windows'][] = ['open_time'=>'22:30','close_time'=>'23:00'];
+    $this->putJson("$this->url/$id", $invalid)->assertStatus(422);
+    $invalid['windows'] = [['open_time'=>'10:00','close_time'=>'10:00']];
+    $this->putJson("$this->url/$id", $invalid)->assertStatus(422);
+    $this->getJson($this->url)->assertJsonPath('data.special_days.0.close_time', '02:00');
+    $row['windows'][0]['close_time'] = '00:00';
+    $this->putJson("$this->url/$id", $row)->assertOk()->assertJsonPath('data.special_days.0.close_time', '00:00');
+    $this->patchJson('/api/admin/special-days/dashboard-bulk', ['ids'=>[(int)$id], 'changes'=>[
+        'type'=>'custom', 'windows'=>[['open_time'=>'10:00','close_time'=>'02:00']],
+    ]])->assertOk();
+    $this->getJson($this->url)->assertJsonCount(1, 'data.special_days')->assertJsonPath('data.special_days.0.close_time', '02:00');
+});

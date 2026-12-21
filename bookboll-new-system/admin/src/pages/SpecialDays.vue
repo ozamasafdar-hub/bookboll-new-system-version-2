@@ -4,9 +4,9 @@ import { useRoute } from 'vue-router'
 import { askConfirm } from '../lib/confirm.js'
 import { pushToast } from '../lib/toast.js'
 import { markDirty, clearDirty, confirmDiscardIfDirty } from '../lib/unsavedGuard.js'
-import { fmtRange12, toMinutes, endMinutes } from '../lib/slots.js'
+import { fmt12 } from '../lib/slots.js'
 import {
-  fetchSpecialDaysDashboard,
+  fetchSpecialDaysDashboard, isOvernight, specialWindowLabel, validSpecialWindows,
   createSpecialDays,
   updateSpecialDay,
   deleteSpecialDay,
@@ -15,7 +15,7 @@ import {
   firstError,
 } from '../lib/specialDays.js'
 import {
-  CalendarDays, X, Trash2, Pencil as Edit2,
+  CalendarDays, Moon, X, Trash2, Pencil as Edit2,
   ChevronLeft, ChevronRight, Plus, Layers, ListFilter,
   MapPin, AlertTriangle, Info, CalendarX, CalendarClock,
   Users, ArrowUpRight,
@@ -303,14 +303,7 @@ function countKind(date, closed) { return eventsOn(date).filter(d => d.is_closed
 // Both types scope to the whole venue (blank listing) or one listing inside it.
 const listingsForLocation = computed(() => listings.value.filter(l => l.location_id === form.value.location_id))
 
-// Custom hours must be a real window.
-// (close 12:00 AM = midnight at the END of the day, so it's a valid window end)
-const timeInvalid = computed(() => {
-  if (form.value.type !== 'custom') return false
-  const windows = [...form.value.windows].sort((a,b) => a.open_time.localeCompare(b.open_time))
-  return !windows.length || windows.some((w, i) => !w.open_time || !w.close_time ||
-    endMinutes(w.close_time) <= toMinutes(w.open_time) || (i && endMinutes(windows[i-1].close_time) > toMinutes(w.open_time)))
-})
+const timeInvalid = computed(() => form.value.type === 'custom' && !validSpecialWindows(form.value.windows))
 function addWindow() { form.value.windows.push({ open_time: '', close_time: '' }); markDirty() }
 const existingMatches = computed(() => {
   if (editing.value && form.value.location_id === editing.value.location_id &&
@@ -334,7 +327,7 @@ const saveProblem = computed(() => {
   if (!chosenDates.value.length) return 'Choose at least one date.'
   if (!selectedVenues.value.length) return 'Choose a venue to continue.'
   if (existingMatches.value.length) return 'A schedule change already exists for this selection.'
-  if (timeInvalid.value) return 'Opening windows must have a start and end time and cannot overlap.'
+  if (timeInvalid.value) return 'Choose different opening and closing times without overlaps.'
   if (priceInvalid.value) return form.value.priceMode === 'flat' ? 'Enter a price of zero or more.' : 'Enter a non-zero adjustment of −99% or higher.'
   return ''
 })
@@ -542,7 +535,7 @@ function priceBadge(d) {
                 <span v-if="d.name" class="schedule-entry-label">{{d.name}}</span>
                 <small v-if="!d.listing_id && listingOverrideDates.has(date)" class="entry-precedence">The selected listing has its own schedule on this date.</small></div>
               <div class="entry-hours"><span class="kind-tag" :class="{closed:d.is_closed}">{{d.is_closed ? 'Closed all day' : 'Custom hours'}}</span>
-                <span v-for="(w,index) in d.windows" :key="index">{{fmtRange12(w.open_time,w.close_time)}}</span><small v-if="priceBadge(d)">{{priceBadge(d)}}</small></div>
+                <span v-for="(w,index) in d.windows" :key="index">{{specialWindowLabel(w)}}</span><small v-if="priceBadge(d)">{{priceBadge(d)}}</small></div>
               <div class="row-actions"><button class="edit-change" :aria-label="'Edit ' + d.name + ' at ' + (listingName(d.listing_id)||locationName(d.location_id))" @click="openEdit(d)"><Edit2 :size="13"/> Edit</button>
                 <button class="remove-change" :aria-label="'Remove ' + d.name + ' at ' + (listingName(d.listing_id)||locationName(d.location_id))" @click="remove(d)"><Trash2 :size="14"/></button></div>
             </article>
@@ -624,6 +617,7 @@ function priceBadge(d) {
                 <label>Opens at<input type="time" v-model="w.open_time" :aria-label="'Opening time '+(index+1)"/></label>
                 <label>Closes at<input type="time" v-model="w.close_time" :aria-label="'Closing time '+(index+1)"/></label>
                 <button v-if="form.windows.length>1" type="button" class="remove-change" :aria-label="'Remove window '+(index+1)" @click="form.windows.splice(index,1); markDirty()"><Trash2 :size="15"/></button>
+                <small v-if="isOvernight(w)" class="ce-overnight"><Moon :size="14" aria-hidden="true"/>Closes at {{ fmt12(w.close_time) }} the next day</small>
                 <small v-if="form.priceMode==='keep' && w.effectivePrice!=null">{{w.currency?.toUpperCase()}} {{w.effectivePrice}} per slot</small>
               </div>
               <button type="button" class="sd-link" @click="addWindow"><Plus :size="14"/> Add time window</button>
@@ -674,7 +668,7 @@ function priceBadge(d) {
                 <p v-if="timeInvalid" class="ce-placeholder">Check opening hours.</p>
                 <ul v-else class="ce-hours">
                   <li v-for="w in previewWindows" :key="w.open_time">
-                    {{fmtRange12(w.open_time,w.close_time)}}
+                    {{specialWindowLabel(w)}}
                     <small v-if="form.priceMode==='keep' && w.effectivePrice!=null">{{w.currency?.toUpperCase()}} {{w.effectivePrice}} per slot</small>
                   </li>
                 </ul>

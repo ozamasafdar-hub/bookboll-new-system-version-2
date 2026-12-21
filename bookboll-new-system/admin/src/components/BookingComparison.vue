@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import { Building2, Layers, Trophy } from 'lucide-vue-next'
 import DonutChart from './viz/DonutChart.vue'
 
 const props = defineProps({ data: Object, customers: Boolean, listings: Array, venues: Array, search: String })
@@ -9,21 +10,33 @@ const number = value => Number(value || 0).toLocaleString()
 const venueNames = computed(() => new Map(props.venues.map(v => [String(v.id), v.name])))
 const listingInfo = computed(() => new Map(props.listings.map(l => [String(l.id), l])))
 const byListing = computed(() => (props.data.listings || []).map(row => {
-  const listing = listingInfo.value.get(row.id)
-  return { ...row, label: listing?.name || 'Listing unavailable', venue: venueNames.value.get(row.venue_id), sport: listing?.sport_category || 'Unspecified' }
+  const listing = listingInfo.value.get(String(row.id))
+  return { ...row, label: listing?.name || (row.id ? 'Listing #' + row.id : 'No listing'), venue: venueNames.value.get(String(row.venue_id)), sport: listing?.sport_category || 'Unspecified' }
 }))
+const byVenue = computed(() => (props.data.venues || []).map(row => ({
+  ...row, label:venueNames.value.get(String(row.id)) || (row.id ? 'Venue #' + row.id : 'No venue')
+})))
+function distribution(rows) {
+  const counts = new Map()
+  for (const row of rows) counts.set(row.label, (counts.get(row.label) || 0) + 1)
+  return rows.map(row => ({
+    label:row.label, value:Number(row.bookings),
+    detail:counts.get(row.label) > 1 ? (row.venue || '#' + row.id) : ''
+  }))
+}
+const listingShares = computed(() => distribution(byListing.value))
+const venueShares = computed(() => distribution(byVenue.value))
 const includeEmpty = ref(true)
 const sports = computed(() => {
   const counts = new Map()
   for (const row of byListing.value) counts.set(row.sport, (counts.get(row.sport) || 0) + row.bookings)
-  const colors = ['#1768bf','#13816f','#b36518','#754bb8','#477944','#be506f']
-  return [...counts].sort((a,b) => b[1]-a[1]).map(([label,value],i) => ({label,value,color:colors[i % colors.length]}))
+  return [...counts].map(([label,value]) => ({label,value}))
 })
 const metric = computed(() => props.customers ? 'customers' : 'bookings')
 const rows = computed(() => {
-  const groups = level.value === 'listing' ? [...byListing.value] : props.data.venues.map(row => ({...row,label:venueNames.value.get(row.id) || 'Venue unavailable'}))
+  const groups = level.value === 'listing' ? [...byListing.value] : [...byVenue.value]
   if (includeEmpty.value) {
-    const existing = new Set(groups.map(row => row.id))
+    const existing = new Set(groups.map(row => String(row.id)))
     const query = (props.search || '').trim().toLowerCase()
     const catalog = level.value === 'listing' ? props.listings : props.venues
     for (const item of catalog) {
@@ -43,8 +56,12 @@ const rows = computed(() => {
       <div><span>Repeat bookers</span><strong>{{ number(data.repeat_customers) }}</strong><small>Two or more bookings</small></div>
       <div><span>One-time bookers</span><strong>{{ number(data.customers-data.repeat_customers) }}</strong><small>One booking</small></div>
     </div>
+    <div v-else class="booking-shares">
+      <DonutChart title="Bookings by venue" :icon="Building2" :slices="venueShares" />
+      <DonutChart title="Bookings by listing" :icon="Layers" :slices="listingShares" />
+    </div>
     <div class="compare-grid" :class="{single:customers}">
-      <section class="card"><header><h2>{{ customers ? 'Customers' : 'Bookings' }} by {{ level }}</h2><select v-model="level" aria-label="Compare by"><option value="listing">By listing</option><option value="venue">By venue</option></select></header>
+      <section class="card"><header><h2>{{ customers ? 'Customers by ' + level : 'Booking details' }}</h2><select v-model="level" aria-label="Compare by"><option value="listing">By listing</option><option value="venue">By venue</option></select></header>
         <p v-if="customers">A customer counts once in each group they booked.</p>
         <label class="empty-filter"><input type="checkbox" v-model="includeEmpty"/> Include {{ level === 'listing' ? 'listings' : 'venues' }} with zero bookings</label>
         <div class="compare-table"><table><thead><tr><th>{{ level==='listing' ? 'Listing' : 'Venue' }}</th><th>Bookings</th><th>Customers</th></tr></thead><tbody>
@@ -52,11 +69,13 @@ const rows = computed(() => {
           <tr v-if="!rows.length"><td colspan="3">No customer bookings match these filters.</td></tr>
         </tbody></table></div>
       </section>
-      <section v-if="!customers" class="card"><h2>Bookings by sport</h2><p>Share of customer bookings in this view</p><DonutChart :slices="sports" center-label="Bookings" /></section>
+      <DonutChart v-if="!customers" title="Bookings by sport" :icon="Trophy" :slices="sports" />
     </div>
   </section>
 </template>
 <style scoped>
+.booking-shares { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; margin-bottom:18px; }
+@media(max-width:850px) { .booking-shares { grid-template-columns:minmax(0,1fr); } }
 .comparison{margin:18px 0}.compare-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:18px}.compare-grid.single{grid-template-columns:minmax(0,1fr)}.compare-grid .card{min-width:0;padding:20px}.compare-grid header{display:flex;align-items:center;justify-content:space-between;gap:8px}.compare-grid select{width:auto}.compare-grid h2{margin:0;font-size:16px}.comparison p,.comparison small{color:var(--text-muted);font-size:12px}.empty-filter{display:flex;align-items:center;gap:6px;margin-top:10px;font-size:12px;color:var(--text-muted)}.empty-filter input{width:auto}.compare-table{max-height:375px;overflow:auto;margin-top:12px}.compare-table th{position:sticky;top:0;background:var(--surface);z-index:1}.compare-table td:not(:first-child),.compare-table th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}.compare-table button{border:0;background:none;color:var(--primary-ink);font:inherit;text-align:start;padding:0;cursor:pointer}.compare-table small,.compare-table meter{display:block}.compare-table meter{height:6px;width:85%;margin-top:5px;accent-color:#13816f}.customer-counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;border:1px solid var(--border);background:var(--border);border-radius:10px;overflow:hidden;margin-bottom:16px}.customer-counts>div{padding:16px;background:var(--surface)}.customer-counts span,.customer-counts small{display:block}.customer-counts strong{display:block;font-size:26px;margin:7px 0}@media(max-width:850px){.compare-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:560px){.customer-counts{grid-template-columns:repeat(3,minmax(0,1fr))}.customer-counts>div{padding:11px 8px}.customer-counts span{font-size:12px;min-height:36px}.customer-counts small{display:none}.customer-counts strong{font-size:20px}.compare-grid .card{padding:14px}.compare-grid header{flex-wrap:wrap}.compare-grid th,.compare-grid td{padding:12px 6px;font-size:12px}.compare-table button{overflow-wrap:anywhere}}
 </style>

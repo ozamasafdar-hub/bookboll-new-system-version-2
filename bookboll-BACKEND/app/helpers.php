@@ -710,7 +710,15 @@ if (! function_exists('resolveSlotPricing')) {
             $block = null;
             if ($specialDay->timeBlocks && $specialDay->timeBlocks->count()) {
                 $block = $specialDay->timeBlocks
-                    ->first(fn($b) => timeSlotFallsInRange($slotStart, $slotEnd, $b->start_time, $b->end_time));
+                    ->first(function ($block) use ($slotStart) {
+                        // Special hours are anchored on the slot's calendar day.
+                        // An overnight close is after midnight, never earlier today.
+                        $start = timeToMinutes($block->start_time);
+                        $end = timeToMinutes($block->end_time);
+                        if ($end <= $start) $end += 1440;
+                        $minute = timeToMinutes($slotStart);
+                        return $start <= $minute && $minute < $end;
+                    });
             }
 
             $flat = null;

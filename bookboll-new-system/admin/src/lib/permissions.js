@@ -240,6 +240,7 @@ export const PAGE_CAP = {
 
 /** Can `role` (+ overrides) open the page at `path`? */
 export function canAccessPage(path, role, overrides = null) {
+  if (path === '/moderation' && !PLATFORM_ROLES.includes(role) && role !== 'country_admin') return false
   if (path === '/setup') return role === 'provider_admin' && can(CAP.MANAGE_LISTINGS,role,overrides) && can(CAP.MANAGE_WEBSITE,role,overrides)
   if (path === '/platform-policies') return role === 'super_admin' || (role === 'admin' && can(CAP.DRAFT_POLICIES, role, overrides))
   if (path === '/commercial-terms' && ![...PROVIDER_ROLES, 'senior_employee', 'junior_employee', 'guard'].includes(role)) return false

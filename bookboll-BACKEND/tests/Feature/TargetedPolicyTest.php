@@ -105,7 +105,8 @@ it('applies private local editions independently and keeps global public terms u
     localTerms($this,'provider','business',$this->business->id);
     $this->getJson('/api/marketplace/policies/provider/1?scope=business&target='.$this->business->id)->assertNotFound();
     $this->actingAs($this->owner,'sanctum')->getJson($this->url)->assertStatus(428);
-    $update = $this->getJson($path)->assertJsonPath('data.pending',true)->json('data.current.id');
+    $update = $this->getJson($path)->assertJsonPath('data.pending',true)
+        ->assertJsonPath('data.changes.0.summary','Test conditions for this location.')->json('data.current.id');
     $payload = ['policy_id'=>$update,'subject_id'=>$this->business->id,'user_id'=>$this->owner->id,'locale'=>'en','surface'=>'dashboard','accepted'=>true];
     $this->actingAs($second,'sanctum')->getJson($path.'?check=1')->assertJsonPath('data.pending',false);
     $this->getJson($path.'?copy='.$update)->assertNotFound();
@@ -117,7 +118,8 @@ it('applies private local editions independently and keeps global public terms u
         $edition = $this->getJson($path)->assertJsonPath('data.current.scope',$scope)->json('data.current');
         $this->postJson($path,['policy_id'=>$edition['id']]+$payload)->assertOk();
     }
-    $this->getJson($path)->assertJsonCount(3,'data.history')->assertJsonPath('data.pending',false);
+    $this->getJson($path)->assertJsonCount(3,'data.history')->assertJsonPath('data.previous_version',0)
+        ->assertJsonPath('data.pending',false);
     $this->getJson($path.'?copy='.$update)->assertOk();
     $this->getJson($this->url)->assertOk();
     localTerms($this,'provider','business',$this->business->id,'New local conditions.');
