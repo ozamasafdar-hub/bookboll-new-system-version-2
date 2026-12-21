@@ -23,7 +23,7 @@ import { askConfirm } from '../lib/confirm.js'
 import { pushToast } from '../lib/toast.js'
 import { markDirty, clearDirty, confirmDiscardIfDirty } from '../lib/unsavedGuard.js'
 import { useCurrentUser } from '../lib/currentUser.js'
-import { Phone, MessageCircle, Copy, KeyRound, RefreshCw, ExternalLink, Plus, Search, Trash2, Pencil as Edit2, X, Shield, ShieldCheck, Eye, BarChart3, UserCog, User, MapPin, Building2, AtSign, Users, UsersRound, ChevronDown, Info, Crown, CircleArrowDown } from 'lucide-vue-next'
+import { Clock3, UserRoundX, PhoneOff, ArrowDownWideNarrow, Phone, MessageCircle, Copy, KeyRound, RefreshCw, ExternalLink, Plus, Search, Trash2, Pencil as Edit2, X, Shield, ShieldCheck, Eye, BarChart3, UserCog, User, MapPin, Building2, AtSign, Users, UsersRound, ChevronDown, Info, Crown, CircleArrowDown } from 'lucide-vue-next'
 import PaginationBar from '../components/PaginationBar.vue'
 import FilterBar from '../components/FilterBar.vue'
 import { idIn } from '../lib/geoFilter.js'
@@ -252,7 +252,7 @@ const inviteRoles = computed(() => {
   return roles.filter(r => inBusiness ? PROVIDER_ROLES.includes(r) || r === editing.value?.role : PLATFORM_ROLES.includes(r) || (editing.value && r === editing.value.role))
 })
 function openBusinessNew() { showBusinessSetup.value = true }
-function createdBusiness(b) { search.value = b.username; load() }
+function createdBusiness(b) { clearBusinessFilters(); search.value = b.username; load() }
 function assignNewBusiness(b) { assignmentBusiness.value = { ...b, business_id: b.id, id: b.owner_user_id } }
 async function reviewBusiness() {
   triedSave.value = true
@@ -287,6 +287,8 @@ const filterCity    = ref([])
 const filterBizTypes = ref([])
 const bizTypeOptions = BUSINESS_TYPES.map(t => ({ value: t.key, label: t.label }))
 const filterPlan = ref('')
+const filterState = ref('')
+const showGuide = ref(false)
 const triedSave = ref(false)
 // Team members (admin_users) carry country_id / city_id directly.
 function memberGeoMatch(u) {
@@ -817,6 +819,14 @@ const providerGroups = computed(() => {
         business_types: b.business_types || [],
         business_status: b.business_status || b.status,
         business_id: b.id,
+        created_at: b.created_at,
+        brand_logo_url: b.brand_logo_url,
+        listing_count: b.listing_count,
+        venue_count: b.venue_count,
+        venue_listing_count: b.venue_listing_count,
+        membership_listing_count: b.membership_listing_count,
+        cities: b.cities || [],
+        plan_override_expires_on: b.plan_override_expires_on,
         country_id: b.country_id ?? ownerRow?.country_id,
         plan: b.plan || 'free',
         premium_since: b.premium_since || null,
@@ -840,22 +850,7 @@ function toggleBusiness(id) {
   expandedBusinesses.value = s
 }
 
-// Auto-expand businesses whose staff match the current search
-watch(search, (q) => {
-  if (!q.trim()) return
-  const lower = q.trim().toLowerCase()
-  const s = new Set(expandedBusinesses.value)
-  for (const g of providerGroups.value) {
-    const staffMatch = g.staff.some(u =>
-      (u.full_name || '').toLowerCase().includes(lower) ||
-      (u.email || '').toLowerCase().includes(lower) ||
-      roleLabel(u.role).toLowerCase().includes(lower)
-    )
-    if (staffMatch) s.add(g.provider.business_id)
-  }
-  expandedBusinesses.value = s
-})
-
+// Matching people are shown on demand. Typing never opens every team panel.
 const filteredPlatformTeam = computed(() => {
   const q = search.value.trim().toLowerCase()
   return platformTeam.value.filter(u =>
@@ -868,39 +863,50 @@ const filteredPlatformTeam = computed(() => {
 
 const { page: platformPage, perPage: platformPerPage, totalPages: platformTotalPages, paginated: paginatedPlatform, visiblePages: platformVisiblePages, goTo: platformGoTo } = usePagination(filteredPlatformTeam)
 
-const filteredProviderGroups = computed(() => {
+function matchesBusinessLocation(provider) {
+  const inSelection = (ids, id) => !ids.length || ids.some(item => String(item) === String(id))
+  if (!filterCity.value.length && inSelection(filterCountry.value, provider.country_id)) return true
+  return provider.cities.some(city =>
+    inSelection(filterCity.value, city.id) && inSelection(filterCountry.value, city.country_id ?? provider.country_id))
+}
+
+const businessMatches = computed(() => {
   const q = search.value.trim().toLowerCase()
-  return providerGroups.value.filter(g => {
-    if (businessQuickFilter.value === 'no_owner' && g.provider.active_owner_count > 0) return false
-    if (businessQuickFilter.value === 'no_phone' && g.provider.contact) return false
-    if ((directoryStatus.value || directoryRole.value || directoryLogin.value) && !g.staff.some(accountMatch)) return false
-    if (filterCountry.value.length || filterCity.value.length) {
-      if (!memberGeoMatch(g.provider) && !g.staff.some(memberGeoMatch)) return false
-    }
-    // Business type (multi): provider matches if they have ANY selected type.
+  const phone = /^[+\d\s().-]+$/.test(q) ? q.replace(/\D/g, '') : ''
+  const memberFilters = directoryStatus.value || directoryRole.value || directoryLogin.value
+  const contains = value => String(value ?? '').toLowerCase().includes(q)
+  return providerGroups.value.filter(({provider: p, staff}) => {
+    if (memberFilters && !staff.some(accountMatch)) return false
+    if (!matchesBusinessLocation(p)) return false
     if (filterBizTypes.value.length) {
-      const types = normalizeBusinessTypes(g.provider.business_types)
+      const types = normalizeBusinessTypes(p.business_types)
       if (!filterBizTypes.value.some(t => types.includes(t))) return false
     }
-    // Plan filter (Premium / Free).
-    if (filterPlan.value && (filterPlan.value === 'premium') !== isPremiumPlan(g.provider)) return false
+    if (filterPlan.value && (filterPlan.value === 'premium') !== isPremiumPlan(p)) return false
+    if (filterState.value && filterState.value !== (p.business_status === 'approved' ? 'active' : p.business_status)) return false
     if (!q) return true
-    const provMatch =
-      (g.provider.business_name || '').toLowerCase().includes(q) ||
-      (g.provider.phone || '').includes(q.replace(/[\s().-]/g, '')) ||
-      (g.provider.full_name || '').toLowerCase().includes(q) ||
-      (g.provider.email || '').toLowerCase().includes(q) ||
-      (g.provider.username || '').toLowerCase().includes(q)
-    const staffMatch = g.staff.some(u =>
-      (u.full_name || '').toLowerCase().includes(q) ||
-      (u.email || '').toLowerCase().includes(q) ||
-      roleLabel(u.role).toLowerCase().includes(q)
-    )
-    return provMatch || staffMatch
-  }).sort((a,b) => businessSort.value === 'newest' ? Number(b.provider.business_id)-Number(a.provider.business_id) : (a.provider.business_name || '').localeCompare(b.provider.business_name || ''))
+    if ([p.business_name, p.username, '@'+p.username, countryName(p.country_id), ...p.cities.map(c => c.name)].some(contains)) return true
+    if (phone && p.phone.replace(/\D/g, '').includes(phone)) return true
+    return staff.some(u => accountMatch(u) && [u.full_name, u.email, roleLabel(u.role)].some(contains))
+  })
 })
-const businessAttention = computed(() => ({ no_owner: providerGroups.value.filter(g => !g.provider.active_owner_count).length, no_phone: providerGroups.value.filter(g => !g.provider.contact).length }))
-const { page: businessPage, perPage: businessPerPage, totalPages: businessTotalPages, paginated: paginatedBusinesses, visiblePages: businessVisiblePages, goTo: businessGoTo } = usePagination(filteredProviderGroups, [search, businessQuickFilter, businessSort, filterCountry, filterCity, filterPlan, filterBizTypes, directoryRole, directoryStatus, directoryLogin], 10)
+const businessTabs = computed(() => [
+  {key:'all', label:'All businesses', icon:Building2, matches:() => true},
+  {key:'pending', label:'Pending review', icon:Clock3, matches:p => p.business_status === 'pending'},
+  {key:'no_owner', label:'Needs owner', icon:UserRoundX, matches:p => !p.active_owner_count},
+  {key:'no_phone', label:'Missing phone', icon:PhoneOff, matches:p => !p.contact},
+].map(tab => ({...tab, count:businessMatches.value.filter(g => tab.matches(g.provider)).length})))
+const filteredProviderGroups = computed(() => {
+  const tab = businessTabs.value.find(t => t.key === businessQuickFilter.value)
+  return businessMatches.value.filter(g => tab.matches(g.provider)).sort(({provider:a},{provider:b}) => {
+    if (businessSort.value === 'newest') {
+      return (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0) || b.business_id - a.business_id
+    }
+    if (businessSort.value === 'listings' && a.listing_count !== b.listing_count) return (b.listing_count ?? -1) - (a.listing_count ?? -1)
+    return (a.business_name || '').localeCompare(b.business_name || '', undefined, {numeric:true}) || a.business_id - b.business_id
+  })
+})
+const { page: businessPage, perPage: businessPerPage, totalPages: businessTotalPages, paginated: paginatedBusinesses, visiblePages: businessVisiblePages, goTo: businessGoTo } = usePagination(filteredProviderGroups, [search, businessQuickFilter, businessSort, filterState, filterCountry, filterCity, filterPlan, filterBizTypes, directoryRole, directoryStatus, directoryLogin], 10)
 const adminAccessWarning = computed(() => {
   const u = editing.value
   if (!u) return ''
@@ -909,7 +915,7 @@ const adminAccessWarning = computed(() => {
 })
 const teamAccessWarning = computed(() => ownerAccessWarning(editing.value, team.value, currentUser.value?.id))
 function clearBusinessFilters() {
-  search.value = ''; filterCountry.value = []; filterCity.value = []; filterBizTypes.value = []; filterPlan.value = ''; directoryStatus.value = ''; directoryRole.value = ''; directoryLogin.value = ''; businessQuickFilter.value = 'all'
+  search.value = ''; filterState.value = ''; filterCountry.value = []; filterCity.value = []; filterBizTypes.value = []; filterPlan.value = ''; directoryStatus.value = ''; directoryRole.value = ''; directoryLogin.value = ''; businessQuickFilter.value = 'all'
 }
 
 // Open invite modal pre-filled with a company assignment
@@ -949,7 +955,7 @@ function scopeSummary(u) {
   return [venues.length===1?locName(venues[0]):venues.length?venues.length+' venues':u?.location_id?locName(u.location_id):'All venues',listings.length?listings.length+' booking listings':null,programs.length?programs.length+' membership programs':null].filter(Boolean).join(' · ')
 }
 
-const countryName = (id) => countries.value.find(c => c.id === id)?.name
+const countryName = (id) => countries.value.find(c => String(c.id) === String(id))?.name
 const ownerTag   = (id) => { const o = allUsers.value.find(u => u.id === id); return o?.username ? `@${o.username}` : o?.full_name || '—' }
 
 // What this person can actually reach, in the order the server resolves it
@@ -1007,30 +1013,37 @@ function avatarColor(id) {
 </script>
 
 <template>
-  <div class="page admin-workspace team-workspace">
+  <div class="page admin-workspace team-workspace" :class="{'provider-directory': isPlatformSide && teamView === 'businesses'}">
 
     <!-- ── PLATFORM VIEW (Super / Country Admin / Platform Staff) ──────── -->
     <template v-if="isPlatformSide">
-      <header class="page-header directory-header">
+      <header class="directory-header" :class="{'page-header': teamView==='platform'}">
         <div>
           <h1 class="page-title">{{ teamView === 'platform' ? 'Platform team' : 'Provider businesses' }}</h1>
-          <p class="page-subtitle">{{ teamView === 'platform' ? 'Manage Bookboll staff accounts, roles and access.' : 'Manage business owners, team members and venue access.' }}</p>
+          <p v-if="teamView === 'platform'" class="page-subtitle">Manage Bookboll staff accounts, roles and access.</p>
         </div>
         <div class="workspace-actions">
-          <button class="btn btn-secondary" :disabled="loadingDirectory" @click="load"><RefreshCw :size="15" />Refresh</button>
+          <button v-if="teamView==='businesses'" class="role-help" :aria-expanded="showGuide" aria-controls="role-guide" @click="showGuide=!showGuide"><ShieldCheck :size="16"/>Roles &amp; access</button>
+          <button class="btn btn-secondary refresh-directory" aria-label="Refresh" title="Refresh" :disabled="loadingDirectory" @click="load"><RefreshCw :size="16" /><span v-if="teamView==='platform'">Refresh</span></button>
           <button v-if="teamView === 'platform' && globalTeamAdmin" class="btn btn-primary" @click="openAdminNew"><Plus :size="16" />Add platform account</button>
           <button v-if="teamView === 'businesses' && isSuperAdmin" class="btn btn-primary" @click="openBusinessNew"><Plus :size="16" />Add business</button>
         </div>
       </header>
       <p v-if="loadError" class="form-error" role="alert">{{ loadError }} <button class="btn btn-sm btn-secondary" @click="load">Retry</button></p>
       <div v-if="teamView==='platform'" class="platform-role-filters" aria-label="Filter by platform role"><button :aria-pressed="!directoryRole" @click="directoryRole=''" class="platform-role-filter"><UsersRound :size="19"/><span>All accounts</span><b>{{platformTeam.length}}</b></button><button v-for="r in PLATFORM_ROLES" :key="r" class="platform-role-filter" :aria-pressed="directoryRole===r" @click="directoryRole=directoryRole===r?'':r"><component :is="platformRoleIcons[r]||Shield" :size="19"/><span>{{roleLabel(r)}}</span><b>{{platformTeam.filter(u=>u.role===r).length}}</b></button></div>
-      <details class="team-role-guide"><summary><Shield :size="16"/>Understand roles &amp; access</summary>
+      <details v-show="teamView==='platform' || showGuide" id="role-guide" class="team-role-guide" :open="showGuide"><summary v-if="teamView==='platform'"><Shield :size="16"/>Understand roles &amp; access</summary>
         <p>{{ teamView === 'platform' ? 'Platform accounts work for Bookboll. Country and venue assignments limit where they work.' : 'Business roles only work within their assigned business and venues. They never gain platform access.' }}</p>
         <dl v-if="teamView === 'platform'"><dt>Superadmin</dt><dd>Full platform control, account security and complimentary plans.</dd><dt>Platform Admin</dt><dd>Manages operations and lower roles within assigned scope. Cannot manage Admins or Superadmins. Stripe refunds are restricted to Customer wallets.</dd><dt>Viewer</dt><dd>Read-only operational records within assigned scope. No exports.</dd><dt>Data Room</dt><dd>Aggregate analytics only. No customer records or exports.</dd><dt>Platform staff</dt><dd>Day-to-day operations with assigned venues and permissions.</dd></dl>
         <dl v-else><dt>Owner</dt><dd>Runs the business and its team. A business can have several owners. At least one owner must stay active.</dd><dt>Manager / Supervisor</dt><dd>Manage operations within assigned venues; use Edit access to inspect exact permissions.</dd><dt>Staff / Viewer</dt><dd>Staff handle bookings and collections. Viewers can view permitted records.</dd></dl>
         <p>Use Edit access for venue assignments and advanced permissions. Deactivate an account to stop sign-in without deleting its history.</p>
         <p v-if="teamView === 'businesses'">Businesses arrange refunds directly with customers offline.</p>
       </details>
+      <div v-if="teamView==='businesses'" class="business-tabs" role="group" aria-label="Business attention filters">
+        <button v-for="tab in businessTabs" :key="tab.key" :class="tab.key" :aria-pressed="businessQuickFilter===tab.key"
+          @click="businessQuickFilter=tab.key">
+          <component :is="tab.icon" :size="16" aria-hidden="true" />{{ tab.label }} <b>{{ loadingDirectory ? '…' : tab.count }}</b>
+        </button>
+      </div>
       <!-- Search -->
       <FilterBar
         v-model:search="search"
@@ -1038,11 +1051,25 @@ function avatarColor(id) {
         v-model:city="filterCity"
         :countries="countries"
         :cities="cities"
-        :extra-count="(filterBizTypes.length ? 1 : 0) + (filterPlan ? 1 : 0) + (directoryStatus ? 1 : 0) + (directoryRole ? 1 : 0) + (directoryLogin ? 1 : 0)"
-        :search-placeholder="teamView === 'platform' ? 'Search name, email or role…' : 'Search business, person, email or phone…'"
-        @clear="businessQuickFilter = 'all'; filterBizTypes = []; filterPlan = ''; directoryStatus = ''; directoryRole = ''; directoryLogin = ''"
+        :extra-count="(filterState ? 1 : 0) + (filterBizTypes.length ? 1 : 0) + (filterPlan ? 1 : 0) + (directoryStatus ? 1 : 0) + (directoryRole ? 1 : 0) + (directoryLogin ? 1 : 0)"
+        :search-placeholder="teamView === 'platform' ? 'Search name, email or role…' : 'Search business, city or contact…'"
+        @clear="filterState=''; businessQuickFilter = 'all'; filterBizTypes = []; filterPlan = ''; directoryStatus = ''; directoryRole = ''; directoryLogin = ''"
       >
+        <template v-if="teamView==='businesses'" #actions>
+          <label class="directory-sort"><ArrowDownWideNarrow :size="16" aria-hidden="true" />
+            <select v-model="businessSort" aria-label="Sort businesses">
+              <option value="name">Name A–Z</option><option value="newest">Newest first</option><option value="listings">Most listings</option>
+            </select>
+          </label>
+        </template>
         <div class="lf-selects">
+          <div v-if="teamView==='businesses'" class="lf-field">
+            <label for="business-state">Business status</label>
+            <select id="business-state" v-model="filterState" class="lf-select">
+              <option value="">All businesses</option><option value="active">Active</option><option value="pending">Pending review</option>
+              <option value="suspended">Suspended</option><option value="rejected">Not approved</option>
+            </select>
+          </div>
           <div class="lf-field"><label>Account status</label><select v-model="directoryStatus" class="lf-select"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="blocked">Blocked</option></select></div>
           <div class="lf-field"><label>Role</label><select v-model="directoryRole" class="lf-select"><option value="">All roles</option><option v-for="r in directoryRoles" :key="r" :value="r">{{ roleLabel(r) }}</option></select></div>
           <div class="lf-field"><label>Sign-in activity</label><select v-model="directoryLogin" class="lf-select"><option value="">Everyone</option><option value="never">Never signed in</option><option value="used">Has signed in</option></select></div>
@@ -1093,19 +1120,18 @@ function avatarColor(id) {
       <div v-if="teamView === 'platform' && !filteredPlatformTeam.length && !loadingDirectory && !loadError" class="workspace-empty">No team members match your search.</div>
       <!-- Provider business directory -->
       <section v-if="teamView === 'businesses'" class="section-block" :aria-busy="loadingDirectory">
-        <div class="directory-toolbar">
-          <div class="directory-quick-filters" aria-label="Business attention filters">
-            <button :aria-pressed="businessQuickFilter==='all'" @click="businessQuickFilter='all'">All businesses <b>{{ providerGroups.length }}</b></button>
-            <button :aria-pressed="businessQuickFilter==='no_owner'" @click="businessQuickFilter='no_owner'">Needs an active owner <b>{{ businessAttention.no_owner }}</b></button>
-            <button :aria-pressed="businessQuickFilter==='no_phone'" @click="businessQuickFilter='no_phone'">Needs a phone number <b>{{ businessAttention.no_phone }}</b></button>
-          </div>
-          <label class="directory-sort">Sort <select v-model="businessSort" aria-label="Sort businesses"><option value="name">Business name A–Z</option><option value="newest">Newest first</option></select></label>
-        </div>
-        <p class="directory-results" role="status">{{ loadingDirectory ? 'Loading businesses and team access…' : filteredProviderGroups.length + ' of ' + providerGroups.length + ' businesses' }}</p>
+        <p class="directory-results" role="status" :class="{'count-only': filteredProviderGroups.length === providerGroups.length}">
+          {{ loadingDirectory ? 'Loading businesses…' : filteredProviderGroups.length + ' of ' + providerGroups.length + ' businesses' }}
+        </p>
         <div v-if="loadingDirectory && !providerGroups.length" class="directory-loading"><RefreshCw :size="22" /><span>Loading your directory…</span></div>
         <div v-else-if="!filteredProviderGroups.length && !loadError" class="workspace-empty"><strong>No businesses match these filters.</strong><p>Try another name or clear your filters.</p><button class="btn btn-secondary" @click="clearBusinessFilters">Clear filters</button></div>
-        <BusinessTeamCard v-for="g in paginatedBusinesses" :key="g.provider.business_id" :group="g" :expanded="expandedBusinesses.has(g.provider.business_id)" :superadmin="isSuperAdmin" :current-user-id="currentUser?.id" :website="g.provider.brand_subdomain || g.provider.username ? websiteLink(g.provider) : ''" :country="countryName(g.provider.country_id)" :premium="isPremiumPlan(g.provider)" :scope-label="scopeSummary" :last-seen="timeAgo"
+        <div v-if="paginatedBusinesses.length" class="business-list">
+          <div class="business-columns" aria-hidden="true">
+            <span>Business</span><span>Location</span><span>Listings</span><span>Team</span><span>Joined</span><span>Status &amp; plan</span><span>Actions</span>
+          </div>
+          <BusinessTeamCard v-for="g in paginatedBusinesses" :key="g.provider.business_id" :group="g" :expanded="expandedBusinesses.has(g.provider.business_id)" :superadmin="isSuperAdmin" :current-user-id="currentUser?.id" :website="g.provider.brand_subdomain || g.provider.username ? websiteLink(g.provider) : ''" :country="countryName(g.provider.country_id)" :premium="isPremiumPlan(g.provider)" :scope-label="scopeSummary" :last-seen="timeAgo"
           @toggle="toggleBusiness(g.provider.business_id)" @support="supportBusiness=g.provider" @invite="inviteBusiness=g.provider" @assign="assignmentBusiness=g.provider" @edit="openAdminEdit" @security="securityAccount=$event" @remove="removeAdmin" @plan="planBusiness=g.provider" @fees="feeBusiness=g.provider" @contact="contactBusiness=g.provider" @copy-website="copyWebsite(g.provider)" @copy-phone="copyBusinessPhone(g.provider.phone)" />
+        </div>
         <PaginationBar v-if="filteredProviderGroups.length" :page="businessPage" :per-page="businessPerPage" :total="filteredProviderGroups.length" :total-pages="businessTotalPages" :visible-pages="businessVisiblePages" @goTo="businessGoTo" @update:perPage="businessPerPage=$event" />
       </section>
 
@@ -1366,6 +1392,84 @@ function avatarColor(id) {
 </template>
 
 <style scoped>
+.provider-directory {
+  container: directory / inline-size;
+  --dir-grid: minmax(180px,2.4fr) minmax(112px,1.25fr) minmax(70px,.8fr) minmax(72px,.8fr) minmax(96px,1fr) 111px 205px;
+}
+.provider-directory .directory-header { border:0; margin:0 0 14px; padding:0; gap:12px; }
+.provider-directory .directory-header h1 { margin:0; }
+.provider-directory .role-help {
+  display:flex; align-items:center; gap:7px; padding:8px; border:0; border-radius:8px;
+  font-size:13px; font-weight:550; color:var(--text-secondary); background:transparent; cursor:pointer;
+}
+.provider-directory .role-help:hover,.provider-directory .role-help[aria-expanded=true] { color:var(--primary-ink); background:var(--primary-soft); }
+.provider-directory .refresh-directory { padding:0; width:42px; min-height:42px; flex:none; }
+.provider-directory .team-role-guide { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:16px; }
+.business-tabs { display:flex; gap:24px; border-bottom:1px solid var(--border); margin-bottom:18px; }
+.business-tabs button {
+  display:flex; align-items:center; gap:8px; cursor:pointer; white-space:nowrap;
+  font-size:13px; font-weight:550; padding:14px 2px; color:var(--text-secondary);
+  background:transparent; border:0; border-bottom:2px solid transparent; margin-bottom:-1px;
+}
+.business-tabs .pending svg { color:var(--warning-ink); }
+.business-tabs .no_owner svg { color:var(--purple-ink); }
+.business-tabs .no_phone svg { color:var(--info-ink); }
+.business-tabs b { font-size:11px; background:var(--surface-hover); border-radius:6px; padding:2px 6px; }
+.business-tabs button[aria-pressed=true],.business-tabs button:hover { color:var(--primary-ink); border-color:currentColor; }
+.business-tabs button[aria-pressed=true] b { background:var(--primary-soft); }
+.provider-directory :deep(.lf-search),.provider-directory :deep(.lf-search input) { width:100%; max-width:none; }
+.admin-workspace.provider-directory :deep(.lf-search-wrap) { flex:1; min-width:0; max-width:none; }
+.provider-directory :deep(.lf-spacer) { display:none; }
+.provider-directory :deep(.lf-search input),.provider-directory :deep(.lf-toggle),.provider-directory .directory-sort select { height:42px; border-radius:9px; }
+.provider-directory .directory-sort { position:relative; }
+.provider-directory .directory-sort svg { position:absolute; inset-inline-start:12px; pointer-events:none; }
+.provider-directory .directory-sort select { padding-inline-start:36px; font-size:13px; }
+.count-only { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
+.business-list { background:var(--surface); border:1px solid var(--border); border-radius:14px; }
+.business-columns,.business-list :deep(.business-summary) {
+  display:grid; align-items:center; grid-template-columns:var(--dir-grid); gap:12px; padding:16px 18px;
+}
+.business-columns {
+  font-size:12px; color:var(--text-secondary); font-weight:600; padding-block:13px;
+  border-radius:14px 14px 0 0; background:color-mix(in srgb,var(--bg-subtle) 68%,var(--surface));
+}
+.business-columns span:last-child { text-align:end; }
+@container directory (max-width:965px) {
+  .business-columns { display:none; }
+  .business-list { display:grid; gap:12px; border:0; background:transparent; }
+  .business-list :deep(.business-summary) {
+    grid-template-columns:minmax(0,1fr) auto auto auto;
+    grid-template-areas:"name name name status" "location listings team joined" "actions actions actions actions";
+    gap:14px 24px;
+  }
+}
+@container directory (max-width:705px) {
+  .provider-directory .directory-header { flex-direction:column; align-items:stretch; }
+  .provider-directory .workspace-actions { width:100%; gap:8px; }
+  .provider-directory .role-help { font-size:12px; }
+  .provider-directory .workspace-actions .btn-primary { padding-inline:12px; }
+  .provider-directory .workspace-actions .role-help { margin-inline-end:auto; padding-inline:0; }
+  .provider-directory .workspace-actions .btn-primary { flex:none; }
+  .business-tabs { display:grid; grid-template-columns:1fr 1fr; gap:6px; border:0; margin:0 0 14px; }
+  .business-tabs button { font-size:12px; gap:6px; padding:10px; background:var(--surface); border:1px solid var(--border); border-radius:8px; margin:0; }
+  .business-tabs button[aria-pressed=true] { background:var(--primary-soft); border-color:var(--primary-border); }
+  .business-tabs b { margin-inline-start:auto; }
+  .provider-directory :deep(.lf-bar) { display:grid; grid-template-columns:auto 1fr; gap:8px; }
+  .provider-directory :deep(.lf-search-wrap) { grid-column:1/-1; }
+  .provider-directory .directory-sort select { width:100%; }
+  .business-list :deep(.business-summary) {
+    padding:15px; grid-template-columns:1fr 1fr auto; gap:12px 6px;
+    grid-template-areas:"name name status" "location location location" "listings team joined" "actions actions actions";
+  }
+}
+@container directory (max-width:360px) {
+  .business-tabs button { padding:9px 5px; gap:4px; font-size:11px; }
+  .business-tabs button svg { width:14px; }
+}
+@container directory (max-width:320px) {
+  .business-tabs button svg { display:none; }
+  .business-list :deep(.business-summary) { padding:12px; }
+}
 .provider-role-filters button{display:flex;align-items:center;gap:8px;min-height:46px}.provider-guide{margin:0 0 20px;border:1px solid var(--border);border-radius:12px;padding:12px 16px;background:var(--surface)}.provider-guide summary{cursor:pointer}.provider-guide summary svg:last-child{margin-left:auto}.provider-guide>p{font-size:12px;color:var(--text-muted);line-height:1.6}.provider-guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:18px;padding:18px 0 6px}.provider-guide-grid>div{display:grid;grid-template-columns:24px 1fr;gap:8px;align-items:center;font-size:13px}.provider-guide-grid svg{color:var(--primary-ink)}.provider-guide-grid p{grid-column:1/-1;font-size:12px;line-height:1.5;margin:0;color:var(--text-muted)}.provider-custom{font-size:11px;color:#6952aa;background:#f0ebfc;border-radius:5px;padding:4px 6px}.team-card .team-card-menu .btn-icon:first-child{width:auto;display:inline-flex;gap:6px;padding:8px;color:var(--primary-ink);font-size:12px;min-height:44px}.team-card .team-card-menu .btn-icon.danger{min-width:44px;min-height:44px}.team-card .team-card-header{flex-wrap:wrap}.team-card .team-card-info{min-width:0}.team-card .team-email{overflow-wrap:anywhere}.team-card .team-card-menu{margin-left:auto}.team-card .team-meta{align-items:flex-start;line-height:1.6}.team-card .team-meta svg{flex-shrink:0;margin-top:3px}@media(max-width:600px){.team-grid{grid-template-columns:minmax(0,1fr)!important}.team-card .team-card-menu{width:100%;justify-content:flex-end}.provider-guide-grid{grid-template-columns:1fr}.team-card .team-card-body{flex-wrap:wrap}}
 
 .platform-role-filters{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 14px;margin-bottom:4px;scrollbar-width:thin}.platform-role-filter{display:flex;align-items:center;gap:9px;flex-shrink:0;min-height:48px;padding:10px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text-muted);cursor:pointer;font:inherit;font-size:13px}.platform-role-filter b{font-size:12px;background:var(--bg);border-radius:5px;padding:2px 6px;color:var(--text)}.platform-role-filter[aria-pressed=true]{border-color:#245fe5;color:var(--primary-ink,#245fe5);background:color-mix(in srgb,var(--surface) 94%,#245fe5);font-weight:700}.platform-role-filter:focus-visible{outline:2px solid #245fe5;outline-offset:2px}.platform-role-badge{gap:6px;padding:6px 9px;font-size:12px}.team-role-guide summary{display:flex;align-items:center;gap:8px;min-height:42px}.team-role-guide dl{line-height:1.6}.platform-directory .row-actions{flex-wrap:wrap}.platform-directory .account-identity small{overflow-wrap:anywhere}.platform-directory .btn{min-height:38px}@media(max-width:650px){.platform-directory .row-actions .btn{min-height:44px}.platform-role-filter{padding:10px 12px}.platform-directory td[data-label=Scope]{line-height:1.6}}

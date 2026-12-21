@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Support\AdminAlerts;
+use App\Support\BusinessDirectory;
 
 use App\Models\Business;
 use App\Models\BusinessMembership;
@@ -431,6 +432,7 @@ class BusinessService
                 'plan_override' => $b->plan_override,
                 'plan_override_expires_on' => $b->plan_override_expires_on?->toDateString(),
                 'brand_subdomain' => $b->brand_subdomain ?: $b->username,
+                'brand_logo_url' => $b->brand_logo_url,
                 'brand_enabled' => (bool) $b->brand_enabled,
                 'brand_custom_domain' => $b->brand_domain_status === 'active' ? $b->brand_custom_domain : null,
                 'owner_status' => $owner?->status,
@@ -438,6 +440,8 @@ class BusinessService
                 'created_at'      => $b->created_at?->toIso8601String(),
             ];
         });
+
+        $paginated->setCollection(BusinessDirectory::withInventory($paginated->getCollection(), $actor));
 
         return sendSuccess('Businesses fetched successfully', [
             'businesses' => $paginated,

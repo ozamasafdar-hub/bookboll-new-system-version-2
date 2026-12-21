@@ -142,6 +142,49 @@ test('directory filters surface missing active owners and phone numbers and rese
   s.businessSort.value='newest';assert.equal(s.filteredProviderGroups.value[0].provider.business_id,11)
   s.clearBusinessFilters();assert.equal(s.filteredProviderGroups.value.length,12)
 })
+test('directory uses business and venue geography, independent of where staff live', t => {
+  const {state:s}=mount(t)
+  s.countries.value=[{id:2,name:'Canada'}]
+  s.businesses.value=[{id:10,name:'Central',country_id:'2',cities:[{id:5,country_id:2,name:'Edmonton'},{id:6,country_id:3,name:'Doha'}]}]
+  s.allUsers.value=[{id:19,role:'staff',business_id:10,city_id:9,country_id:4,full_name:'Sam'}]
+  s.filterCity.value=['9']
+  assert.equal(s.filteredProviderGroups.value.length,0)
+  s.filterCity.value=['5']
+  s.filterCountry.value=[3]
+  assert.equal(s.filteredProviderGroups.value.length,0)
+  s.filterCountry.value=['2']
+  assert.equal(s.filteredProviderGroups.value.length,1)
+  for(const query of ['Canada','Edmonton','Sam']){
+    s.search.value=query
+    assert.equal(s.filteredProviderGroups.value.length,1)
+  }
+  s.search.value='...'
+  assert.equal(s.filteredProviderGroups.value.length,0)
+})
+test('business filters and counts reflect search, dates, and listing totals', t => {
+  const {state:s}=mount(t)
+  s.businesses.value=[
+    {id:1,name:'New Club',username:'newclub',phone:'+97455500001',created_at:'2026-11-15',listing_count:3,status:'pending'},
+    {id:3,name:'Other Club',created_at:'2025-01-01',listing_count:6,status:'active'},
+    {id:7,name:'Legacy',listing_count:0,status:'approved'}
+  ]
+  s.businessSort.value='newest'
+  const ids=()=>s.filteredProviderGroups.value.map(g=>g.provider.business_id)
+  assert.deepEqual(ids(),[1,3,7])
+  s.businessSort.value='listings'
+  assert.deepEqual(ids(),[3,1,7])
+  s.filterState.value='active'
+  assert.deepEqual(ids(),[3,7])
+  s.clearBusinessFilters()
+  s.businessQuickFilter.value='pending'
+  assert.deepEqual(ids(),[1])
+  s.search.value='+974 5550 0001'
+  assert.deepEqual(ids(),[1])
+  s.search.value='@newclub'
+  assert.deepEqual(ids(),[1])
+  s.search.value='other'
+  assert.deepEqual(s.businessTabs.value.map(t=>t.count),[1,0,1,1])
+})
 test('venue filtering includes full-access owners and handles string venue IDs',t=>{
   const {state:s}=mount(t,{role:'provider_admin'})
   s.team.value=[{id:2,role:'staff',assigned_location_ids:[5]},{id:3,role:'staff',assigned_location_ids:[6]},{id:4,role:'provider_admin',assigned_location_ids:[6]}]
