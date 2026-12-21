@@ -20,13 +20,50 @@ it('rejects stale decisions and records the reviewed version once',function () {
     $version=ApprovalReview::version($this->submission);
     $this->submission->update(['name'=>'Changed after review']);
     $path='/api/admin/approvals/listing/'.$this->submission->id.'/approve';
-    $this->postJson($path,['review_version'=>$version])->assertStatus(409);
+    $this->postJson($path,['review_version'=>$version])->assertStatus(409)
+        ->assertJsonPath('message', 'This submission changed after you opened it. Refresh and review the latest version.');
     expect(DB::table('approval_decisions')->count())->toBe(0);
     $fresh=ApprovalReview::version($this->submission->fresh());
     $this->postJson($path,['review_version'=>$fresh])->assertOk();
     $this->postJson($path,['review_version'=>$fresh])->assertStatus(409);
     expect(DB::table('approval_decisions')->count())->toBe(1)->and($this->submission->fresh()->approval_status)->toBe('approved');
 });
+it('keeps the first admin decision when a second admin acts on the same edit', function (string $type, string $first, string $second) {
+    Role::findOrCreate('admin', 'web');
+    $admins = User::factory()->count(2)->create(['status'=>User::ACTIVE]);
+    foreach ($admins as $admin) {
+        $admin->assignRole('admin');
+    }
+
+    $this->reviewVenue->update(['phone'=>'+97455222222']);
+    $item = $type === 'listing' ? $this->submission : ClassProgram::create([
+        'name'=>'Swim pass', 'venue_id'=>$this->reviewVenue->id, 'monthly_price'=>100,
+        'currency'=>'QAR', 'show_on_marketplace'=>true, 'is_draft'=>false,
+    ]);
+    $original = $item->name;
+    $item->update(['approval_status'=>'approved', 'pending_content'=>['name'=>'New title']]);
+    $version = ApprovalReview::version($item->fresh());
+    $path = "/api/admin/approvals/$type/{$item->id}/";
+    $payload = static fn ($action, $note) => ['review_version'=>$version]
+        + ($action === 'request-changes' ? ['admin_note'=>$note] : []);
+
+    $this->actingAs($admins[0])->postJson($path.$first, $payload($first, 'First review'))->assertOk();
+    $this->actingAs($admins[1])->postJson($path.$second, $payload($second, 'Second review'))
+        ->assertStatus(409)->assertJsonPath('message', 'This version has already been reviewed.');
+
+    $approved = $first === 'approve';
+    $this->assertDatabaseCount('approval_decisions', 1);
+    $this->assertDatabaseHas('approval_decisions', [
+        'entity_type'=>$type, 'entity_id'=>$item->id, 'review_version'=>$version,
+        'actor_id'=>$admins[0]->id, 'decision'=>$approved ? 'approved' : 'changes_requested',
+        'reason'=>$approved ? null : 'First review',
+    ]);
+    $item->refresh();
+    expect($item->name)->toBe($approved ? 'New title' : $original)
+        ->and($item->approval_status)->toBe('approved')
+        ->and($item->pending_content)->toBeNull();
+})->with(['listing', 'program'])->with(['approve', 'request-changes'])->with(['approve', 'request-changes']);
+
 it('requests changes without approving or disabling provider fulfillment',function () {
     $this->postJson('/api/admin/approvals/listing/'.$this->submission->id.'/request-changes',['review_version'=>ApprovalReview::version($this->submission),'admin_note'=>'Please improve the cover photo.'])->assertOk();
     expect($this->submission->fresh()->approval_status)->toBe('changes_requested')->and($this->submission->fresh()->eligibility_status)->toBe('eligible');

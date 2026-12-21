@@ -125,8 +125,9 @@ class ApprovalsDashboardService
             $model = ApprovalReview::model($type);
             $item = $model::whereKey($id)->lockForUpdate()->firstOrFail();
             ApprovalReview::authorize($request->user(), $item);
-            abort_unless(hash_equals(ApprovalReview::version($item), $data['review_version']), 409, 'This submission changed after you opened it. Refresh and review the latest version.');
+            // A completed review also changes the item. Distinguish that case from a provider edit.
             abort_if(DB::table('approval_decisions')->where(['entity_type'=>$type,'entity_id'=>$id,'review_version'=>$data['review_version']])->exists(), 409, 'This version has already been reviewed.');
+            abort_unless(hash_equals(ApprovalReview::version($item), $data['review_version']), 409, 'This submission changed after you opened it. Refresh and review the latest version.');
             $pending = $item instanceof Venue ? $item->requiresReview()
                 : ApprovalReview::marketplaceSubmission($item) && ($item->approval_status === 'pending' || !empty($item->pending_content));
             abort_unless($pending, 409, 'This record is not awaiting review.');
