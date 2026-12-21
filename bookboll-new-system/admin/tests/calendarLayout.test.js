@@ -1,6 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { bookingMinutes, layoutCalendarColumn, calendarFocusMinute } from '../src/lib/calendarLayout.js'
+import { bookingMinutes, compactEventTime, layoutCalendarColumn, calendarFocusMinute } from '../src/lib/calendarLayout.js'
+test('compact lanes keep both booking times clear across noon and midnight', () => {
+  const range = (start_time, end_time) => compactEventTime({ start_time, end_time })
+  assert.equal(range('10:30', '11:30'), '10:30–11:30am')
+  assert.equal(range('13:00', '14:15'), '1:00–2:15pm')
+  assert.equal(range('11:00', '12:30'), '11am–12:30pm')
+  assert.equal(range('23:00', '01:00'), '11pm–1am +1')
+  assert.equal(range('11:00', '10:00'), '11am–10am +1')
+})
+
 test('ten simultaneous bookings remain ten readable cards', () => {
   const result = layoutCalendarColumn(Array.from({length:10}, (_, id) => ({id, start_time:'15:00', end_time:'17:00'})), 1)
   assert.equal(result.events.length, 10)

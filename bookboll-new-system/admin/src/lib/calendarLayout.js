@@ -1,10 +1,19 @@
-import { toMinutes } from './slots.js'
+import { fmt12, toMinutes } from './slots.js'
 
 export function bookingMinutes(booking) {
   const start = toMinutes(booking.start_time)
   let end = toMinutes(booking.end_time)
   if (end <= start) end += 1440
   return { start, end }
+}
+
+// Compact lanes keep both endpoints. Only share a meridiem on the same day.
+export function compactEventTime(b) {
+  const start = fmt12(b.start_time), end = fmt12(b.end_time)
+  const overnight = bookingMinutes(b).end > 1440
+  if (!overnight && start.slice(-2) === end.slice(-2)) return start.slice(0, -3) + '–' + end.replace(' ', '').toLowerCase()
+  const short = t => t.replace(':00', '').replace(' ', '').toLowerCase()
+  return short(start) + '–' + short(end) + (overnight ? ' +1' : '')
 }
 
 // Open on daytime activity when present. Early bookings remain in the full grid

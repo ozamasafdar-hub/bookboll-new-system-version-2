@@ -18,7 +18,7 @@ import { fetchCalendarDashboard } from '../lib/calendar.js'
 import { CalendarX, CalendarClock } from 'lucide-vue-next'
 import { createTouchReorder } from '../lib/touchReorder.js'
 import { pushToast } from '../lib/toast.js'
-import { bookingMinutes, layoutCalendarColumn, calendarFocusMinute } from '../lib/calendarLayout.js'
+import { bookingMinutes, compactEventTime, layoutCalendarColumn, calendarFocusMinute } from '../lib/calendarLayout.js'
 import { localCalendarDate as ymd } from '../lib/calendarDate.js'
 
 const props = defineProps({ membershipOnly: Boolean })
@@ -593,7 +593,7 @@ function hasPendingPayment(bk) {
 
           <!-- Location columns (drag a header to reorder — saved per user) -->
           <div class="day-cols">
-            <div v-for="loc in orderedLocations" :key="loc.id" class="day-col" :style="{ minWidth: dayLayouts[loc.id].lanes > 1 ? dayLayouts[loc.id].width + 'px' : undefined }" :data-tr-col="loc.id" :class="{ 'col-dragover': dragOverColId === loc.id, 'col-dragging': dragColId === loc.id }">
+            <div v-for="loc in orderedLocations" :key="loc.id" class="day-col" :style="dayLayouts[loc.id].lanes > 1 ? { '--column-width': dayLayouts[loc.id].width + 'px', '--lanes': dayLayouts[loc.id].lanes } : undefined" :data-tr-col="loc.id" :class="{ 'col-dragover': dragOverColId === loc.id, 'col-dragging': dragColId === loc.id }">
               <div
                 class="day-col-head" draggable="true" :title="`${loc.name} · Drag to reorder columns`"
                 @dragstart="onColDragStart(loc, $event)"
@@ -641,12 +641,20 @@ function hasPendingPayment(bk) {
                 <button v-for="ev in dayLayouts[loc.id].events" :key="ev.bk.id"
                   type="button" class="day-event" :class="{ 'short-event': ev.height < 56, 'tiny-event': ev.height < 30 }"
                   :style="{ top: ev.top + 'px', height: ev.height + 'px', left: `calc(${ev.leftPct}% + 2px)`, width: `calc(${ev.widthPct}% - 4px)`, ...eventColors(ev.bk) }"
-                  :disabled="!!ev.bk.session && !canOpenRoster" :title="`${customerLabel(ev.bk)} · ${bookingLabel(ev.bk)} · ${eventTime(ev.bk)} · ${statusLabel(ev.bk.booking_status)}`"
+                  :disabled="!!ev.bk.session && !canOpenRoster"
+                  :aria-label="`${customerLabel(ev.bk)} · ${bookingLabel(ev.bk)} · ${eventTime(ev.bk)}${hasPendingPayment(ev.bk) ? ' · Payment pending' : ''}`"
+                  :title="`${customerLabel(ev.bk)} · ${bookingLabel(ev.bk)} · ${eventTime(ev.bk)} · ${statusLabel(ev.bk.booking_status)}`"
                   @click.stop="onEventClick(ev.bk)">
                   <span class="day-event-inner">
-                    <strong class="day-event-customer">{{ ev.bk.session ? bookingLabel(ev.bk) : customerLabel(ev.bk) }}</strong>
+                    <strong class="day-event-customer">
+                      <template v-if="customerLabel(ev.bk) === 'Walk-in customer'">Walk-in<span class="event-wide"> customer</span></template>
+                      <template v-else>{{ ev.bk.session ? bookingLabel(ev.bk) : customerLabel(ev.bk) }}</template>
+                    </strong>
                     <span class="day-event-name">{{ ev.bk.session ? customerLabel(ev.bk) + ' · ' + (ev.bk.program?.name || '') : bookingLabel(ev.bk) }}</span>
-                    <span class="day-event-time">{{ eventTime(ev.bk) }}</span>
+                    <span class="day-event-time">
+                      <span class="event-wide">{{ eventTime(ev.bk) }}</span>
+                      <span class="event-compact">{{ compactEventTime(ev.bk) }}</span>
+                    </span>
                   </span>
                   <span v-if="hasPendingPayment(ev.bk)" class="pay-dot" title="Balance to collect"></span>
                 </button>
@@ -974,7 +982,7 @@ function hasPendingPayment(bk) {
 /* Columns */
 .day-cols { display: flex; flex: 1; }
 .day-col {
-  flex: 1 0 0; width: 0; min-width: 240px;
+  flex: 1 0 0; width: 0; min-width: var(--column-width, 240px);
   border-left: 1px solid var(--border);
 }
 .day-col-head {
@@ -1055,6 +1063,7 @@ function hasPendingPayment(bk) {
   box-shadow: inset 0 0 0 1px var(--tc), 0 2px 7px #0a204222;
 }
 .day-event {
+  container: booking / inline-size;
   position: absolute; border-radius: 7px; padding: 0; display: flex; z-index: 2;
   box-shadow: 0 1px 2px #0a204215;
 }
@@ -1073,6 +1082,18 @@ function hasPendingPayment(bk) {
 .short-event .day-event-inner { padding: 0 7px; gap: 0; justify-content: center; }
 .short-event .day-event-name, .tiny-event .day-event-time { display: none; }
 .tiny-event .day-event-customer { font-size: 11px; }
+.event-compact { display: none; }
+@container booking (max-width: 137px) {
+  .day-event-inner { padding-inline: 5px; gap: 3px; }
+  .day-event-customer { font-size: 12px; padding-inline-end: 13px; }
+  .day-event-name { font-size: 11px; }
+  .event-wide { display: none; }
+  .event-compact { display: inline; }
+}
+@container booking (max-width: 100px) {
+  .day-event-inner { padding-inline: 4px; letter-spacing: -.02em; }
+  .day-event-time { font-variant-numeric: normal; }
+}
 .day-gutter-slot small { display: block; font-size: 9px; color: var(--primary-ink); }
 .day-event .pay-dot, .week-chip .pay-dot {
   position: absolute; top: 7px; inset-inline-end: 7px;
@@ -1207,9 +1228,14 @@ function hasPendingPayment(bk) {
   .day-event-time { font-size: 11px; }
 
   /* Day view: narrower gutter + columns keep more of the event area visible */
-  .day-col { min-width: min(240px, calc(100cqi - 74px)); }
+  .day-col { min-width: var(--column-width, min(240px, calc(100cqi - 74px))); }
+  /* Let a single venue fill the phone before requiring horizontal scrolling. */
+  .day-col:only-child { min-width: calc(var(--lanes, 1) * 94px); }
   .day-col-head { font-size: 12px; padding: 0 8px; }
   .day-gutter { width: 56px; min-width: 56px; }
+}
+@media (max-width: 380px) {
+  .cal-card { margin-inline: -8px; }
 }
 @container calendar (max-width: 660px) {
   .month-cell { min-height: 72px; padding: 3px; }
