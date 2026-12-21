@@ -5,22 +5,26 @@ import {setupComponent} from './helpers/componentSetup.mjs'
 import {CAP} from '../src/lib/permissions.js'
 import {reviewComparison,submissionKind,safeReviewUrl,sameReviewValue,reviewText} from '../src/lib/approvalPresentation.js'
 
-function approvals(t, query={}, team=false) {
-  const redirects=[], decisions=[]
+function approvals(t, query={}, team=false,api={}) {
+  const redirects=[], decisions=[], notices=[]
   const {state,stop}=setupComponent('../pages/Approvals',{},{
     'vue-router': {useRoute:()=>({query}),useRouter:()=>({replace:route=>redirects.push(route)})},
     '../lib/currentUser.js':{useCurrentUser:()=>({currentUser:ref(null),can:cap=>team&&cap===CAP.MANAGE_TEAM})},
     '../lib/permissions.js':{CAP},
+    '../lib/approvalPresentation.js':{submissionKind,reviewComparison},
+    '../lib/toast.js':{pushToast:(text,tone)=>notices.push({text,tone})},
     '../lib/approvals.js':{
       fetchApprovalsDashboard:async()=>({success:true,data:{
         items:[{_type:'business',id:'7'},{_type:'listing',id:'7'},{_type:'program',id:'9'}],
         history:[{id:1,entity_type:'business',entity_id:'7',decision:'changes_requested',reviewed:{name:'Club'}}],
       }}),
-      approveContent:async(...args)=>decisions.push(args),
+      firstError:r=>r.message,
+      approveContent:async(...args)=>{decisions.push(args);return {success:true}},
+      ...api,
     },
   })
   t.after(stop)
-  return {state,redirects,decisions}
+  return {state,redirects,decisions,notices}
 }
 
 test('business decisions stay read-only in History and out of both active queues',async t=>{
@@ -52,6 +56,95 @@ test('old signup links open a permitted directory entry without exposing approva
     assert.equal(state.review.value,null)
   }
 })
+
+function update(type,version) {
+  return {_type:type,id:type==='listing'?'7':'9',name:'Live',approval_status:'approved',
+    pending_content:{name:'Update '+version},review_version:version}
+}
+
+for(const type of ['listing','program']){
+  test(`${type} refresh requires a new decision on the current proposal`,async t=>{
+    const old=update(type,'first'),latest=update(type,'second')
+    const items=[old], attempts=[]
+    const {state,notices}=approvals(t,{type,review:old.id},false,{
+      fetchApprovalsDashboard:async()=>({success:true,data:{items:[...items]}}),
+      approveContent:async(kind,id,version)=>{
+        attempts.push([kind,id,version])
+        if(version!=='second')return {success:false,status:409,message:'The submission changed.'}
+        items.length=0
+        return {success:true}
+      },
+    })
+    await state.load()
+    items[0]=latest
+    await state.decide('approve')
+    assert.equal(state.needsRefresh.value,true)
+    assert.equal(state.error.value,'The submission changed.')
+    await state.decide('approve')
+    await state.load()
+    assert.deepEqual(attempts,[[type,old.id,'first']])
+    assert.equal(state.needsRefresh.value,false)
+    assert.equal(state.error.value,'')
+    assert.equal(state.review.value.pending_content.name,'Update second')
+    assert.equal(state.changes.value[0].before,'Live')
+    assert.equal(state.changes.value[0].after,'Update second')
+    assert.deepEqual(notices,[])
+    await state.decide('approve')
+    assert.deepEqual(attempts,[[type,old.id,'first'],[type,old.id,'second']])
+    assert.equal(state.review.value,null)
+    assert.equal(notices[0].tone,'success')
+  })
+}
+
+test('a completed review closes on refresh without retrying the earlier decision',async t=>{
+  const items=[update('listing','earlier')]
+  const {state,redirects,notices,decisions}=approvals(t,{type:'listing',review:'7'},false,{
+    fetchApprovalsDashboard:async()=>({success:true,data:{items:[...items]}}),
+    requestContentChanges:async()=>({success:false,status:409,message:'Already reviewed.'}),
+  })
+  await state.load()
+  items.length=0
+  await state.requestChanges()
+  state.reason.value='Clarify this'
+  await state.decide('changes')
+  assert.equal(state.needsRefresh.value,true)
+  await state.load()
+  assert.equal(state.review.value,null)
+  assert.deepEqual(redirects,[{query:{type:'listing'}}])
+  assert.equal(notices[0].tone,'info')
+  assert.deepEqual(decisions,[])
+})
+
+for(const count of [0,1,2]){
+  test(`bulk review reports ${count} of 2 approvals without treating stale decisions as successes`,async t=>{
+    const rows=[update('listing','old-booking'),update('program','old-membership')]
+    const sent=[]
+    const {state,notices}=approvals(t,{},false,{
+      fetchApprovalsDashboard:async()=>({success:true,data:{items:[...rows]}}),
+      bulkApproveContent:async items=>{
+        sent.push(...items)
+        rows.splice(0,count)
+        const errors=rows.map(r=>r._type+' changed')
+        return {success:true,data:{count,errors}}
+      },
+    })
+    await state.load()
+    state.selected.value=['listing:7','program:9']
+    if(count<2)rows[1]=update('program','new-membership')
+    if(count===0)rows[0]=update('listing','new-booking')
+    await state.bulk()
+    assert.deepEqual(sent.map(item=>item.review_version),['old-booking','old-membership'])
+    assert.deepEqual(state.selected.value,[])
+    assert.equal(state.rows.value.length,2-count)
+    assert.equal(notices.length,1)
+    assert.equal(notices[0].tone,count===2?'success':'warning')
+    assert.match(notices[0].text,[/No updates were approved/,/1 of 2/,/2 updates approved/][count])
+    if(count<2){
+      assert.match(state.error.value,/program changed/)
+      assert.equal(state.rows.value.at(-1).review_version,'new-membership')
+    }
+  })
+}
 
 test('new submissions and empty staged objects are not mislabelled as edits',()=>{
   assert.equal(submissionKind({pending_content:{}}),'new')

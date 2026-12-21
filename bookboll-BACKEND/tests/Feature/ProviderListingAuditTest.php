@@ -110,6 +110,9 @@ it('keeps the approved booking on both storefronts until the latest revision is 
     $public($live);
 
     Sanctum::actingAs($admin->fresh());
+    $link = '/approvals?type=listing&review='.$listing->id;
+    $feed = $this->getJson('/api/admin/notifications/feed')->assertOk()->json('data.items');
+    expect(collect($feed)->where('to', $link))->toHaveCount(1);
     $approve = '/api/admin/approvals/listing/'.$listing->id.'/approve';
     $this->postJson($approve, ['review_version' => \App\Support\ApprovalReview::version($first)])->assertStatus(409);
     $public($live);

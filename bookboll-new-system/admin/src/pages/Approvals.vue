@@ -14,8 +14,32 @@ const items=ref([]),history=ref([]),loading=ref(false),error=ref(''),busy=ref(fa
 const tab=ref('review'),type=ref(''),search=ref(''),detailTab=ref('overview'),requesting=ref(false),noteField=ref(null),reviewBody=ref(null)
 const types={business:'Business',venue:'Venue',listing:'Booking listing',program:'Membership listing',payout:'Payout',refund:'Refund review'}
 const icons={business:Building2,venue:MapPin,listing:CalendarDays,program:GraduationCap,payout:Landmark,refund:RotateCcw}
+const needsRefresh=ref(false)
 let request=0
-async function load(openFromRoute=true){const seq=++request;loading.value=true;try{const r=await fetchApprovalsDashboard();if(seq!==request)return;if(!r.success)throw Error(firstError(r));items.value=(r.data.items||[]).filter(i=>i._type!=='business');history.value=r.data.history||[];selected.value=[];error.value='';if(openFromRoute)openRouteReview()}catch(e){if(seq===request)error.value=e.message}finally{if(seq===request)loading.value=false}}
+async function load(openFromRoute=true){
+  const seq=++request
+  loading.value=true
+  try{
+    const r=await fetchApprovalsDashboard()
+    if(seq!==request)return
+    if(!r.success)throw Error(firstError(r))
+    items.value=(r.data.items||[]).filter(i=>i._type!=='business')
+    history.value=r.data.history||[]
+    selected.value=[]
+    error.value=''
+    if(!openFromRoute)return
+    const current=review.value
+    if(!current||current.readonly)return openRouteReview()
+    // A refreshed proposal must be reviewed again. It may already be gone.
+    const latest=items.value.find(i=>i._type===current._type&&String(i.id)===String(current.id))
+    if(latest)setReview(latest)
+    else{
+      close()
+      pushToast('This submission is no longer awaiting review.','info')
+    }
+  }catch(e){if(seq===request)error.value=e.message}
+  finally{if(seq===request)loading.value=false}
+}
 watch(()=>currentUser.value?.id,id=>{if(id)load()},{immediate:true})
 // Legacy business decisions are available only in History. A venue can still
 // have an explicit moderation case, independently of new listing submissions.
@@ -50,11 +74,11 @@ function date(value){if(!value)return 'Not recorded';const d=new Date(value);ret
 function statusLabel(item){return item.readonly?(item.status==='approved'?'Approved':'Changes requested'):item._type==='payout'?(item.status==='processing'?'Processing':'Payout request'):item._type==='refund'?'Refund review':submissionLabel(item)}
 function tone(item){return item.readonly?(item.status==='approved'?'success':'warning'):['payout','refund'].includes(item._type)?'warning':submissionKind(item)==='new'?'info':'purple'}
 function changedSummary(item){const list=reviewComparison(item).filter(f=>f.changed);return list.length?`${list.length} ${list.length===1?'change':'changes'}: ${list.slice(0,3).map(f=>f.label.toLowerCase()).join(', ')}${list.length>3?'…':''}`:submissionKind(item)==='resubmission'?'Updated submission for another review':''}
-function setReview(item){review.value=item;detailTab.value=submissionKind(item)==='new'?'overview':'changes';reason.value='';requesting.value=false;error.value=''}
+function setReview(item){review.value=item;needsRefresh.value=false;detailTab.value=submissionKind(item)==='new'?'overview':'changes';reason.value='';requesting.value=false;error.value=''}
 function open(item){reviewTrail.value=[];setReview(item);if(!item.readonly)router.replace({query:{...route.query,type:item._type,review:item.id}})}
 function escapeReview(){if(busy.value)return;if(requesting.value)requesting.value=false;else close()}
 watch([detailTab,review],async()=>{await nextTick();reviewBody.value?.scrollTo(0,0)})
-function close(){if(busy.value)return;review.value=null;requesting.value=false;const q={...route.query};delete q.review;router.replace({query:q})}
+function close(){if(busy.value)return;review.value=null;needsRefresh.value=false;error.value='';requesting.value=false;const q={...route.query};delete q.review;router.replace({query:q})}
 function openRouteReview(){
   const k=String(route.query.type||'')
   if(k==='business'){
@@ -75,8 +99,45 @@ watch(()=>[route.query.type,route.query.review],openRouteReview)
 function reviewPrerequisite(item){reviewTrail.value.push({_type:review.value._type,id:review.value.id});setReview(item)}
 function returnToReview(){const p=reviewTrail.value.pop();const item=p&&items.value.find(i=>i._type===p._type&&String(i.id)===String(p.id));if(item)setReview(item);else close()}
 async function requestChanges(){requesting.value=true;error.value='';await nextTick();noteField.value?.focus()}
-async function decide(action){if(busy.value||!review.value||review.value.readonly)return;if(action==='changes'&&!reason.value.trim()){error.value='Add a note so the business knows what to change.';noteField.value?.focus();return}busy.value=true;try{const i=review.value;const r=action==='approve'?await approveContent(i._type,i.id,i.review_version):await requestContentChanges(i._type,i.id,{review_version:i.review_version,admin_note:reason.value.trim()});if(!r.success)throw Error(firstError(r));review.value=null;requesting.value=false;await load(false);if(reviewTrail.value.length)returnToReview();else{const q={...route.query};delete q.review;router.replace({query:q})}pushToast(action==='approve'?'Submission approved':'Changes requested','success')}catch(e){error.value=e.message}finally{busy.value=false}}
-async function bulk(){if(!chosen.value.length||busy.value)return;busy.value=true;try{const r=await bulkApproveContent(chosen.value.map(i=>({type:i._type,id:String(i.id),review_version:i.review_version})));if(!r.success)throw Error(firstError(r));await load(false);if(r.data.errors?.length)error.value=r.data.errors.join(' ');pushToast(`${r.data.count} updates approved`,'success')}catch(e){error.value=e.message}finally{busy.value=false}}
+async function decide(action){
+  if(busy.value||loading.value||needsRefresh.value||!review.value||review.value.readonly)return
+  if(action==='changes'&&!reason.value.trim()){error.value='Add a note so the business knows what to change.';return}
+  busy.value=true
+  try{
+    const i=review.value
+    const r=action==='approve'?await approveContent(i._type,i.id,i.review_version)
+      :await requestContentChanges(i._type,i.id,{review_version:i.review_version,admin_note:reason.value.trim()})
+    if(!r.success){
+      needsRefresh.value=r.status===409||r.status===404
+      if(needsRefresh.value)reviewBody.value?.scrollTo(0,0)
+      throw Error(r.status===404?'This submission is no longer available.':firstError(r))
+    }
+    review.value=null
+    requesting.value=false
+    await load(false)
+    if(reviewTrail.value.length)returnToReview()
+    else{const q={...route.query};delete q.review;router.replace({query:q})}
+    pushToast(action==='approve'?'Submission approved':'Changes requested','success')
+  }catch(e){error.value=e.message}
+  finally{busy.value=false}
+}
+async function bulk(){
+  if(busy.value||loading.value||!chosen.value.length)return
+  busy.value=true
+  try{
+    const batch=chosen.value.map(i=>({type:i._type,id:String(i.id),review_version:i.review_version}))
+    const r=await bulkApproveContent(batch)
+    if(!r.success)throw Error(firstError(r))
+    selected.value=[]
+    await load(false)
+    const {count,errors=[]}=r.data
+    if(errors.length)error.value=[error.value,...errors].filter(Boolean).join(' ')
+    if(!count)pushToast('No updates were approved. Review the latest submissions.','warning')
+    else if(count<batch.length)pushToast(`${count} of ${batch.length} updates approved. Review the remaining submissions.`,'warning')
+    else pushToast(count===1?'1 update approved':`${count} updates approved`,'success')
+  }catch(e){error.value=e.message}
+  finally{busy.value=false}
+}
 </script>
 <template>
  <div class="page approval-workspace">
@@ -100,7 +161,7 @@ async function bulk(){if(!chosen.value.length||busy.value)return;busy.value=true
    <nav v-if="!requesting" class="review-detail-tabs" aria-label="Review sections"><button v-for="entry in detailTabs" :key="entry.id" :aria-current="detailTab===entry.id?'page':undefined" @click="detailTab=entry.id"><component :is="entry.icon" :size="16"/>{{entry.label}}<span v-if="entry.count!=null">{{entry.count}}</span></button></nav>
    <div ref="reviewBody" class="review-body">
     <button v-if="reviewTrail.length&&!requesting" class="review-back-link" :disabled="busy" @click="returnToReview"><ArrowLeft :size="15"/>Back to {{types[reviewTrail.at(-1)._type].toLowerCase()}} review</button>
-    <div v-if="error" class="review-notice danger" role="alert"><span>{{error}}</span><button v-if="/changed after|already been reviewed/.test(error)" class="review-button secondary" :disabled="loading" @click="load()"><RefreshCw :size="15"/>Refresh submission</button></div>
+    <div v-if="error" class="review-notice danger" role="alert"><span>{{error}}</span><button v-if="needsRefresh" class="review-button secondary" :disabled="loading" @click="load()"><RefreshCw :size="15"/>Refresh submission</button></div>
     <template v-if="requesting"><section class="review-request"><span class="review-request-icon"><MessageSquareText :size="26"/></span><h3>What needs to change?</h3><p>The business will see this note with your decision.</p><label for="review-note">Note for the business <span>Required</span></label><textarea id="review-note" ref="noteField" v-model="reason" maxlength="2000" rows="7" placeholder="Describe the changes needed before this can be approved." :aria-invalid="!!error"/><small>{{reason.length}} / 2,000</small><div class="review-notice info"><ShieldCheck :size="18"/><span>{{kind==='edit'?'The current approved content stays live.':'This submission stays off the marketplace until it is approved.'}}</span></div></section></template>
     <template v-else>
      <section v-if="review.readiness?.length&&!review.readonly" class="review-notice warning"><TriangleAlert :size="19"/><div><strong>Before you approve</strong><p v-for="issue in review.readiness" :key="issue">{{issue}}</p><div v-if="prerequisites.length" class="review-prerequisites"><button v-for="parent in prerequisites" :key="`${parent._type}:${parent.id}`" class="review-button primary" :disabled="busy" @click="reviewPrerequisite(parent)">Review {{types[parent._type].toLowerCase()}}<ChevronRight :size="15"/></button></div></div></section>
@@ -123,7 +184,7 @@ async function bulk(){if(!chosen.value.length||busy.value)return;busy.value=true
      <section v-else-if="detailTab==='activity'" class="review-detail-section"><h3><History :size="19"/>Review activity</h3><article v-if="review.readonly" class="review-activity"><span class="review-badge" :data-tone="tone(review)">{{statusLabel(review)}}</span><strong>{{review.reviewer_name||'Reviewer not recorded'}}</strong><small>{{date(review.decided_at)}}</small><p>{{review.reason||'Approved as reviewed.'}}</p></article><article class="review-activity"><strong>{{submissionLabel(review)}}</strong><span>{{submittedAccount}}</span><small>{{date(review.submitted_at||review.created_at)}}</small></article><article v-if="review.admin_note" class="review-activity"><strong>Previous review note</strong><p>{{review.admin_note}}</p></article><p class="review-muted">Reference: {{types[review._type]}} #{{review.source_id||review.id}}</p></section>
     </template>
    </div>
-   <footer v-if="!review.readonly"><template v-if="requesting"><button class="review-button secondary" :disabled="busy" @click="requesting=false;error=''">Back to review</button><button class="review-button request" :disabled="busy||!reason.trim()" @click="decide('changes')"><MessageSquareText :size="17"/>{{busy?'Sending…':'Send request'}}</button></template><template v-else><button class="review-button request" :disabled="busy" @click="requestChanges"><MessageSquareText :size="17"/>Request changes</button><button class="review-button approve" :disabled="busy||!!review.readiness?.length" @click="decide('approve')"><Check :size="18"/>{{busy?'Approving…':kind==='edit'?'Approve update':'Approve'}}</button></template></footer><footer v-else><button class="review-button secondary" @click="close">Done</button></footer>
+   <footer v-if="!review.readonly && !needsRefresh"><template v-if="requesting"><button class="review-button secondary" :disabled="loading||busy" @click="requesting=false;error=''">Back to review</button><button class="review-button request" :disabled="loading||busy||!reason.trim()" @click="decide('changes')"><MessageSquareText :size="17"/>{{busy?'Sending…':'Send request'}}</button></template><template v-else><button class="review-button request" :disabled="loading||busy" @click="requestChanges"><MessageSquareText :size="17"/>Request changes</button><button class="review-button approve" :disabled="loading||busy||!!review.readiness?.length" @click="decide('approve')"><Check :size="18"/>{{busy?'Approving…':kind==='edit'?'Approve update':'Approve'}}</button></template></footer><footer v-else><button class="review-button secondary" @click="close">Done</button></footer>
   </section></div></Teleport>
  </div>
 </template>

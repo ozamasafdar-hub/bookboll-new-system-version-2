@@ -222,10 +222,6 @@ class ProgramSaveService
 
         $content = array_intersect_key($base, array_flip(self::CONTENT_KEYS));
 
-        // Captured before the write so a re-save of something already queued does
-        // not raise a second alert.
-        $wasPending = $existing && $existing->show_on_marketplace !== false && !$existing->is_draft
-            && ($existing->approval_status === 'pending' || !empty($existing->pending_content));
         $entersReview = false;
 
         $result = DB::transaction(function () use ($request, $existing, $base, $content, $isAdmin, $isDraft, $data, $ownerId, $setPaymentPolicy, $authority, $venue, &$entersReview) {
@@ -235,6 +231,10 @@ class ProgramSaveService
             if ($existing) {
                 $existing = ClassProgram::lockForUpdate()->findOrFail($existing->id);
             }
+            // Compare with the locked proposal. Re-saving it must not reset the
+            // submission timestamp or supersede the current reviewer alert.
+            $sameProposal = $existing && !$existing->is_draft && $existing->show_on_marketplace !== false
+                && !empty($existing->pending_content) && $existing->pending_content == $content;
             $agreements = $existing ? CommissionAgreements::item($existing,$base) : null;
             [$program, $stageMode] = $existing
                 ? $this->applyUpdate($existing, $base, $content, $isAdmin, $isDraft)
@@ -257,16 +257,15 @@ class ProgramSaveService
                 CustomType::approveForListing(CustomType::DOMAIN_PROGRAM, $program->sport_category, $program->category);
             }
 
-            // Submission stamp — only when something actually entered the queue.
-            if (! $isAdmin && $program->show_on_marketplace !== false && in_array($stageMode, ['full', 'content'], true)) {
+            // The feed only displays alerts matching the current submission.
+            if (!$isAdmin && $program->show_on_marketplace !== false
+                && ($stageMode === 'full' || ($stageMode === 'content' && !$sameProposal))) {
                 $program->forceFill([
                     'submitted_at'      => now(),
                     'submitted_by_name' => $request->user()?->name ?: '',
                 ])->save();
                 $entersReview = true;
             }
-
-
 
             app(AuditLogService::class)->recordListingSave($program, !$existing, $entersReview);
             return sendSuccess($existing ? 'Program updated' : 'Program created', [
@@ -277,7 +276,7 @@ class ProgramSaveService
 
         // After the commit, never inside it: a rolled-back save must not leave staff
         // chasing a programme that was never written. Nothing here may break the save.
-        if ($entersReview && ! $wasPending) {
+        if ($entersReview) {
             try {
                 $program = ClassProgram::find($existing?->id ?? ($result->getData(true)['data']['program']['id'] ?? null));
                 $venue = $program?->venue;

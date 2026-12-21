@@ -77,6 +77,30 @@ it('excludes provider-only and draft submissions from marketplace moderation',fu
     }
 });
 
+it('rejects both superseded bulk selections without approving their replacements', function () {
+    $this->reviewVenue->update(['phone'=>'+97455222222']);
+    $program = ClassProgram::create(['name'=>'Swim pass', 'venue_id'=>$this->reviewVenue->id,
+        'monthly_price'=>100, 'currency'=>'QAR', 'show_on_marketplace'=>true, 'is_draft'=>false]);
+    $old = $latest = [];
+    foreach (['listing'=>$this->submission, 'program'=>$program] as $type=>$item) {
+        $item->update(['approval_status'=>'approved', 'pending_content'=>['name'=>"First $type"]]);
+        $selection = ['type'=>$type, 'id'=>(string) $item->id];
+        $old[] = $selection + ['review_version'=>ApprovalReview::version($item->fresh())];
+        $item->update(['pending_content'=>['name'=>"Latest $type"]]);
+        $latest[] = $selection + ['review_version'=>ApprovalReview::version($item->fresh())];
+    }
+    $bulk = '/api/admin/approvals/bulk-approve';
+    $this->postJson($bulk,['items'=>$old])->assertOk()->assertJsonPath('data.count',0)->assertJsonCount(2,'data.errors');
+    expect(DB::table('approval_decisions')->count())->toBe(0)
+        ->and($this->submission->fresh()->name)->toBe('Court A')
+        ->and($program->fresh()->name)->toBe('Swim pass');
+    $this->postJson($bulk,['items'=>$latest])->assertOk()->assertJsonPath('data.count',2);
+    expect($this->submission->fresh()->name)->toBe('Latest listing')
+        ->and($program->fresh()->name)->toBe('Latest program');
+    $this->postJson($bulk,['items'=>$latest])->assertOk()->assertJsonPath('data.count',0);
+    expect(DB::table('approval_decisions')->count())->toBe(2);
+});
+
 it('activates existing unreviewed providers without touching visibility, restrictions or listing decisions',function () {
     $create=fn($attrs=[])=>Business::create($attrs+['username'=>'legacy-'.uniqid(),'name'=>'Operator','status'=>'pending']);
     $owner=User::factory()->create(['business_status'=>'suspended']);

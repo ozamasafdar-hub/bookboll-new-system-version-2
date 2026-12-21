@@ -703,9 +703,9 @@ class ListingDashboardService
 
             DB::commit();
 
-            // Only when it has just ENTERED review — editing something already in
-            // the queue must not re-alert on every keystroke-save.
-            if (! $wasPending) {
+            // A replacement invalidates the previous revision's staff alert.
+            // Operational saves of an unchanged proposal do not notify again.
+            if ($submitted || !$wasPending) {
                 $this->alertPlatformIfAwaitingReview($listing->fresh(), false);
             }
 

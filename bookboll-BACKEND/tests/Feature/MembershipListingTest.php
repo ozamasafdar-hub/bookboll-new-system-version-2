@@ -52,7 +52,13 @@ it('keeps the approved membership live on both sites until the latest provider r
         ->assertJsonPath('data.program.pending_content.name', $proposal['name'])
         ->assertJsonPath('data.program.pending_content.photo_url', $proposal['images'][0])
         ->assertJsonPath('data.program.pending_content.monthly_price', 125);
-    $this->actingAs($this->admin)->postJson($review.'/approve', ['review_version' => $firstVersion])->assertStatus(409);
+    $latest = $this->program->fresh()->submitted_at;
+    $this->travel(2)->seconds();
+    $this->putJson($edit, ['monthly_price' => 125])->assertOk();
+    expect($this->program->fresh()->submitted_at->equalTo($latest))->toBeTrue();
+    $feed = $this->actingAs($this->admin)->getJson('/api/admin/notifications/feed')->assertOk()->json('data.items');
+    expect(collect($feed)->where('to', '/approvals?type=program&review='.$this->program->id))->toHaveCount(1);
+    $this->postJson($review.'/approve', ['review_version' => $firstVersion])->assertStatus(409);
     $check($current);
     $this->postJson($review.'/approve', ['review_version' => \App\Support\ApprovalReview::version($this->program->fresh())])->assertOk();
     $check($proposal);
