@@ -24,7 +24,7 @@ main.frame { padding-block: 32px; }
 }
 .ev-admin .hero { --pitch: #133f8f; }
 .ev-dark .hero { --pitch: #102b50; }
-.scene { position: absolute; inset-inline-end: 0; bottom: 0; width: 56%; height: 100%; z-index: -1; }
+.scene { position: absolute; inset-inline-end: 0; bottom: 0; width: 56%; height: 100%; z-index: -1; mask-image: linear-gradient(90deg,transparent 6%,black 35%); }
 :dir(rtl) .scene { transform: scaleX(-1); }
 .hero-copy { padding: 28px 34px; max-width: 64%; }
 .hero-chip { width: fit-content; display: flex; gap: 6px; align-items: center; font-weight: 600; color: #f4fff9; font-size: .8125rem; border: 1px solid #ffffff38; background: #ffffff10; border-radius: 20px; padding: 4px 10px; }
@@ -73,6 +73,7 @@ p.caption { margin-top: 14px; }
 .accept { display: flex; gap: 10px; align-items: start; padding: 12px; background: var(--ev-cloud); border-radius: 12px; font-weight: 500; cursor: pointer; }
 .accept input { width: 20px; height: 20px; flex: none; margin: 1px 0 0; accent-color: var(--ev-accent); }
 .return { width: 100%; margin-top: 6px; }
+.ev-root #review-terms { display: none; }
 .ticket .summary:not(div) { justify-content: start; margin-bottom: 18px; }
 .ev-root .venue-booking { gap: 15px; width: 100%; border: 1px solid var(--ev-border); border-radius: 14px; justify-content: start; padding: 16px; margin-top: 12px; }
 .venue-booking .slot-title { margin-inline-end: auto; }
@@ -128,6 +129,9 @@ p.caption { margin-top: 14px; }
   .note { justify-content: center; text-align: center; gap: 0; }
   .ticket:has(.actions) p.caption { margin-top: 16px; }
   .ev-root .ticket .actions { margin: 0; }
+  .ticket { scroll-margin-top: 12px; }
+  .ev-root #review-terms { display: inline-flex; }
+  .ev-root #review-terms + #pay:disabled { display: none; }
 }
 @media (max-width: 540px) {
   .frame { width: calc(100% - 28px); }

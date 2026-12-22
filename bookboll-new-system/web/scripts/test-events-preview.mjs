@@ -53,7 +53,7 @@ async function run(width, theme, lang, scale = 1) {
         .map(el => el.className + ':' + el.textContent.slice(0, 35))
       return {
         overflow: document.documentElement.scrollWidth - innerWidth, cut,
-        short: [...document.querySelectorAll('button')].filter(e => e.getBoundingClientRect().height < 44).length,
+        short: [...document.querySelectorAll('button')].filter(e => e.getClientRects().length && e.getBoundingClientRect().height < 44).length,
         art: document.querySelector('img.spot').getAttribute('src').length,
       }
     })
@@ -81,6 +81,11 @@ async function run(width, theme, lang, scale = 1) {
     assert.equal(await page.locator('.slot').count(), 2)
     assert.equal(await exists('#extra, #limit, .schedule button'), false)
     assert(!/BKN-|PAY-/.test(await read('main')))
+    if (width <= 740) {
+      await click('#review-terms')
+      assert(await exists('#consent:focus'))
+      assert(await page.locator('.terms').evaluate(el => el.getBoundingClientRect().top < innerHeight - 110))
+    }
     assert((await read('#pay')).includes('QAR 50'))
     assert(await page.locator('#pay').isDisabled())
     await click('#consent')
@@ -97,6 +102,9 @@ async function run(width, theme, lang, scale = 1) {
     assert((await read('.ticket')).includes('QAR 25'))
     await click('#wallet')
     await shot(screens[4])
+    if (width <= 740) {
+      assert(await page.locator('.ticket h2').evaluate(el => el.getBoundingClientRect().top < innerHeight / 2))
+    }
     const wallet = await read('.ticket')
     for (const value of ['PAY-009','QAR 40','QAR 15','QAR 25','QAR 0']) assert(wallet.includes(value))
     assert(!wallet.includes('QAR 50'))

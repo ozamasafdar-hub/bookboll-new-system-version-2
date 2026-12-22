@@ -30,7 +30,15 @@ const money = minor => payment.currency + ' ' + minor / 100
 function showWallet(open, i) {
   if (i !== undefined) selected.value = i
   wallet.value = open
-  nextTick(() => (open || i !== undefined ? title.value : walletButton.value)?.focus())
+  nextTick(() => {
+    // The phone action bar stays fixed. Bring the actual destination above it.
+    if (matchMedia('(max-width: 740px)').matches) {
+      title.value?.focus({ preventScroll: true })
+      title.value?.closest('.ticket')?.scrollIntoView({ block: 'start' })
+    } else {
+      (open || i !== undefined ? title.value : walletButton.value)?.focus()
+    }
+  })
 }
 </script>
 

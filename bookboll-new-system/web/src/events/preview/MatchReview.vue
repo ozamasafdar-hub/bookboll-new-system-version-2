@@ -14,6 +14,13 @@ const extra = defineModel('extra', { type: Boolean, required: true })
 const joined = defineModel('joined', { type: Boolean, required: true })
 const accepted = ref(false)
 const result = ref(null)
+const consent = ref(null)
+const reviewing = ref(false)
+function readTerms() {
+  reviewing.value = true
+  consent.value?.focus({ preventScroll: true })
+  consent.value?.closest('.ticket')?.scrollIntoView({ block: 'start' })
+}
 const parallel = courts.find(unit => unit.id === 'B')
 const amount = game.currency + ' ' + game.price / 100
 const warning = computed(() => t('Non-refundable if you cancel', 'لا يُسترد المبلغ إذا ألغيت'))
@@ -108,14 +115,17 @@ function simulate() {
       <StatusTag kind="warning">{{ warning }}</StatusTag>
       <p class="terms">{{ exception }}</p>
       <label class="accept">
-        <input id="consent" v-model="accepted" type="checkbox" />
+        <input id="consent" ref="consent" v-model="accepted" type="checkbox" />
         <span>{{ t('I understand that if I cancel my place, I won’t get a refund.', 'أفهم أنني لن أسترد المبلغ إذا ألغيت مشاركتي.') }}</span>
       </label>
       <div class="actions">
+        <button v-if="!accepted && !reviewing" id="review-terms" class="ev-btn primary" @click="readTerms">
+          {{ t('Review terms','مراجعة الشروط') }} · <bdi>{{ amount }}</bdi><ArrowRight :size="17" class="flip" aria-hidden="true"/>
+        </button>
         <button class="ev-btn primary" id="pay" aria-describedby="condition" :disabled="!accepted" @click="simulate">
           <CreditCard :size="19" aria-hidden="true"/>{{ t('Pay & join for','ادفع وانضم مقابل') }} <bdi>{{ amount }}</bdi>
         </button>
-        <span class="caption" id="condition">{{ accepted ? t('Preview only. No charge.', 'للمعاينة فقط. لن يتم خصم أي مبلغ.') : t('Read and accept the cancellation terms first.', 'اقرأ شروط الإلغاء ووافق عليها أولًا.') }}</span>
+        <span class="caption" id="condition">{{ accepted ? t('Preview only. No charge.', 'للمعاينة فقط. لن يتم خصم أي مبلغ.') : t('Accept the cancellation terms to continue.', 'وافق على شروط الإلغاء للمتابعة.') }}</span>
       </div>
       <button class="text-btn return" @click="emit('navigate','host')"><ArrowLeft :size="17" class="flip" aria-hidden="true"/>{{ t('Back to host view','العودة إلى عرض المنظّم') }}</button>
     </section>
