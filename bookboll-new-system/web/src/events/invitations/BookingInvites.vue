@@ -1,57 +1,61 @@
 <script setup>
 import { computed,ref } from 'vue'
-import { Share2,TicketPlus,Info,Users } from 'lucide-vue-next'
+import { Share2,TicketPlus,Users } from 'lucide-vue-next'
 import { isPreviewEnvironment } from '../../lib/brand.js'
 import { isEmbedded } from '../../lib/embed.js'
-import { canShareBooking,venueTime,venueDay } from '../../lib/bookingOrder.js'
+import { canShareBooking,venueTime } from '../../lib/bookingOrder.js'
+import { customerTheme } from '../../lib/customerSession.js'
 import { t,arabic } from '../account/labels.js'
 import LinkComposer from './LinkComposer.vue'
-defineEmits(['close'])
-const props=defineProps({bookings:Array})
+
+const props=defineProps({ bookings:{type:Array,required:true} })
 const enabled=isPreviewEnvironment(location.hostname) && !isEmbedded()
-const rows=computed(()=>props.bookings.filter(b=>b.period!=='past' && canShareBooking(b)))
 const selected=ref(null)
-function open(row, view) {
-  selected.value={id:row.id,reference:row.bookingRef,view}
+const game=computed(()=>props.bookings[0]?.gameSize>0)
+const groups=computed(()=>{
+  const rows=props.bookings.filter(b=>b.period!=='past' && canShareBooking(b))
+  if(!game.value)return rows.map(first=>({key:first.id,first,units:[first]}))
+  if(rows.length!==props.bookings[0].gameSize || rows.length!==props.bookings.length)return []
+  return [{key:rows.map(r=>r.id).join('-'),first:rows[0],units:rows}]
+})
+function open({units,first,key},view){
+  const anchor=Math.min(...units.map(r=>r.id))
+  const reference=units.length===1?first.bookingRef:t('All times and courts','كل المواعيد والملاعب')
+  selected.value={anchor,reference,view,key}
 }
 </script>
 <template>
-  <section v-if="enabled && rows.length" class="invite-actions">
-    <p><Info :size="17"/>{{t('Share privately so players can add the booking to their accounts and show it at the entrance. Without it, entry may be delayed.','شارك الرابط ليضيف اللاعبون الحجز إلى حساباتهم. قد يواجهون صعوبة في دخول الملعب بدونه.')}}</p>
-    <div v-for="row in rows" :key="row.id" class="invite-unit">
-      <span v-if="bookings.length>1" class="invite-when">
-        <strong>{{venueDay(row.booking_date,arabic)}} <bdi dir="ltr">{{venueTime(row,arabic)}}</bdi></strong>
-        <bdi dir="ltr">{{row.bookingRef}}</bdi>
-      </span>
-      <div class="invite-tools" role="group" :aria-label="row.bookingRef">
-        <button class="action solid" aria-haspopup="dialog" @click="open(row,'free')"><Share2 :size="16"/>{{t('Share free link','مشاركة الرابط المجاني')}}</button>
-        <button class="action secondary-link" aria-haspopup="dialog" @click="open(row,'paid')"><TicketPlus :size="16"/>{{t('Create a pay-to-join link','إنشاء رابط انضمام مدفوع')}}</button>
-        <button class="action roster-action" aria-haspopup="dialog" @click="open(row,'players')"><Users :size="17"/>{{t('View players','عرض اللاعبين')}}</button>
+  <section v-if="enabled && groups.length" class="invite-actions ev-root" :class="{'ev-dark':customerTheme==='dark'}" data-no-translate>
+    <p v-if="game" class="game-note"><Share2 :size="17"/><span><strong>{{t('Invite players','دعوة اللاعبين')}}</strong> {{t('One game includes all times and courts. Share privately so players can show the booking at entry.','تشمل المباراة كل المواعيد والملاعب. شارك الرابط الخاص ليتمكن اللاعبون من عرض الحجز عند الدخول.')}}</span></p>
+    <div v-for="group in groups" :key="group.key" class="invite-unit">
+      <bdi v-if="!game && bookings.length>1" dir="ltr">{{group.first.bookingRef}}</bdi>
+      <div class="invite-tools" role="group" :aria-label="venueTime(group.first,arabic)+' · '+group.first.listingName">
+        <button class="free-link" aria-haspopup="dialog" @click="open(group,'free')"><Share2 :size="16"/>{{t('Share free link','مشاركة الرابط المجاني')}}</button>
+        <button class="secondary-link" aria-haspopup="dialog" @click="open(group,'paid')"><TicketPlus :size="17"/>{{t('Create pay-to-join link','إنشاء رابط انضمام مدفوع')}}</button>
+        <button class="roster-action" aria-haspopup="dialog" @click="open(group,'players')"><Users :size="16"/>{{t('View players','عرض اللاعبين')}}</button>
       </div>
     </div>
-    <LinkComposer v-if="selected && rows.some(b=>b.id===selected.id)" :anchor="selected.id" :reference="selected.reference" :paid="selected.view==='paid'" :players="selected.view==='players'" @close="selected=null"/>
+    <LinkComposer v-if="selected && groups.some(g=>g.key===selected.key)" :anchor="selected.anchor" :reference="selected.reference"
+      :paid="selected.view==='paid'" :players="selected.view==='players'" @close="selected=null"/>
   </section>
 </template>
 <style scoped>
-.invite-actions{container-type:inline-size;grid-column:1/-1;position:relative;padding:14px;border:1px solid var(--ev-border);border-radius:15px;background:color-mix(in srgb,var(--ev-blue) 5%,var(--ev-paper));display:grid;gap:12px;text-align:start;min-width:0}
-.invite-actions p{font-size:.85rem;color:var(--ev-ink);display:flex;align-items:flex-start;line-height:1.5;gap:9px;margin:0}
-.invite-actions p svg{color:var(--ev-blue);flex:none;margin-top:2px}
-.invite-unit{display:flex;flex-wrap:wrap;align-items:center;gap:9px;justify-content:space-between;font-size:.8rem}
-.invite-when{display:grid;gap:3px;color:var(--ev-muted);font-size:.77rem;overflow-wrap:anywhere}
-.invite-when strong{display:flex;flex-wrap:wrap;column-gap:8px;color:var(--ev-ink);font-size:.88rem}
-.invite-when strong bdi{white-space:nowrap}
-.invite-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
-.invite-unit+.invite-unit{border-top:1px solid var(--ev-border);padding-top:12px}
-.invite-unit .action{justify-content:center;min-height:44px}
-.invite-unit .secondary-link{color:var(--ev-blue);background:transparent;border:0}
-.invite-unit .roster-action{color:var(--ev-accent);margin-inline-start:auto}
-@container (min-width:715px){.invite-tools{flex:auto}}
-@container (max-width:714px){
-  .invite-tools{display:grid;width:100%;grid-template-columns:minmax(0,1.16fr) minmax(0,1fr);gap:4px 8px}
-  .invite-tools .action{width:100%;padding-inline:7px}
-  .invite-tools .secondary-link{grid-area:2/1/3/-1}
+.invite-actions .game-note{display:flex;gap:9px;align-items:flex-start;color:var(--ev-secondary);font-size:.82rem;margin:0;line-height:1.5}
+.game-note strong{display:block;color:var(--ev-ink);font-size:.92rem}
+.game-note svg{color:var(--ev-accent);flex:none;margin-top:2px}
+.invite-actions.ev-root{container-type:inline-size;grid-column:1/-1;display:grid;gap:10px;min-width:0;text-align:start;background:transparent;margin-block-start:10px}
+.invite-unit{display:grid;gap:6px;min-width:0}
+.invite-unit>bdi{font-weight:700;color:var(--ev-blue);font-size:.8rem}
+.invite-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.invite-tools button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;padding:8px 12px;border-radius:11px;border:1px solid var(--ev-border);background:var(--ev-paper);color:var(--ev-ink);font-size:.8125rem;line-height:1.3;font-weight:650;cursor:pointer;text-align:center;transition:box-shadow .15s}
+.invite-tools .free-link{background:var(--ev-action);color:var(--ev-on);border-color:transparent}
+.invite-tools .secondary-link{color:var(--ev-blue);background:color-mix(in srgb,var(--ev-blue) 7%,var(--ev-paper));border-color:color-mix(in srgb,var(--ev-blue) 21%,var(--ev-paper))}
+.invite-tools button:hover,.invite-tools button:focus-visible{box-shadow:0 0 0 2px var(--ev-paper),0 0 0 4px var(--ev-blue)}
+.invite-tools svg{flex:none}
+@container(max-width:510px){
+ .invite-tools{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
+ .invite-tools button{width:100%;padding-inline:6px}
+ .secondary-link{grid-column:1/-1;grid-row:2}
 }
-@container (max-width:292px){
-  .invite-tools{grid-template-columns:minmax(0,1fr)}
-}
+@container(max-width:282px){.invite-tools{grid-template-columns:minmax(0,1fr)}}
 </style>

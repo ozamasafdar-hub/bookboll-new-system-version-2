@@ -8,7 +8,7 @@ export const gameUrl = game => (game.game_type === 'tournament' ? '/tournaments/
 
 export function accountBooking(row) {
   const ref = /^CHK-[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(row.checkout_reference) ? row.checkout_reference : ''
-  return { ...mapCustomerBooking(row), listingId: row.listing_id, venueId: row.venue_id,
+  return { ...mapCustomerBooking(row), gameSize:Number(row.game_size)||0, listingId: row.listing_id, venueId: row.venue_id,
     checkoutReference: ref, orderKey: ref || 'single-' + row.id, customerCancellation: !!row.customer_cancellation,
     sessionPricing: row.session_pricing,
     paid: row.paid_amount == null ? null : Number(row.paid_amount), credit: Number(row.booking_credit || 0),
@@ -108,14 +108,14 @@ export function buildAccount(bookings, hosted, joined, now = Date.now(), visits 
   // A guest visit belongs in counts, sorting and search. Never create an
   // owner row for it, which would expose booking actions to a participant.
   visits.forEach(({host,windows,visit_id,admission}, index) => {
-    for (const w of windows) {
-      items.push({
-        visitId:visit_id, admission, key: JSON.stringify(['guest',visit_id||index,w.date,w.start_time]), date:w.date,
-        guest:w, host, rows:[], roles:['joined'], title:w.listing, venue:w.venue,
-        period:period(w.date,w.start_time,w.end_time,w.timezone), sort:w.date+' '+w.start_time,
-        search:[w.listing,w.venue,w.date,host].join(' ').toLowerCase(),
-      })
-    }
+    if(!windows?.length)return
+    const first=windows[0]
+    items.push({
+      visitId:visit_id, admission, key: JSON.stringify(['guest',visit_id||index,first.date,first.start_time]), date:first.date,
+      guest:first, windows, host, rows:[], roles:['joined'], title:first.listing, venue:first.venue,
+      period:windows.some(w=>period(w.date,w.start_time,w.end_time,w.timezone)==='upcoming')?'upcoming':'past',
+      sort:first.date+' '+first.start_time, search:[first.listing,first.venue,first.date,host].join(' ').toLowerCase(),
+    })
   })
   return {items,units,orders,events}
 }

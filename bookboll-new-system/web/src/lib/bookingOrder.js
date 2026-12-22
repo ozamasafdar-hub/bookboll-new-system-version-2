@@ -58,7 +58,7 @@ export async function recoverBookingOrder({
       || !['confirmed', 'changed', 'pending', 'cancelled'].includes(status)) return unknown
 
   const rows = bookings.map(row => ({
-    ...mapCustomerBooking(row),
+    ...mapCustomerBooking(row), gameSize:Number(row.game_size)||0,
     listingId: row.listing_id, venueId: row.venue_id, timezone: row.timezone,
     paid: row.paid_amount == null ? null : Number(row.paid_amount),
     credit: row.booking_credit == null ? null : Number(row.booking_credit),

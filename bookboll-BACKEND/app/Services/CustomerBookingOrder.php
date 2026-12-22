@@ -118,6 +118,7 @@ final class CustomerBookingOrder
             'id', 'booking_id', 'listing_id', 'venue_id', 'date', 'start_time', 'end_time', 'players',
             'total_price', 'payment_method', 'payment_status', 'refunded_at', 'refunded_amount',
         ]) + [
+            'game_size' => $booking->creation_context['game_size'] ?? null,
             'listing' => $booking->listing?->only(['id', 'name']),
             'venue' => $booking->venue?->only(['id', 'name']),
             'timezone' => $booking->financial_context['service_terms']['timezone']

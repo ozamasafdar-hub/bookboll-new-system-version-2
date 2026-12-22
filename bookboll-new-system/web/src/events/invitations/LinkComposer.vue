@@ -1,11 +1,11 @@
 <script setup>
 import { ref, nextTick, onMounted, onBeforeUnmount, watch, computed } from 'vue'
-import { LockKeyhole, Pause, Play, Replace, X, RefreshCw, Users, Globe, ChevronDown, Check, ChevronRight } from 'lucide-vue-next'
+import { TicketCheck, LockKeyhole, Pause, Play, Replace, X, RefreshCw, Users, Globe, ChevronDown, Check, ChevronRight } from 'lucide-vue-next'
 import { apiFetch, CUSTOMER_TOKEN_KEY, getCustomerToken } from '../../lib/api.js'
 import { venueTime,venueDay } from '../../lib/bookingOrder.js'
 import { activeBrand } from '../../lib/brand.js'
 import { customer, customerTheme } from '../../lib/customerSession.js'
-import { arabic,t } from '../account/labels.js'
+import { arabic,t,money } from '../account/labels.js'
 import CheckoutArt from '../checkout/CheckoutArt.vue'
 import OfferTicket from './OfferTicket.vue'
 import ShareActions from './ShareActions.vue'
@@ -66,7 +66,11 @@ async function request(action='free') {
     if(!roster.value) error.value=true
     return
   }
-  if(action==='paid-draft'){saved.value=true;return}
+  if(action==='paid-draft'){
+    link.value={...link.value,...r.data}
+    saved.value=true
+    return
+  }
   confirmReplace.value=false
   link.value=r.data.link
   places.value=link.value.paid_places??''
@@ -79,7 +83,7 @@ async function request(action='free') {
       <div class="inv-frame">
         <header class="inv-hero" :data-art="showingPlayers?'05D':paid?'04B':'04C'">
           <div>
-            <span class="inv-tag"><component :is="paid?Globe:LockKeyhole" :size="14"/>{{showingPlayers?t('Host only','للمستضيف فقط'):paid?t('Draft · Not listed','مسودة · غير منشورة'):t('Private · Free','خاصة · مجانية')}}</span>
+            <span class="inv-tag"><component :is="paid?Globe:LockKeyhole" :size="14"/>{{showingPlayers?t('Host only','للمستضيف فقط'):paid?(link?.test_checkout?t('Test funds only','رصيد تجريبي فقط'):t('Draft · Not listed','مسودة · غير منشورة')):t('Private · Free','خاصة · مجانية')}}</span>
             <h2 id="invite-title" ref="title" tabindex="-1">{{showingPlayers?t('Players','اللاعبون'):paid?t('Open paid places','فتح أماكن مدفوعة'):t('Share free link','مشاركة الرابط المجاني')}}</h2>
             <small v-if="reference"><bdi dir="ltr">{{reference}}</bdi></small>
           </div>
@@ -97,13 +101,16 @@ async function request(action='free') {
             <p v-else-if="!link" role="status">{{t('Checking booking…','جارٍ التحقق من الحجز…')}}</p>
             <template v-else-if="paid">
               <h3><Users :size="18"/><bdi>{{link.windows[0].listing}}</bdi></h3>
-              <p>{{venueDay(link.windows[0].date,arabic)}} · <bdi dir="ltr">{{venueTime(link.windows[0],arabic)}}</bdi></p>
+              <p>{{venueDay(link.windows[0].date,arabic)}} · {{t('All times included','جميع المواعيد مشمولة')}}</p>
+              <div class="game-hours"><bdi v-for="(w,i) in link.windows" :key="i" dir="ltr">{{venueTime(w,arabic)}}{{w.units>1?' × '+w.units:''}}</bdi></div>
               <label class="inv-field">{{t('How many paid places do you want to open?','كم مكاناً مدفوعاً تريد إتاحته؟')}}
                 <input type="number" min="1" step="1" inputmode="numeric" placeholder="8" :disabled="busy" v-model="places" @input="saved=false"/>
                 <small>{{t('Free guests don’t use paid places.','الضيوف المجانيون لا يشغلون الأماكن المدفوعة.')}}</small>
               </label>
-              <p class="inv-note"><Globe :size="18"/>{{t('Publishing will list this booking as a public event on Bookboll. Only draft setup is available now. No payments are collected.','سيؤدي النشر إلى إدراج حجزك كفعالية عامة على بوكبول. المتاح الآن حفظ مسودة فقط دون تحصيل أي مبالغ.')}}</p>
-              <button class="iv-btn solid" :disabled="busy || !valid || saved" @click="request('paid-draft')"><Check :size="17"/>{{saved?t('Draft saved','تم حفظ المسودة'):t('Save draft','حفظ المسودة')}}</button>
+              <p v-if="link.test_checkout" class="inv-note"><TicketCheck :size="18"/>{{money(link.test_checkout.price_minor/100,link.test_checkout.currency)}} · {{t('One place per person for the whole time. Only preview test players can pay.','مكان واحد لكل لاعب طوال الموعد. الدفع متاح للاعبين التجريبيين فقط.')}}</p>
+              <p v-else class="inv-note"><Globe :size="18"/>{{t('Publishing will list this booking as a public event on Bookboll. Only draft setup is available now. No payments are collected.','سيؤدي النشر إلى إدراج حجزك كفعالية عامة على بوكبول. المتاح الآن حفظ مسودة فقط دون تحصيل أي مبالغ.')}}</p>
+              <ShareActions v-if="link.test_checkout?.offer && Number(places)===link.paid_places" :link="link" trial/>
+              <button v-else class="iv-btn solid" :disabled="busy || !valid || saved" @click="request('paid-draft')"><Check :size="17"/>{{link.test_checkout?t('Create test payment link','إنشاء رابط دفع تجريبي'):saved?t('Draft saved','تم حفظ المسودة'):t('Save draft','حفظ المسودة')}}</button>
             </template>
             <template v-else>
               <OfferTicket :link="link"/>
@@ -147,4 +154,7 @@ async function request(action='free') {
   .roster-dialog .team-art{display:none}
   .roster-dialog .inv-close{margin-inline-start:auto}
 }
+</style>
+<style scoped>
+.game-hours{display:flex;flex-wrap:wrap;gap:6px}.game-hours bdi{color:var(--ev-blue);background:var(--ev-cloud);border-radius:8px;border:1px solid var(--ev-border);padding:6px 9px;font-size:.825rem;font-weight:600}
 </style>

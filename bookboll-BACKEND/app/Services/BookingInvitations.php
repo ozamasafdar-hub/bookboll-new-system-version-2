@@ -28,22 +28,15 @@ final class BookingInvitations
     public function free(array $data): array
     {
         $owner = $this->owner();
-        $id = (int) $data['booking_id'];
 
-        return DB::transaction(function () use ($owner, $id, $data) {
+        return DB::transaction(function () use ($owner, $data) {
             User::where('status', User::ACTIVE)->lockForUpdate()->findOrFail($owner, ['id']);
-            $link = BookingInvitation::where('anchor_booking_id', $id)->lockForUpdate()->first();
-            $units = $this->schedule->booking($owner, $id, $data['brand_owner'] ?? null);
-            $unit = $units[$id];
-            abort_if($unit['reason'], 409, 'This booking is not available for invitations.');
-            if ($link) {
-                abort_unless($link->owner_id === $owner && $this->schedule->current($link, $units),
-                    409, 'The booking has changed.');
-            } else {
+            [$units, $link] = $this->schedule->selection($owner, $data);
+            if (! $link) {
                 $link = new BookingInvitation;
                 $link->owner_id = $owner;
-                $link->anchor_booking_id = $id;
-                $link->schedule = [\Illuminate\Support\Arr::except($unit, ['reason'])];
+                $link->anchor_booking_id = min(array_keys($units));
+                $link->schedule = array_map(fn ($unit) => \Illuminate\Support\Arr::except($unit, ['reason']), array_values($units));
                 $link->policy_version = \App\Support\BookingEventPolicy::VERSION;
                 $link->version = 1;
                 $link->claimed = 0;
@@ -58,7 +51,12 @@ final class BookingInvitations
                 $link->save();
             }
 
-            return $this->schedule->owner($link, $units);
+            $details = $this->schedule->owner($link, $units);
+            if ($trial = app(InvitationRehearsals::class)->testOffer($link)) {
+                $details['test_checkout'] = $trial;
+            }
+
+            return $details;
         }, 3);
     }
 
@@ -136,14 +134,10 @@ final class BookingInvitations
     public function roster(array $data): array
     {
         $owner = $this->owner();
-        $id = (int) $data['booking_id'];
 
-        return DB::transaction(function () use ($owner, $id, $data) {
-            $link = BookingInvitation::where('anchor_booking_id', $id)->lockForUpdate()->first();
+        return DB::transaction(function () use ($owner, $data) {
             // Existing participants remain visible at the venue after new invitations close.
-            $units = $this->schedule->booking($owner, $id, $data['brand_owner'] ?? null, existingGuest: true);
-            abort_if($units[$id]['reason'] || ($link && ($link->owner_id !== $owner
-                || ! $this->schedule->current($link, $units))), 409, 'This booking has changed.');
+            [$units, $link] = $this->schedule->selection($owner, $data, existingGuest: true);
 
             $players = [];
             $counts = ['free' => 0, 'paid' => 0, 'total' => 0];

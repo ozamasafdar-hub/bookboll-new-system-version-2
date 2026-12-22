@@ -25,6 +25,16 @@ test('the owner sees a single booking and read-only admission details',()=>{
   assert.equal(findPlayers(roster.players,'paid','علي').length,0)
 })
 
+test('one roster covers parallel courts and every time in the same game',()=>{
+  const first={...slot,start_time:'16:00',end_time:'19:00',units:1}
+  const second={...first,start_time:'17:00',units:2}
+  const last={...first,start_time:'18:00'}
+  const roster=ownerRoster({players,counts,windows:[first,second,last]})
+  assert.deepEqual(roster.times.map(w=>w.units),[1,2,1])
+  assert.equal(roster.players.length,4)
+  assert.equal(ownerRoster({players,counts,windows:[first,{...second,date:'2028-01-01'}]}),null)
+})
+
 test('loading a valid empty roster is distinct from a malformed or incomplete response',()=>{
   const empty={players:[],counts:{total:0,free:0,paid:0},windows:[slot]}
   assert.deepEqual(ownerRoster(empty).players,[])

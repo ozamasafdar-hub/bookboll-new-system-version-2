@@ -8,6 +8,7 @@ import { groupBookingTimes, venueDay, venueTime } from '../../lib/bookingOrder.j
 import { filterActivities, gameUrl, eventClosed, hasPass } from './activities.js'
 import { arabic, t, local, label, sum, paymentLabel, statusTone } from './labels.js'
 import BookingInvites from '../invitations/BookingInvites.vue'
+import BookingTimeGroup from './BookingTimeGroup.vue'
 import CheckoutArt from '../checkout/CheckoutArt.vue'
 
 const props=defineProps({account:Object,refunds:Array,title:String,scopedSite:Boolean})
@@ -120,7 +121,7 @@ function go(item){
         </div>
         <h2><bdi>{{item.title}}</bdi></h2>
         <p><MapPin :size="15"/><bdi>{{item.venue}}</bdi></p>
-        <p class="fixture-times"><Clock3 :size="15"/>{{venueDay(item.date,arabic)}} <bdi dir="ltr">{{venueTime(item.guest,arabic)}}</bdi></p>
+        <p class="fixture-times"><Clock3 :size="15"/>{{venueDay(item.date,arabic)}} <bdi v-for="(w,i) in item.windows" :key="i" dir="ltr">{{venueTime(w,arabic)}}{{w.units>1?' × '+w.units:''}}</bdi></p>
         <p v-if="item.host"><Users :size="15"/>{{t('Hosted by','المستضيف')}} <bdi>{{item.host}}</bdi></p>
       </div>
       <div v-else class="fixture-info">
@@ -130,12 +131,8 @@ function go(item){
         </div>
         <h2><button class="visit-link" :data-focus="item.key" @click="go(item)"><bdi>{{item.title || t('Event','فعالية')}}</bdi></button></h2>
         <p v-if="item.venue"><MapPin :size="15"/><bdi>{{item.venue}}</bdi></p>
-        <p class="fixture-times"><Clock3 :size="15"/><span>{{venueDay(item.date,arabic) || t('Date to be confirmed','سيتم تحديد التاريخ')}}</span>
-          <template v-if="item.rows.length">
-            <bdi v-for="slot in item.slots.slice(0,2)" :key="slot.key" dir="ltr">{{venueTime(slot.first,arabic)}}{{slot.units.length>1?' × '+slot.units.length:''}}</bdi>
-            <span v-if="item.slots.length>2">+{{item.slots.length-2}}</span>
-          </template>
-          <bdi v-else-if="item.event.game.start_time" dir="ltr">{{venueTime(item.event.game,arabic)}}</bdi>
+        <p v-if="!item.rows.length" class="fixture-times"><Clock3 :size="15"/><span>{{venueDay(item.date,arabic) || t('Date to be confirmed','سيتم تحديد التاريخ')}}</span>
+          <bdi v-if="item.event?.game.start_time" dir="ltr">{{venueTime(item.event.game,arabic)}}</bdi>
         </p>
       </div>
       <div v-if="item.guest && item.visitId" class="fixture-end">
@@ -150,7 +147,10 @@ function go(item){
         <button v-if="item.event && item.period==='upcoming' && hasPass(item.event)" class="action solid" :data-focus="'pass'+item.key" @click="emit('open',{pass:item.event.game.id})"><TicketCheck :size="17"/>{{t('Show pass','عرض البطاقة')}}</button>
         <button v-else-if="!item.event?.host || eventClosed(item.event.game)" class="action soft" :data-focus="'view'+item.key" @click="go(item)">{{item.event?t('View activity','عرض النشاط'):account.orders.get(item.rows[0].orderKey).length>1?t('View order','عرض الطلب'):t('View booking','عرض الحجز')}}<ChevronRight class="flip" :size="16"/></button>
       </div>
-      <BookingInvites v-if="item.period==='upcoming' && item.rows.length" :bookings="item.rows"/>
+      <div v-if="item.slots.length" class="activity-times">
+        <BookingTimeGroup v-for="slot in item.slots" :key="slot.key" :slot="slot" :compact="!item.event" @open="emit('open',$event)"/>
+        <BookingInvites v-if="item.rows[0]?.gameSize && item.period==='upcoming'" :bookings="item.rows"/>
+      </div>
     </article>
     <div class="pager" v-if="result.pages>1">
       <button class="action" :disabled="result.current===1" @click="page(result.current-1)" :aria-label="t('Previous page','السابق')"><ChevronLeft class="flip" :size="18"/></button>
@@ -159,3 +159,8 @@ function go(item){
     </div>
   </div>
 </template>
+<style scoped>
+/* Keep the references and invitations above the card-wide order link. */
+.activity-times{grid-column:1/-1;min-width:0;position:relative;z-index:1}
+.activity-times .time-group:last-child{padding-bottom:0}
+</style>

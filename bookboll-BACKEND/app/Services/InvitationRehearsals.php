@@ -32,12 +32,21 @@ final class InvitationRehearsals
         return hash_hmac('sha256', 'qa-seat:'.$link->id.':'.$link->created_at->timestamp, config('app.key'));
     }
 
+    public function testOffer(BookingInvitation $link): ?array
+    {
+        foreach ($link->schedule as $slot) {
+            if ($slot['currency'] !== self::CURRENCY || ! preg_match('/^QA Invitation Courts [a-f0-9]{8}$/D', $slot['listing']['name'])) {
+                return null;
+            }
+        }
+
+        return ['offer' => $link->paid_places > 0 ? $link->id.'.'.$this->credential($link) : null,
+            'price_minor' => self::PRICE, 'currency' => self::CURRENCY];
+    }
+
     private function check(BookingInvitation $link): void
     {
-        $slot = $link->schedule[0];
-        abort_unless(count($link->schedule) === 1 && $link->paid_places > 0
-            && $slot['currency'] === self::CURRENCY
-            && preg_match('/^QA Invitation Courts [a-f0-9]{8}$/D', $slot['listing']['name'])
+        abort_unless($this->testOffer($link) && $link->paid_places > 0
             && $this->schedule->current($link, $this->schedule->forLink($link, null, true)), 404);
     }
 

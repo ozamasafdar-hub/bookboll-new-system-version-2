@@ -50,7 +50,7 @@ const unavailable=computed(()=>[401,403,404,409].includes(props.error))
         <span><MapPin :size="15"/><bdi>{{slot.venue}}</bdi></span>
         <p>
           <span><CalendarDays :size="15"/>{{venueDay(slot.date,arabic)}}</span>
-          <span><Clock3 :size="15"/><bdi dir="ltr">{{venueTime(slot,arabic)}}</bdi></span>
+          <span v-for="(w,i) in roster.times" :key="i"><Clock3 :size="15"/><bdi dir="ltr">{{venueTime(w,arabic)}}{{w.units>1?' × '+w.units:''}}</bdi></span>
           <bdi>{{slot.timezone}}</bdi>
         </p>
       </section>

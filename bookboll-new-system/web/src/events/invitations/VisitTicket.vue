@@ -26,12 +26,12 @@ const directions=computed(()=>{
       <GuestScene :scene="scene"/>
     </header>
     <div v-if="visit?.windows?.length" class="player-schedule">
-      <section v-for="w in visit.windows" :key="w.date+w.start_time" class="player-window">
-        <div class="player-day"><CalendarDays :size="18"/>{{venueDay(w.date,arabic)}}</div>
-        <strong><Clock3 :size="19"/><bdi dir="ltr">{{venueTime(w,arabic)}}</bdi></strong>
-        <small><bdi>{{w.timezone}}</bdi></small>
-        <h2><MapPin :size="19"/><bdi>{{w.venue}}</bdi></h2>
-        <p><bdi>{{w.listing}}</bdi></p>
+      <section v-for="(w,i) in visit.windows" :key="i" class="player-window">
+        <div v-if="i===0" class="player-day"><CalendarDays :size="18"/>{{venueDay(w.date,arabic)}}</div>
+        <strong><Clock3 :size="19"/><bdi dir="ltr">{{venueTime(w,arabic)}}{{w.units>1?' × '+w.units:''}}</bdi></strong>
+        <small v-if="i===visit.windows.length-1"><bdi>{{w.timezone}}</bdi></small>
+        <h2 v-if="i===visit.windows.length-1"><MapPin :size="19"/><bdi>{{w.venue}}</bdi></h2>
+        <p v-if="i===visit.windows.length-1"><bdi>{{w.listing}}</bdi></p>
       </section>
       <div v-if="visit.host" class="player-host"><Users :size="17"/><span>{{t('Hosted by','المستضيف')}} <bdi>{{visit.host}}</bdi></span></div>
       <a v-if="directions" :href="directions" class="player-action soft" target="_blank" rel="noopener noreferrer"><Navigation :size="17"/>{{visit.directions_url?t('Get directions','الاتجاهات'):t('Find venue on map','البحث عن الملعب على الخريطة')}}</a>

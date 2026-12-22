@@ -104,7 +104,29 @@ it('books several slots on one date in a single call', function () {
         ->toContain('20:00', '21:00');
 });
 
-it('treats a repeated time on another date as just more slots, not a recurrence', function () {
+it('requires one local day for a customer checkout before reserving any court', function (string $surface) {
+    config(['preview.workspace' => true, 'preview.enabled' => true]);
+    $this->withoutMiddleware([App\Http\Middleware\RequirePaymentRelease::class, App\Http\Middleware\RequirePolicyAgreement::class]);
+    $slot = ['date' => $this->date, 'start_time' => '20:00', 'end_time' => '21:00', 'quantity' => 1];
+    $base = [
+        'venue_id' => $this->venue->id, 'listing_id' => $this->listing->id,
+        'payment_method' => 'cash_on_arrival', 'surface' => $surface,
+    ];
+    $nextWeek = \Carbon\Carbon::parse($this->date)->addWeek()->toDateString();
+    $this->actingAs($this->customer, 'sanctum');
+    foreach ([
+        ['slots' => [$slot, array_replace($slot, ['date' => $nextWeek])]],
+        ['blocks' => [array_replace($slot, ['start_time' => '23:00', 'end_time' => '01:00'])]],
+    ] as $times) {
+        $this->postJson('/api/customer/bookings/create', $base + $times)
+            ->assertUnprocessable()->assertSee('Choose times on one date');
+    }
+    expect(Booking::count())->toBe(0);
+})->with(['marketplace', 'site']);
+
+it('allows staff to reserve the same time on another date', function () {
+    config(['preview.workspace' => true, 'preview.enabled' => true]);
+    $this->withoutMiddleware([App\Http\Middleware\RequirePaymentRelease::class, App\Http\Middleware\RequirePolicyAgreement::class]);
     $second = \Carbon\Carbon::parse($this->date)->addWeek()->toDateString();
 
     // The listing is only open on the weekday courtPool built, so a week later is

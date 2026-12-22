@@ -18,6 +18,18 @@ test('groups only an explicit order, venue, listing and day and retains cancella
   assert.deepEqual(filterActivities(data.items,{q:'BKN_2'}).visible[0].rows.map(r=>r.id),[1,2])
 })
 
+test('all checkout windows belong to one guest visit until the final time ends',()=>{
+  const windows=[{start_time:'10:00',end_time:'11:00',units:1},{start_time:'13:00',end_time:'15:00',units:2}]
+    .map(w=>({...w,date:day,timezone,listing:'Court',venue:'Club'}))
+  const visit={windows,visit_id:7,admission:'paid',host:'Salma'}
+  const feed=hour=>buildAccount([],[],[],Date.parse(day+'T'+hour+':00:00+03:00'),[visit])
+  const result=filterActivities(feed(12).items,{role:'joined'})
+  assert.equal(result.counts.upcoming,1)
+  assert.deepEqual(result.visible[0].windows,windows)
+  assert.equal(feed(16).items[0].period,'past')
+  assert.equal(feed(12).orders.size,0)
+})
+
 test('a playing host has one activity with all actions and the latest attempt',()=>{
   const requests=[{id:'new',status:'accepted',game},{id:'old',status:'cancelled',game}]
   const data=buildAccount([unit(1),unit(2)],[game],requests,now)

@@ -9,10 +9,16 @@ use Illuminate\Support\Str;
 final class CheckoutReference
 {
     /** Called inside the customer-checkout transaction for its newly made slots. */
-    public static function stamp($bookings): string
+    public static function stamp($bookings, bool $oneGame = false): string
     {
         $reference = 'CHK-'.strtoupper((string) Str::ulid());
-        Booking::whereIn('id', collect($bookings)->pluck('id'))->whereNull('checkout_reference')->update(['checkout_reference'=>$reference]);
+        $values = ['checkout_reference' => $reference];
+        if ($oneGame) {
+            // Snapshot the full group. A deleted, transferred or split order must
+            // never silently sell access to only its remaining reservations.
+            $values['creation_context->game_size'] = count($bookings);
+        }
+        Booking::whereIn('id', collect($bookings)->pluck('id'))->whereNull('checkout_reference')->update($values);
         return $reference;
     }
 

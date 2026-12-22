@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\{Booking, BookingInvitation};
+use App\Support\CheckoutReference;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Arr;
 
@@ -10,18 +11,46 @@ final class BookingInvitationSchedule
 {
     public function __construct(private readonly BookingEventSchedules $schedules) {}
 
-    public function booking(int $owner, int $id, mixed $brandOwner, bool $existingGuest = false): array
+    /** Ownership and checkout membership come from the reservation snapshots.
+     * Old purchases retain their original per-booking links. */
+    public function selection(int $owner, array $data, bool $existingGuest = false): array
     {
-        $rows = CustomerBookingOrder::owned($owner, $brandOwner)->whereKey($id)->lockForUpdate()->get();
-        abort_if($rows->isEmpty(), 404);
+        $id = (int) $data['booking_id'];
+        $owned = CustomerBookingOrder::owned($owner, $data['brand_owner'] ?? null);
+        $booking = (clone $owned)->findOrFail($id, ['id', 'creation_context']);
+        $size = (int) ($booking->creation_context['game_size'] ?? 0);
+        if ($size) {
+            [$reference, $rows] = CheckoutReference::resolve($owned, $id, true);
+            abort_unless($reference && count($rows) === $size && $rows->every(
+                fn ($row) => (int) ($row->creation_context['game_size'] ?? 0) === $size
+            ), 409, 'The booking has changed.');
+        } else {
+            $rows = $owned->whereKey($id)->lockForUpdate()->get();
+            abort_if($rows->isEmpty(), 404);
+        }
+        $units = $this->units($rows, true, $existingGuest);
+        $first = reset($units);
+        foreach ($units as $unit) {
+            abort_if($unit['reason'] || $unit['date'] !== $first['date'] || $unit['timezone'] !== $first['timezone']
+                || $unit['venue']['id'] !== $first['venue']['id'] || $unit['currency'] !== $first['currency'],
+                409, 'All bookings in this game must be available on the same day.');
+        }
+        // Use a stable anchor regardless of which reference the owner opened.
+        $anchor = min(array_keys($units));
+        $link = BookingInvitation::where('anchor_booking_id', $anchor)->lockForUpdate()->first();
+        if ($link) {
+            abort_unless($link->owner_id === $owner && $link->bookingIds() === array_keys($units)
+                && $this->current($link, $units), 409, 'The booking has changed.');
+        }
 
-        return $this->units($rows, true, $existingGuest);
+        return [$units, $link];
     }
 
     /** Load a participant's visits together, rechecking each link's original booker. */
     public function joinedUnits(Collection $links): array
     {
-        $owners = $links->pluck('owner_id', 'anchor_booking_id');
+        $owners = $links->flatMap(fn ($link) => array_map(fn ($id) => [$id, $link->owner_id], $link->bookingIds()))
+            ->mapWithKeys(fn ($pair) => [$pair[0] => $pair[1]]);
         $bookings = Booking::whereKey($owners->keys()->all())->get()
             ->filter(fn ($booking) => $owners[$booking->id] === (int) $booking->user_id);
 
@@ -59,6 +88,7 @@ final class BookingInvitationSchedule
             $slot = $this->slot($row, $existingGuest);
             $reason = is_string($slot) ? $slot : null;
             $units[$row->id] = [
+                ...(!empty($row->creation_context['game_size']) ? ['checkout' => $row->checkout_reference, 'game_size' => $row->creation_context['game_size']] : []),
                 'id' => $row->id,
                 'booking_id' => $row->booking_id,
                 'date' => $row->date,
@@ -101,7 +131,8 @@ final class BookingInvitationSchedule
 
     public function current(BookingInvitation $link, array $units): bool
     {
-        if ($link->bookingIds() !== [$link->anchor_booking_id]) {
+        if (! $link->schedule || min($link->bookingIds()) !== $link->anchor_booking_id
+            || count($link->schedule) !== (int) ($link->schedule[0]['game_size'] ?? 1)) {
             return false;
         }
         foreach ($link->schedule as $original) {

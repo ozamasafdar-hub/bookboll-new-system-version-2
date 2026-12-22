@@ -39,7 +39,7 @@ final class BookingInvitationController extends Controller
     {
         $data = $this->validated($request, self::ORDER + ['paid_places' => 'required|integer|min:1|max:2147483647']);
 
-        return $this->response(['paid_places' => $this->invitations->free($data)['paid_places']]);
+        return $this->response(\Illuminate\Support\Arr::only($this->invitations->free($data), ['paid_places', 'test_checkout']));
     }
 
     public function join(Request $request): JsonResponse

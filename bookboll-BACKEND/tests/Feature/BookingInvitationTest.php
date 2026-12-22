@@ -459,3 +459,34 @@ it('charges only isolated test funds, protects paid places and admits exactly on
     expect(DB::table('invitation_test_receipts')->count())->toBe(0)
         ->and(DB::table('invitation_test_funds')->count())->toBe(0);
 });
+
+it('uses one immutable, same-day game for all the courts in a new checkout', function(){
+    DB::table('bookings')->whereIn('id',[1,2,3])->update(['creation_context'=>json_encode(['game_size'=>3])]);
+    DB::table('bookings')->whereIn('id',[4,5,6])->update(['checkout_reference'=>null]);
+    $link=privateBooking(3);
+    expect($link['booking_ids'])->toBe([1,2,3])->and(array_column($link['windows'],'units'))->toBe([2,1])
+        ->and(privateBooking(2)['token'])->toBe($link['token']);
+    $this->postJson(INVITATIONS.'/free',['booking_id'=>1,'booking_ids'=>[1,2]])->assertUnprocessable();
+    $this->postJson(INVITATIONS.'/paid-draft',['booking_id'=>2,'paid_places'=>20])->assertOk();
+    expect(privateBooking(1)['paid_places'])->toBe(20);
+    $this->actingAs(User::find(11),'sanctum');
+    $this->postJson(INVITATIONS.'/join',['token'=>$link['token']])->assertOk();
+    $this->postJson(INVITATIONS.'/join',['token'=>$link['token']])->assertOk();
+    $this->getJson(INVITATIONS.'/joined')->assertJsonCount(1,'data.visits')->assertJsonCount(2,'data.visits.0.windows');
+    $this->actingAs(User::find(10),'sanctum');
+    $this->postJson(INVITATIONS.'/roster',['booking_id'=>2])->assertOk()->assertJsonPath('data.counts.total',1);
+    DB::table('bookings')->where('id',3)->update(['date'=>'2027-01-09']);
+    $this->postJson(INVITATIONS.'/free',['booking_id'=>1])->assertConflict();
+    $this->actingAs(User::find(11),'sanctum');
+    $this->postJson(INVITATIONS.'/join',['token'=>$link['token']])->assertNotFound();
+    $this->getJson(INVITATIONS.'/joined')->assertJsonCount(0,'data.visits');
+});
+
+it('refuses partial or mixed-date games before creating invitations',function(){
+    DB::table('bookings')->update(['creation_context'=>json_encode(['game_size'=>6])]);
+    $this->postJson(INVITATIONS.'/free',['booking_id'=>1])->assertConflict();
+    DB::table('bookings')->where('id',6)->update(['user_id'=>11]);
+    $this->postJson(INVITATIONS.'/free',['booking_id'=>1])->assertConflict();
+    $this->postJson(INVITATIONS.'/free',['booking_id'=>6])->assertNotFound();
+    expect(DB::table('booking_invitations')->count())->toBe(0);
+});

@@ -5,6 +5,7 @@ import { Files, MapPin, Clock3, CalendarCheck, Share2, Link2, CreditCard, Receip
 import { useBookingRewards } from '../../customer/providerRewards.js'
 import ServiceTerms from '../../customer/components/ServiceTerms.vue'
 import CheckoutArt from '../checkout/CheckoutArt.vue'
+import BookingTimeGroup from './BookingTimeGroup.vue'
 import BookingInvites from '../invitations/BookingInvites.vue'
 import InvitationEntry from '../invitations/InvitationEntry.vue'
 import { isPreviewEnvironment } from '../../lib/brand.js'
@@ -68,15 +69,8 @@ onMounted(()=>{if(props.balance) requestAnimationFrame(()=>{payment.value?.focus
       <template v-else>
         <details v-for="[date,units] in days" :key="date" open class="panel day-group">
           <summary><CalendarCheck :size="19"/>{{venueDay(date,arabic)}} <span class="tag blue">{{units.length}}</span><ChevronDown class="fold" :size="17"/></summary>
-          <div v-for="slot in groupBookingTimes(units)" :key="slot.key" class="slot-line">
-            <bdi>{{slot.first.listingName}}</bdi>
-            <p><MapPin :size="15"/>{{slot.first.locationName}}</p>
-            <p><Clock3 :size="15"/><bdi dir="ltr">{{venueTime(slot.first,arabic)}}{{slot.units.length>1?' × '+slot.units.length:''}}</bdi></p>
-            <button v-for="r in slot.units" :key="r.id" class="visit-row" :data-focus="'booking'+r.id" @click="emit('open',{booking:r.id})">
-              <span><bdi dir="ltr">{{r.bookingRef}}</bdi><small :class="statusTone(r.booking_status)">{{label(r.booking_status)}}</small></span>
-              <bdi dir="ltr">{{money(r.total,r.currency)}}</bdi><ChevronRight class="flip" :size="17"/>
-            </button>
-          </div>
+          <BookingTimeGroup v-for="slot in groupBookingTimes(units)" :key="slot.key" :slot="slot" @open="emit('open',$event)"/>
+          <BookingInvites v-if="units[0]?.gameSize" :bookings="units"/>
           <div class="price"><span>{{t('Day total','إجمالي اليوم')}}</span><bdi dir="ltr">{{sum(units,'total')}}</bdi></div>
         </details>
       </template>
@@ -114,8 +108,8 @@ onMounted(()=>{if(props.balance) requestAnimationFrame(()=>{payment.value?.focus
         <p v-if="!docs.length">{{t('No receipt has been issued yet.','لم يصدر إيصال بعد.')}}</p>
         <router-link class="action" :to="local('/my-documents')"><Files :size="17"/>{{t('My documents','مستنداتي')}}</router-link>
       </section>
-      <BookingInvites v-if="invitations" :bookings="showRows"/>
-      <section v-else class="panel">
+      <BookingInvites v-if="invitations && b" :bookings="b.gameSize ? rows : showRows"/>
+      <section v-if="!invitations" class="panel">
         <h2><Share2 :size="18"/>{{t('Share the schedule','مشاركة المواعيد')}}</h2>
         <button class="action solid" aria-haspopup="dialog" @click="share=true" :disabled="!eligible.some(canShareBooking)">
           <Share2 :size="17"/>{{t('Share times','مشاركة المواعيد')}}

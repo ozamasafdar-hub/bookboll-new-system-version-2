@@ -17,6 +17,7 @@ import { useBookingRewards } from '../../customer/providerRewards.js'
 import { appPromptContext } from '../../lib/mobileApps.js'
 import AppDownloadCard from '../../components/AppDownloadCard.vue'
 import CheckoutArt from './CheckoutArt.vue'
+import BookingInvites from '../invitations/BookingInvites.vue'
 import InvitationEntry from '../invitations/InvitationEntry.vue'
 
 const props = defineProps({
@@ -156,9 +157,9 @@ function money(amount, currency) {
           <h1>{{ status.title }}</h1>
           <p>{{ status.note }}</p>
         </div>
-        <p v-if="shareable && eventInvites">{{arabic?'شارك رابط كل حجز من حجوزاتي لتسهيل دخول اللاعبين إلى الملعب.':'Share each private link from My bookings so players can show their booking at the venue.'}}</p>
+        <p v-if="shareable && eventInvites">{{arabic?'يمكن للاعبين الانضمام أدناه وعرض الحجز عند الدخول.':'Players can join below and show this booking at the venue.'}}</p>
         <div class="actions">
-          <button v-if="shareable && (!eventInvites || rows.length===1)" type="button" class="action primary" aria-haspopup="dialog" @click="choosing = true">
+          <button v-if="shareable && !eventInvites" type="button" class="action primary" aria-haspopup="dialog" @click="choosing = true">
             <Share2 :size="17" />{{ eventInvites ? t('Share free link','مشاركة الرابط المجاني') : t('Share link', 'مشاركة الرابط') }}
           </button>
           <button v-else-if="order.status === 'signin'" type="button" class="action primary" @click="ensureSignedIn()">
@@ -190,7 +191,7 @@ function money(amount, currency) {
           </div>
           <h3 data-no-translate>{{ first.listingName }}</h3>
           <p class="venue"><MapPin :size="15" /><bdi data-no-translate>{{ first.locationName }}</bdi><bdi v-if="first.timezone" data-no-translate>{{ first.timezone }}</bdi></p>
-          <details :open="units.length <= 2">
+          <details :open="!eventInvites && units.length <= 2">
             <summary><ListChecks :size="15" />{{ t('Booking references', 'أرقام الحجوزات') }} ({{ units.length }})</summary>
             <div v-for="row in units" :key="row.id" class="unit">
               <strong data-no-translate dir="ltr">{{ row.bookingRef }}</strong>
@@ -205,7 +206,9 @@ function money(amount, currency) {
               </router-link>
             </div>
           </details>
+          <BookingInvites v-if="eventInvites && shareable && !first.gameSize" :bookings="units"/>
         </article>
+        <div v-if="eventInvites && shareable && rows[0].gameSize" class="game-share"><BookingInvites :bookings="rows"/></div>
       </section>
       <aside>
         <section v-if="ready || awaitingVenue" class="panel">
@@ -275,6 +278,7 @@ aside { display: grid; gap: 16px; }
 .receipt h2 { font-size: 17px; font-weight: 700; gap: 10px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
 .icon { width: 36px; height: 36px; border-radius: 11px; justify-content: center; background: var(--brand-tint); color: var(--brand-ink); }
 .entry p, .window { padding: 18px 20px; }
+.game-share {padding:6px 20px 18px;border-top:1px dashed var(--border-strong)}
 .window + .window { border-top: 1px dashed var(--border-strong); }
 .when { color: var(--brand-ink); font-size: 13px; font-weight: 700; gap: 6px 10px; }
 .receipt h3 { margin-block: 6px 3px; font-size: 16px; line-height: 1.4; }

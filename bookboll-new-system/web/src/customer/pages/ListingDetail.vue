@@ -1,4 +1,5 @@
 <script setup>
+import { t, arabic } from '../../events/account/labels.js'
 import RewardHint from '../components/RewardHint.vue'
 import BookingPolicyNotice from '../components/BookingPolicyNotice.vue'
 import { toMinor, toMajor, percentOf } from '../../lib/money.js'
@@ -109,6 +110,43 @@ const loadingSlots = ref(false)
 // Special-day / weekly-schedule info for the shown date — drives the
 // "Closed — <name>" and "Special hours" notices above the slot grid.
 const daySched = ref(null)
+const oneGame = typeof location !== 'undefined' && isPreviewEnvironment(location.hostname)
+const changeDayDialog = ref(null)
+const proposedDay = ref('')
+function dayName(value) {
+  return new Date(value + 'T00:00:00').toLocaleDateString(arabic.value ? 'ar' : 'en-GB', { weekday:'short', month:'short', day:'numeric' })
+}
+function sameDaySlot(slot) {
+  const end = String(slot.end_time).slice(0,5)
+  return end === '00:00' || end > String(slot.start_time).slice(0,5)
+}
+function chooseDay(next) {
+  if (!next || next === date.value || selectionPending.value || saving.value || suppressDateWatch) return
+  if (oneGame && !selectMode.value && selected.value.length) {
+    proposedDay.value = next
+    changeDayDialog.value.showModal()
+    return
+  }
+  date.value = next
+}
+async function changeDay() {
+  if (selectionPending.value || saving.value) return
+  const generation = listingLoad, next = proposedDay.value
+  selectionPending.value = true
+  try {
+    await dropHolds()
+    if (generation !== listingLoad) return
+    clearCheckoutSession()
+    selectedByDate.value = {}
+    removePromo()
+    err.value = ''
+    date.value = next
+    changeDayDialog.value?.close()
+  } finally {
+    if (generation === listingLoad) selectionPending.value = false
+  }
+}
+
 const selectedByDate = ref({})     // { 'YYYY-MM-DD': [{start_time,end_time,price,slot_count}] }
 const players = ref(1)
 const addonQty = ref({})
@@ -290,7 +328,7 @@ function isDisc(s) { return !!slotPriceMap.value[s.start_time]?.disc }
 // what's taken and pick an adjacent time).
 const visibleSlots = computed(() => {
   const selectedLines = new Map(dayQuote.value.blocks.flatMap(block => block.lines).map(line => [line.start, line]))
-  return slots.value.filter(s => !s.past).map(s => {
+  return slots.value.filter(s => !s.past && (!oneGame || sameDaySlot(s))).map(s => {
     const line = selectedLines.get(s.start_time)
     const count = line?.count || 0
     const available = availableForTime(s)
@@ -584,11 +622,17 @@ async function load() {
     return router.replace({ path: '/payment/cancel', query: { checkout_session: sess.paymentSessionId } })
   }
   const resumed = sameListing && (active || sess.recheck)
-  if (resumed) {
+  const savedDays = Object.keys(sess?.selectionByDate || {}).filter(day => sess.selectionByDate[day]?.length)
+  if (resumed && oneGame && (savedDays.length > 1 || savedDays.some(day => !sess.selectionByDate[day].every(sameDaySlot)))) {
+    await dropHolds()
+    if (generation !== listingLoad) return
+    clearCheckoutSession()
+    err.value = t('Your previous selection covered more than one day. Please select times for one date per checkout.', 'كان اختيارك السابق يشمل أكثر من يوم. اختر مواعيد ليوم واحد في كل عملية حجز.')
+  } else if (resumed) {
     selectedByDate.value = JSON.parse(JSON.stringify(sess.selectionByDate || {}))
     players.value = perPerson.value ? Math.max(1, Math.min(maxPlayers.value, Number(sess.players) || 1)) : 1
     addonQty.value = { ...sess.addonQty }
-    const firstDate = sess.currentDate || Object.keys(selectedByDate.value).sort()[0]
+    const firstDate = (oneGame && savedDays[0]) || sess.currentDate || Object.keys(selectedByDate.value).sort()[0]
     if (firstDate) date.value = firstDate
     if (active) startHoldTimer(Number(sess.expiresAt))
     selectionPending.value = true
@@ -687,9 +731,7 @@ watch(() => route.params.id, () => {
   load()
 })
 watch(date, (nd, od) => {
-  // Host select mode (game/hangout/tournament match) books a SINGLE day — switching the
-  // date drops any prior day's picks so a booking can't span days. Normal booking keeps
-  // its multi-day cart.
+  // The host picker has no holds. Customer holds are released only after confirmation.
   if (selectMode.value && od && nd !== od) selectedByDate.value = {}
   if (suppressDateWatch) return   // load() sets the date + loads the grid itself; don't double-fetch
   loadDay()
@@ -722,6 +764,7 @@ async function goCheckout() {
   err.value = ''
   if (bookingUnavailable.value) { err.value = unavailableMessage; return }
   holdExpiredMsg.value = false
+  if (oneGame && fullQuote.value.dates.length > 1) { err.value = 'Choose one booking date per checkout.'; return }
   if (!fullQuote.value.dates.length) { err.value = 'Please pick at least one time slot.'; return }
   if (selectMode.value) { step.value = 2; return }   // host-game flow doesn't book here
   // Mandatory: must have a Bookboll account before checking out.
@@ -795,6 +838,7 @@ function selectionUsesLastSpace(slot) {
   return !selectedSet.value.has(slot.start_time) && (slot.remaining ?? availableForTime(slot)) < 1
 }
 async function toggleSlot(s, userAction = true) {
+  if (oneGame && !sameDaySlot(s)) return
   if ((!s.available && !selectedSet.value.has(s.start_time)) || saving.value || selectionPending.value || selectionUsesLastSpace(s)) return
   if (bookingUnavailable.value) { err.value = unavailableMessage; return }
   if (!selectMode.value && !selectedSet.value.has(s.start_time) && fullQuote.value.totalSlots >= MAX_ORDER_SLOTS) {
@@ -917,6 +961,7 @@ async function confirm() {
   err.value = ''
   if (!requirePaymentMethod()) return
   if (rewardSelection.value && !rewardsControl.value?.validate()) { err.value = 'Review your refreshed points discount before confirming.'; return }
+  if (oneGame && fullQuote.value.dates.length > 1) { err.value = 'Choose one booking date per checkout.'; return }
   if (!fullQuote.value.dates.length) { err.value = 'Please pick at least one time slot.'; return }
   if (phoneErr.value) {
     phoneTouched.value = true
@@ -1090,7 +1135,17 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
             <section v-if="selectMode || bookingOpen" class="listing-availability" aria-label="Choose a date and time">
             <h2 ref="bookingHeading" tabindex="-1" class="ld-h2">{{ selectMode ? 'Choose a date & time' : 'Booking date' }}</h2>
             <p v-if="selectMode" class="listing-availability-help">Pick a date, then select one or more available times.</p>
-            <DateField v-model="date" :price-for="priceForDate" :currency="cur" @month="onCalMonth" />
+            <p v-else-if="oneGame" class="listing-availability-help">{{ t('All times and courts in this checkout form one game. Book a different date or game separately.', 'تشمل المباراة كل المواعيد والملاعب في هذا الحجز. احجز كل يوم أو مباراة أخرى بشكل منفصل.') }}</p>
+            <dialog v-if="oneGame" ref="changeDayDialog" class="change-day" aria-labelledby="change-day-title" :dir="arabic?'rtl':'ltr'" @cancel="selectionPending && $event.preventDefault()">
+              <div class="day-choice"><Calendar :size="20"/>{{ dayName(date) }}<ArrowRight :size="16"/>{{ proposedDay && dayName(proposedDay) }}</div>
+              <h3 id="change-day-title">{{ t('Change booking date?', 'تغيير تاريخ الحجز؟') }}</h3>
+              <p>{{ t('Changing the date releases all your selected times. To keep them, finish this booking first.', 'تغيير التاريخ يلغي اختيارك لكل المواعيد. للاحتفاظ بها، أكمل هذا الحجز أولاً.') }}</p>
+              <div class="day-buttons">
+                <button type="button" autofocus :disabled="selectionPending" @click="changeDayDialog.close()">{{ t('Keep my times','الاحتفاظ بالمواعيد') }}</button>
+                <button type="button" :disabled="selectionPending" @click="changeDay">{{ t('Change date','تغيير التاريخ') }}</button>
+              </div>
+            </dialog>
+            <DateField :model-value="date" @update:model-value="chooseDay" :price-for="priceForDate" :currency="cur" @month="onCalMonth" />
 
             <div class="ld-time-label">
               {{ selectMode ? `Pick the time(s) to book for your ${selectKind}` : 'Available times' }} <span class="ld-h2-sub">· {{ dateLabel }}</span>
@@ -1408,6 +1463,16 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
 </template>
 
 <style scoped>
+.change-day{margin:auto;background:var(--surface);border:1px solid var(--border);color:var(--text);padding:clamp(18px,4vw,26px);border-radius:20px;width:min(420px,calc(100% - 32px));box-sizing:border-box;text-align:start;box-shadow:0 24px 60px #08173433}
+.change-day::backdrop{background:#06163099;backdrop-filter:blur(4px)}
+.change-day h3{font-size:1.25rem;margin:18px 0 6px}
+.change-day p{font-size:.92rem;line-height:1.55;color:var(--text-secondary);margin:0 0 20px}
+.day-choice,.day-buttons{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.day-choice{font-size:.875rem;font-weight:700;color:var(--brand-ink);padding:12px;border-radius:12px;background:color-mix(in srgb,var(--brand-ink) 9%,var(--surface))}
+.change-day[dir=rtl] .day-choice svg:last-of-type{transform:scaleX(-1)}
+.day-buttons button{flex:1 1 120px;min-height:44px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);font-weight:700;font-size:.9rem;cursor:pointer}
+.day-buttons button:last-child{background:var(--brand);color:white;border-color:transparent}
+.day-buttons button:focus-visible{outline:2px solid var(--brand-ink);outline-offset:3px}
 .cback { display: inline-flex; align-items: center; gap: 6px; color: var(--brand-ink, var(--brand)); text-decoration: none; font-weight: 700; font-size: 14px; margin-bottom: 16px; max-width: 100%; }
 .cback-btn { background: none; border: none; cursor: pointer; padding: 0; }
 .cmsg { text-align: center; padding: 50px; color: var(--text-light, #94a3b8); }

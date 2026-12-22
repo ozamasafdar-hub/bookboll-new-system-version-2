@@ -2311,6 +2311,24 @@ class BookingService
             return ['errors' => ['slots' => ['Please pick at least one time slot.']]];
         }
 
+        // Both direct and online purchases pass here before any charge. Staff
+        // making reservations on behalf of customers retain multi-day entry.
+        $actor = auth()->user();
+        $staffBooking = (AccessScope::isPlatform($actor) || AccessScope::isProviderScoped($actor))
+            && ((int) $actor->id !== (int) $user->id || request()->is('api/customer/bookings/confirm'));
+        $oneGame = config('preview.workspace') === true && config('preview.enabled') === true && ! $staffBooking;
+        if ($oneGame) {
+            // Check the original intervals too. Splitting 23:00–01:00 would
+            // otherwise turn the second hour into 00:00 on the original day.
+            $overnight = collect(array_merge($formData['slots'] ?? [], $formData['blocks'] ?? []))
+                ->contains(function ($slot) {
+                    $end = substr($slot['end_time'], 0, 5);
+                    return $end !== '00:00' && $end <= substr($slot['start_time'], 0, 5);
+                });
+            if ($overnight || count(array_unique(array_column($normalizedSlots, 'date'))) !== 1) {
+                return ['errors' => ['slots' => ['Choose times on one date. Book another date separately.']]];
+            }
+        }
         $formData['slots'] = $normalizedSlots;
 
         $validationErrors = $this->collectCustomerSlotsValidationErrors($listing, $formData);
@@ -2454,6 +2472,7 @@ class BookingService
         }
 
         return [
+            'oneGame' => $oneGame,
             'tax' => $tax,
             'providerReward' => $provider,
             'platformPromoDiscount' => $platformPromo,
@@ -2629,7 +2648,7 @@ class BookingService
                 }
                 app(ProviderRewards::class)->record($provider, $items, !empty($formData['provider_reward']));
             }
-            $checkoutReference = \App\Support\CheckoutReference::stamp($createdBookings);
+            $checkoutReference = \App\Support\CheckoutReference::stamp($createdBookings, $preparedCheckout['oneGame'] ?? false);
             $attempt?->record($createdBookings->pluck('id')->all());
             if ($promocode && $totalDiscount > 0) {
                 foreach ($createdBookings as $booking) $booking->update(['promotion_snapshot' => array_merge($booking->promotion_snapshot ?? [],
