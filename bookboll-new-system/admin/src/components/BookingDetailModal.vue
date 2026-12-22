@@ -13,7 +13,7 @@ import { slotConflicts, fmt12 } from '../lib/slots.js'
 import { bookingRefLabel } from '../lib/bookingRef.js'
 import { bookingInstallmentStatus, bookingInstallmentLabel } from '../lib/bookingActivity.js'
 import { bookingStatusDescription } from '../lib/bookingStatusDescription.js'
-import { dayWindows, slotsForWindows, slotInWindows } from '../lib/specialDays.js'
+import { dayWindows, slotsForWindows, slotInWindows, applySpecialDayPrice } from '../lib/specialDays.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { bookingChannel, bookingCreatorLabel } from '../lib/bookingMeta.js'
 import { logAudit, AUDIT } from '../lib/audit.js'
@@ -262,6 +262,9 @@ watch([editListingId, editDate, editing, editScope, editRetry], async ([lid, dat
 })
 
 function editResolvePrice(startTime) {
+  return applySpecialDayPrice(editListPrice(startTime), editDaySched.value, startTime)
+}
+function editListPrice(startTime) {
   if (!editDate.value || !editSelectedListing.value) return Number(editSelectedListing.value?.base_price) || 0
   const dow = new Date(editDate.value + 'T00:00:00').getDay()
   const cell = editPricingCells.value.find(c => c.day_of_week === dow && c.slot_time === startTime)
@@ -294,7 +297,15 @@ const editSlots = computed(() => {
   return slotsForWindows(editSelectedListing.value, sched.windows, editDate.value)   // buffer baked into the slot step
 })
 
+function isOriginalSlot(slot) {
+  const current = booking.value
+  return current && current.listing_id === editListingId.value && current.location_id === editVenueId.value
+    && current.booking_date === editDate.value && slot?.start_time?.slice(0,5) === current.start_time?.slice(0,5)
+    && slot?.end_time?.slice(0,5) === current.end_time?.slice(0,5)
+}
+
 function editIsBooked(slot) {
+  if (isOriginalSlot(slot)) return false
   const buffer = Number(editSelectedListing.value?.buffer_time) || 0
   return slotConflicts(slot, editExistingBookings.value, buffer)
 }
@@ -406,7 +417,19 @@ function selectEditCustomer(c) {
 async function saveEdit() {
   if (editBusy.value || editLoading.value || editLookupError.value || editShowAddCustomer.value) return
   editError.value = ''
-  if(editScope.value==='customer') {
+  const before = booking.value
+  const moved = !isOriginalSlot(editSelectedSlot.value)
+  const customerChanged = (before.customer_id || null) !== (editCustomerId.value || null)
+  const statusChanged = (before.booking_status || 'confirmed') !== editBookingStatus.value
+  const methodChanged = !inBusinessSupport && (before.payment_method || '') !== editPaymentMethod.value
+  const notesChanged = (before.notes || '') !== editNotes.value
+  // Walk-ins use the customer-only update so the server can transfer receipts and close claim links.
+  const assigningWalkIn = editScope.value === 'all' && customerChanged && editCustomerId.value && customer.value?.email === 'walkin@bookboll.local'
+  if (assigningWalkIn && (moved || statusChanged || methodChanged || notesChanged)) {
+    editError.value = 'Save the walk-in customer separately from other booking changes.'
+    return
+  }
+  if (editScope.value === 'customer' || assigningWalkIn) {
     if(!editCustomerValid.value){editError.value='Choose or add a customer.';return}
     editSaving.value=true
     const result=await updateDashboardBooking(booking.value.id,{customer_id:editCustomerId.value})
@@ -421,10 +444,8 @@ async function saveEdit() {
   if (!editVenueId.value)        { editError.value = 'Please select a venue.'; return }
   if (!editListingId.value)      { editError.value = 'Please select a listing.'; return }
   if (!editSelectedSlot.value)   { editError.value = 'Please select a time slot.'; return }
-  // The picked time must exist inside the target date's resolved schedule
-  // (special day → weekly hours → default) — a slot carried over from the
-  // original date must not land on a closed day or outside a custom window.
-  {
+  // Only a move needs a new availability check. An existing booking can share a slot.
+  if (moved) {
     const sched = editDaySched.value
     if (!sched || sched.closed) {
       editError.value = 'That date is closed (special day). Please pick another date.'; return
@@ -434,34 +455,39 @@ async function saveEdit() {
     }
   }
   if (editIsBooked(editSelectedSlot.value)) { editError.value = 'That time is unavailable. Choose another slot.'; return }
-  if (editScope.value === 'all' && !editPaymentMethod.value)  { editError.value = 'Please select a payment method.'; return }
+  if (editScope.value === 'all' && methodChanged && !editPaymentMethod.value)  { editError.value = 'Please select a payment method.'; return }
+  if (!moved && !statusChanged && !methodChanged && !notesChanged && !customerChanged) {
+    editing.value = false
+    return
+  }
   editSaving.value = true
   // Field-level change summary for the activity trail (compare BEFORE the write).
-  const before = booking.value
   const changes = []
   if (before.booking_date !== editDate.value) changes.push(`date ${fmtDate(before.booking_date)} → ${fmtDate(editDate.value)}`)
   if (before.start_time !== editSelectedSlot.value.start_time || before.end_time !== editSelectedSlot.value.end_time)
     changes.push(`time ${fmt12(before.start_time)}–${fmt12(before.end_time)} → ${fmt12(editSelectedSlot.value.start_time)}–${fmt12(editSelectedSlot.value.end_time)}`)
   if (before.location_id !== editVenueId.value) changes.push('venue changed')
   if (before.listing_id !== editListingId.value) changes.push('listing changed')
-  if ((before.customer_id || null) !== (editCustomerId.value || null)) changes.push('customer changed')
-  if (before.booking_status !== editBookingStatus.value) changes.push(`status ${before.booking_status} → ${editBookingStatus.value}`)
-  if (before.payment_method !== editPaymentMethod.value) changes.push(`payment method → ${editPaymentMethod.value}`)
+  if (customerChanged) changes.push('customer changed')
+  if (statusChanged) changes.push(`status ${before.booking_status} → ${editBookingStatus.value}`)
+  if (methodChanged) changes.push(`payment method → ${editPaymentMethod.value}`)
   if (Number(before.total) !== Number(editTotal.value)) changes.push(`total ${Number(before.total).toLocaleString()} → ${Number(editTotal.value).toLocaleString()}`)
-  if ((before.notes || '') !== editNotes.value.trim()) changes.push('notes updated')
-  const reservationFields={location_id:editVenueId.value,listing_id:editListingId.value,booking_date:editDate.value,start_time:editSelectedSlot.value.start_time,end_time:editSelectedSlot.value.end_time}
-  const upd = await updateDashboardBooking(booking.value.id, editScope.value==='reservation'?reservationFields:{
-    location_id:    editVenueId.value,
-    listing_id:     editListingId.value,
-    customer_id:    editCustomerId.value || null,
-    booking_date:   editDate.value,
-    start_time:     editSelectedSlot.value.start_time,
-    end_time:       editSelectedSlot.value.end_time,
-    ...(!editLockedPrice.value ? {total:editTotal.value} : {}),
-    ...(!inBusinessSupport && before.payment_method !== editPaymentMethod.value ? {payment_method:editPaymentMethod.value} : {}),
-    booking_status: editBookingStatus.value,
-    notes:          editNotes.value.trim() || '',
-  })
+  if (notesChanged) changes.push('notes updated')
+  const fields = {}
+  if (moved || customerChanged) {
+    Object.assign(fields, {
+      location_id: editVenueId.value, listing_id: editListingId.value,
+      booking_date: editDate.value, start_time: editSelectedSlot.value.start_time, end_time: editSelectedSlot.value.end_time,
+    })
+  }
+  if (editScope.value === 'all') {
+    if (customerChanged) fields.customer_id = editCustomerId.value || null
+    if (!editLockedPrice.value) fields.total = editTotal.value
+    if (methodChanged) fields.payment_method = editPaymentMethod.value
+    if (statusChanged) fields.booking_status = editBookingStatus.value
+    if (notesChanged || (statusChanged && editBookingStatus.value === 'cancelled')) fields.notes = editNotes.value.trim()
+  }
+  const upd = await updateDashboardBooking(before.id, fields)
   if (!upd.success) {
     editSaving.value = false
     editError.value = firstError(upd, 'Could not save booking.')

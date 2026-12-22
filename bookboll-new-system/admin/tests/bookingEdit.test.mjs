@@ -88,9 +88,41 @@ test('a date-only move in the full editor keeps the agreed amount and omits paym
   assert.equal(state.editTotal.value, booking.total)
   await state.saveEdit()
   assert.equal(writes.length, 1)
-  assert.equal(writes[0].booking_date, newDate)
-  assert.equal(Object.hasOwn(writes[0], 'total'), false)
-  assert.equal(Object.hasOwn(writes[0], 'payment_method'), false)
+  assert.deepEqual(writes[0], {
+    location_id: venue.id, listing_id: listing.id, booking_date: newDate,
+    start_time: booking.start_time, end_time: booking.end_time,
+  })
+})
+
+test('notes can be updated on a shared time slot without changing the reservation', async t => {
+  const writes = []
+  const { state } = mount(t, {
+    fetchBookingOccupancy: async () => availability([{ ...booking, id: '99' }]),
+    updateDashboardBooking: async (id, fields) => { writes.push(fields); return ok({ booking }) },
+    fetchBookingCrm: async () => ok({ booking, payments: [], audit_logs: [] }),
+  })
+  await state.openEdit()
+  await vue.nextTick()
+  state.editNotes.value = 'Bring equipment'
+  await state.saveEdit()
+  assert.deepEqual(writes, [{ notes: 'Bring equipment' }])
+})
+
+test('assigning a walk-in from the full editor uses the customer-only update', async t => {
+  const writes = []
+  const customer = { id: '86', email: 'guest@example.com', full_name: 'Guest' }
+  const { state } = mount(t, {
+    updateDashboardBooking: async (id, fields) => { writes.push(fields); return ok({ booking }) },
+    fetchBookingCrm: async () => ok({ booking: { ...booking, customer_id: customer.id }, customer, payments: [], audit_logs: [] }),
+  })
+  state.customer.value = { id: booking.customer_id, email: 'walkin@bookboll.local' }
+  await state.openEdit()
+  await vue.nextTick()
+  state.editCustomers.value = [customer]
+  state.selectEditCustomer(customer)
+  await state.saveEdit()
+  assert.deepEqual(writes, [{ customer_id: customer.id }])
+  assert.equal(state.customer.value.id, customer.id)
 })
 
 test('searching for a replacement customer cannot clear an existing customer', async t => {
