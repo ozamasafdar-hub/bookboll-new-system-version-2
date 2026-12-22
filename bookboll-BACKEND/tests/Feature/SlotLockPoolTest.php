@@ -114,6 +114,9 @@ describe('lock-slot honours the shared pool', function () {
         $l['pickleball']->update(['venue_id'=>$other->id]);
         bookCourt($l['pickleball'], $date, '20:00', '21:00', times: 2);
         lockCourt($l['pickleball'], $date, '20:00', '21:00', 'session-b')->assertOk();
+        expect(availableCount($l['badminton'], $date, '20:00'))->toBe(3)
+            ->and(availableCount($l['badminton'], $date, '20:00', 'session-b'))->toBe(3)
+            ->and(availableCount($l['badminton'], $date, '21:00'))->toBe(6);
         checkCourt($l['badminton'], $date, '20:00', '21:00')->assertJsonPath('data.available_spots', 3);
         $this->postJson('/api/lock-slot', [
             'listing_id'=>$l['badminton']->id, 'date'=>$date,

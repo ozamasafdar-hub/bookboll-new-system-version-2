@@ -1341,62 +1341,28 @@ class ListingService
             ? $this->nextOpenMinutes($listing, $date, $availableBlocks) : 0;
         $throughDate = ($nextOpenMinutes || $overnight) ? $date->copy()->addDay()->toDateString() : $date->toDateString();
 
-        $venueBookings = Booking::where('venue_id', $listing->venue_id)
-            ->whereBetween('date', [$date->toDateString(), $throughDate])
-            ->whereNotIn('status', [BookingStatus::CANCELLED, BookingStatus::COMPLETED])
-            ->with(['resourcesAllocated', 'listing' => function ($q) {
-                $q->with('resources');
-            }])
-            ->get(['id', 'date', 'listing_id', 'start_time', 'end_time', 'status']);
-
-        // Bookings from the previous day that cross midnight spill into today's
-        // early-morning slots. Load them and virtualize their start to 00:00 so
-        // the same slotsOverlap logic can detect them against today's slots.
-        $prevDayCrossMidnightBookings = Booking::where('venue_id', $listing->venue_id)
-            ->where('date', $prevDate)
-            ->whereNotIn('status', [BookingStatus::CANCELLED, BookingStatus::COMPLETED])
-            ->whereRaw('TIME(end_time) < TIME(start_time)')
-            ->whereRaw("TIME(end_time) > '00:00:00'")
-            ->with(['resourcesAllocated', 'listing' => function ($q) {
-                $q->with('resources');
-            }])
-            ->get(['id', 'date', 'listing_id', 'start_time', 'end_time', 'status']);
-
-        $prevDayCrossMidnightBookings->each(function ($b) use ($date) {
-            $b->start_time = '00:00';
-            $b->date = $date->toDateString();
-        });
-
-        $venueBookings = $venueBookings->concat($prevDayCrossMidnightBookings);
-
-        $venueLocks = SlotLock::whereHas('listing', function ($query) use ($listing) {
-            $query->where('venue_id', $listing->venue_id);
-        })
-            ->whereBetween('date', [$date->toDateString(), $throughDate])
-            ->active()
-            ->with(['listing' => function ($q) {
-                $q->with('resources');
-            }])
-            ->get();
-
-        $prevDayCrossMidnightLocks = SlotLock::whereHas('listing', function ($query) use ($listing) {
-            $query->where('venue_id', $listing->venue_id);
-        })
-            ->where('date', $prevDate)
-            ->active()
-            ->whereRaw('TIME(end_time) < TIME(start_time)')
-            ->whereRaw("TIME(end_time) > '00:00:00'")
-            ->with(['listing' => function ($q) {
-                $q->with('resources');
-            }])
-            ->get();
-
-        $prevDayCrossMidnightLocks->each(function ($lock) use ($date) {
-            $lock->start_time = '00:00';
-            $lock->date = $date->toDateString();
-        });
-
-        $venueLocks = $venueLocks->concat($prevDayCrossMidnightLocks);
+        [$listingResources, $bookingQuery, $lockQuery] = $this->inventoryQueries($listing);
+        // Preload the same shared inventory as checkout once for all windows.
+        // Project yesterday's overnight usage onto today's early hours.
+        $calendarRange = function ($q) use ($date, $throughDate, $prevDate) {
+            $q->whereBetween('date', [$date->toDateString(), $throughDate])
+                ->orWhere(function ($q) use ($prevDate) {
+                    $q->where('date', $prevDate)
+                        ->whereRaw('TIME(end_time) < TIME(start_time)')
+                        ->whereRaw("TIME(end_time) > '00:00:00'");
+                });
+        };
+        $fields = ['id', 'date', 'listing_id', 'start_time', 'end_time'];
+        $venueBookings = $bookingQuery->where($calendarRange)->get($fields);
+        $venueLocks = $lockQuery->where($calendarRange)
+            ->where(fn ($q) => $q->where('session_id', '!=', $sessionId)->orWhere('listing_id', '!=', $listing->id))
+            ->get($fields);
+        foreach ($venueBookings->concat($venueLocks) as $row) {
+            if (substr((string) $row->date, 0, 10) === $prevDate) {
+                $row->start_time = '00:00';
+                $row->date = $date->toDateString();
+            }
+        }
 
         $timeSlots = collect();
         foreach ($availableBlocks as $block) {
@@ -1407,10 +1373,10 @@ class ListingService
                 $listing,
                 $weekday,
                 $block['exception'] ?? $specialDay,
+                $listingResources,
                 $venueBookings,
                 $isHoliday,
                 $venueLocks,
-                $sessionId,
                 $date,
                 $nextOpenMinutes,
                 (bool) $overnight
@@ -1833,7 +1799,7 @@ class ListingService
         return $merged;
     }
 
-    protected function generateTimeSlots($startTime, $endTime, $slotMinutes, $listing, $weekday, $specialDay, $venueBookings, $isHoliday, $venueLocks = null, $sessionId = null, $date = null, int $nextOpenMinutes = 0, bool $overnight = false)
+    protected function generateTimeSlots($startTime, $endTime, $slotMinutes, $listing, $weekday, $specialDay, $listingResources, $venueBookings, $isHoliday, $venueLocks, $date = null, int $nextOpenMinutes = 0, bool $overnight = false)
     {
         $start = Carbon::parse($startTime);
         $end   = Carbon::parse($endTime);
@@ -1843,8 +1809,6 @@ class ListingService
         }
 
         $slots = collect();
-
-        $listingResources = $this->listingResourceRequirements($listing);
 
         // Null for staff surfaces and for listings without a lead time. The
         // loop's Carbon carries an implicit "today", so `$loopOrigin` lets a
@@ -1871,10 +1835,8 @@ class ListingService
             $slotEnd   = $slotEndCarbon->format('H:i');
 
             $window = $bookingDate ? SlotOccupancy::interval($bookingDate, $slotStart, $slotEnd) : null;
-            $activeBookings = $venueBookings->filter(fn($b) => $b->status !== BookingStatus::CANCELLED && $b->status !== BookingStatus::COMPLETED);
-
             // Determine which bookings overlap this slot, correctly handling midnight (00:00)
-            $slotBookings = $activeBookings->filter(function ($b) use ($slotStart, $slotEnd, $window, $intervals) {
+            $slotBookings = $venueBookings->filter(function ($b) use ($slotStart, $slotEnd, $window, $intervals) {
                 if ($window) {
                     [$first, $last] = $intervals[spl_object_id($b)];
                     return $first < $window[1] && $last > $window[0];
@@ -1894,11 +1856,8 @@ class ListingService
 
             $lockedCount = 0;
             $slotLocks   = collect();
-            if ($venueLocks && $sessionId) {
-                $slotLocks = $venueLocks->filter(function ($lock) use ($slotStart, $slotEnd, $sessionId, $window, $intervals) {
-                    if ($lock->session_id === $sessionId) {
-                        return false;
-                    }
+            if ($venueLocks->isNotEmpty()) {
+                $slotLocks = $venueLocks->filter(function ($lock) use ($slotStart, $slotEnd, $window, $intervals) {
                     if ($window) {
                         [$first, $last] = $intervals[spl_object_id($lock)];
                         return $first < $window[1] && $last > $window[0];
@@ -2869,42 +2828,14 @@ class ListingService
         return ['capacity' => $capacity, 'available_units' => $availableUnits];
     }
 
-    /**
-     * Count simultaneous bookings, active holds and earlier selections in this
-     * checkout. During a resize only the exact hold being replaced is free.
-     * Checkout supplies its cart instead of counting its session's holds twice.
-     *
-     * @return array{available_spots:int, occupied_spots:int, max_bookings:int, booked:int, locked:int, resource_capacity:?int}
-     */
-    public function slotAvailability(
-        Listing $listing,
-        string $date,
-        string $start,
-        string $end,
-        ?string $sessionId,
-        ?int $editingId = null,
-        ?array $cartSlots = null,
-        bool $ignoreHolds = false
-    ): array {
-        $start = substr($start, 0, 5);
-        $end = substr($end, 0, 5);
+    /** Base queries shared by the customer calendar, holds and final capacity checks. */
+    private function inventoryQueries(Listing $listing, bool $includeCompleted = false): array
+    {
         $resources = $this->listingResourceRequirements($listing);
-        $overlap = fn ($q) => applyBookingOverlapWhere($q, $date, $start, $end);
-        // Staff can book historical times. A completed booking still occupied
-        // that time, even though it no longer blocks the customer calendar.
+        // Staff can book historical times when a completed booking still occupied the space.
         $bookingQuery = Booking::where('status', '!=', BookingStatus::CANCELLED)
-            ->when($sessionId !== null, fn ($q) => $q->where('status', '!=', BookingStatus::COMPLETED))
-            ->when($editingId, fn ($q) => $q->where('id', '!=', $editingId))
-            ->where($overlap);
-        $lockQuery = SlotLock::active()->where($overlap);
-        if ($sessionId !== null) {
-            $lockQuery->where(function ($q) use ($listing, $sessionId, $cartSlots, $date, $start, $end) {
-                $q->where('session_id', '!=', $sessionId)->orWhere('listing_id', '!=', $listing->id);
-                if ($cartSlots === null) {
-                    $q->orWhere('date', '!=', $date)->orWhere('start_time', '!=', $start)->orWhere('end_time', '!=', $end);
-                }
-            });
-        }
+            ->when(! $includeCompleted, fn ($q) => $q->where('status', '!=', BookingStatus::COMPLETED));
+        $lockQuery = SlotLock::active();
 
         // Read the current allocations after the listing and its resource rows
         // are locked, even if the transaction already opened a read snapshot.
@@ -2929,6 +2860,41 @@ class ListingService
             $sharing = DB::table('listing_resource')->whereIn('resource_id', $ids)
                 ->when($locking, fn ($q) => $q->sharedLock())->pluck('listing_id');
             $lockQuery->whereIn('listing_id', $sharing)->with(['listing.resources' => $allocation]);
+        }
+
+        return [$resources, $bookingQuery, $lockQuery];
+    }
+
+    /**
+     * Count simultaneous bookings, active holds and earlier selections in this
+     * checkout. During a resize only the exact hold being replaced is free.
+     * Checkout supplies its cart instead of counting its session's holds twice.
+     *
+     * @return array{available_spots:int, occupied_spots:int, max_bookings:int, booked:int, locked:int, resource_capacity:?int}
+     */
+    public function slotAvailability(
+        Listing $listing,
+        string $date,
+        string $start,
+        string $end,
+        ?string $sessionId,
+        ?int $editingId = null,
+        ?array $cartSlots = null,
+        bool $ignoreHolds = false
+    ): array {
+        $start = substr($start, 0, 5);
+        $end = substr($end, 0, 5);
+        [$resources, $bookingQuery, $lockQuery] = $this->inventoryQueries($listing, $sessionId === null);
+        $overlap = fn ($q) => applyBookingOverlapWhere($q, $date, $start, $end);
+        $bookingQuery->where($overlap)->when($editingId, fn ($q) => $q->where('id', '!=', $editingId));
+        $lockQuery->where($overlap);
+        if ($sessionId !== null) {
+            $lockQuery->where(function ($q) use ($listing, $sessionId, $cartSlots, $date, $start, $end) {
+                $q->where('session_id', '!=', $sessionId)->orWhere('listing_id', '!=', $listing->id);
+                if ($cartSlots === null) {
+                    $q->orWhere('date', '!=', $date)->orWhere('start_time', '!=', $start)->orWhere('end_time', '!=', $end);
+                }
+            });
         }
 
         $fields = ['id', 'listing_id', 'date', 'start_time', 'end_time'];
