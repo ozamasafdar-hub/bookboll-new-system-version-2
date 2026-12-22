@@ -1,4 +1,5 @@
 <script setup>
+import { appLang } from '../../lib/autoTranslate.js'
 import { Files as DocumentsIcon } from 'lucide-vue-next'
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
@@ -73,12 +74,11 @@ onBeforeUnmount(() => { desktop?.removeEventListener('change', onResize); unlock
           <template v-if="isCustomer">
             <router-link :to="isWhiteLabel ? '/account' : `/u/${customer.id}`" class="mm-profile" @click="close"><User :size="20" /><span data-no-translate>{{ customer.full_name || 'My profile' }}</span></router-link>
             <nav aria-label="Your account" class="mm-nav">
-              <router-link to="/my-bookings" @click="close"><CalendarCheck :size="19" />My bookings</router-link>
+              <router-link :to="appLang === 'ar' ? '/ar/my-bookings' : '/my-bookings'" data-no-translate @click="close"><CalendarCheck :size="19" />{{ appLang === 'ar' ? (isWhiteLabel ? 'حجوزاتي' : 'حجوزاتي وفعالياتي') : (isWhiteLabel ? 'My bookings' : 'My bookings & events') }}</router-link>
               <router-link to="/my-memberships" @click="close"><Dumbbell :size="19" />My memberships</router-link>
               <router-link v-if="!isWhiteLabel" to="/my-credit-wallet" @click="close"><Wallet :size="19" />My wallet</router-link>
               <router-link v-if="!isWhiteLabel" to="/my-documents" @click="close"><DocumentsIcon :size="19" />My documents</router-link>
 
-              <router-link v-if="!isWhiteLabel" to="/my-games" @click="close"><CalendarDays :size="19" />My events</router-link>
               <router-link v-if="!isWhiteLabel" to="/my-communities" @click="close"><UsersRound :size="19" />My communities</router-link>
               <router-link v-if="!isWhiteLabel" to="/rewards" @click="close"><Trophy :size="19" />Rewards</router-link>
               <router-link to="/account" @click="close"><Settings :size="19" />Settings</router-link>

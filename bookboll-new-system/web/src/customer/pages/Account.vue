@@ -1,4 +1,5 @@
 <script setup>
+import { appLang } from '../../lib/autoTranslate.js'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { customer, isCustomer, customerSignOut, loadCustomerAccount, saveCustomerAccount, uploadCustomerAvatar } from '../../lib/customerSession.js'
@@ -177,11 +178,10 @@ function signOut() { customerSignOut(); router.push('/') }
       <div class="acc-links">
         <button type="button" class="acc-link agreements-history" @click="openAgreements"><ScrollText :size="20"/><span>Agreements</span></button>
         <a href="#preferences-section" class="acc-link"><Bell :size="20"/><span>Notifications</span></a>
-        <router-link to="/my-bookings" class="acc-link"><CalendarCheck :size="20" /><span>My Bookings</span></router-link>
+        <router-link :to="appLang === 'ar' ? '/ar/my-bookings' : '/my-bookings'" data-no-translate class="acc-link"><CalendarCheck :size="20" /><span>{{ appLang === 'ar' ? (isWhiteLabel ? 'حجوزاتي' : 'حجوزاتي وفعالياتي') : (isWhiteLabel ? 'My bookings' : 'My bookings & events') }}</span></router-link>
         <router-link to="/my-memberships" class="acc-link"><Dumbbell :size="20" /><span>My memberships</span></router-link>
 
         <router-link v-if="!isWhiteLabel" to="/rewards" class="acc-link"><Trophy :size="20" /><span>My Rewards</span></router-link>
-        <router-link v-if="brandShows('events')" to="/my-games" class="acc-link"><Ticket :size="20" /><span>My Events</span></router-link>
       </div>
       <button class="acc-out" @click="signOut"><LogOut :size="17" /> Sign out</button>
       </aside>

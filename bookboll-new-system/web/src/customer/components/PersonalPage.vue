@@ -1,4 +1,5 @@
 <script setup>
+import { appLang } from '../../lib/autoTranslate.js'
 import { computed, inject, ref, watch, nextTick, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { customer, isCustomer } from '../../lib/customerSession.js'
@@ -25,10 +26,9 @@ const current = computed(() => {
   return path === '/my-credit-wallet' ? '/my-wallet' : path
 })
 const links = computed(() => [
-  { to: '/my-bookings', label: 'Bookings' },
+  { to: '/my-bookings', label: appLang.value === 'ar' ? (isWhiteLabel.value ? 'حجوزاتي' : 'حجوزاتي وفعالياتي') : (isWhiteLabel.value ? 'Bookings' : 'Bookings & events') },
   { to: '/my-memberships', label: 'Memberships' },
   ...(!isWhiteLabel.value ? [{ to: '/my-wallet', label: 'Wallet' }] : []),
-  ...(brandShows('events') ? [{ to: '/my-games', label: 'Events' }] : []),
   ...(!isWhiteLabel.value ? [{ to: '/my-communities', label: 'Communities' }, { to: `/u/${customer.value?.id}`, label: 'My profile' }] : []),
   ...(!isWhiteLabel.value ? [{ to:'/my-documents', label:'Documents' }] : []),
   { to: '/account', label: 'Account settings' },
@@ -41,7 +41,7 @@ const links = computed(() => [
       <div class="personal-actions"><button v-if="download?.available.value" type="button" class="personal-button" @click="download.open()"><Smartphone :size="17" />Get the app</button><slot name="actions" /></div>
     </header>
     <nav v-if="navigation && isCustomer" ref="navigationBar" class="personal-nav" aria-label="My account pages">
-      <router-link v-for="link in links" :key="link.to" :to="link.to" :class="{ selected: current === link.to }" :aria-current="current === link.to ? 'page' : undefined">{{ link.label }}</router-link>
+      <router-link v-for="link in links" :key="link.to" :to="appLang === 'ar' ? '/ar' + link.to : link.to" :class="{ selected: current === link.to }" :aria-current="current === link.to ? 'page' : undefined">{{ link.label }}</router-link>
     </nav>
     <slot />
   </div>

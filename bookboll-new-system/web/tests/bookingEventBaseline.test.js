@@ -40,7 +40,7 @@ test('English and Arabic customer links resolve with original filter, payment an
     '/thank-you?checkout_session=cs_test_fixture': 'ThankYou',
     '/payment/cancel': 'PaymentCancelled',
     '/my-bookings': 'MyBookings',
-    '/my-games': 'MyGames',
+    '/my-games': 'MyBookings',
     '/games': 'Games',
     '/games/match-4?chat=1#player=fixture': 'GameDetail',
     '/games/match-4?payment=success': 'GameDetail',
@@ -154,4 +154,14 @@ test('the document archive opens the original invoice and clears on sign-out', a
   assert.deepEqual(calls, [
     ['/customer/documents', 'GET', 1], ['/customer/documents/original/42', 'POST', undefined],
   ])
+})
+
+test('legacy event filters redirect to the unified account without losing the exact record', async () => {
+  for (const prefix of ['', '/ar']) {
+    const {router} = routing()
+    await router.push(prefix + '/my-games?view=hosted&event=match-1#guest')
+    assert.equal(router.currentRoute.value.path,prefix + '/my-bookings')
+    assert.deepEqual({...router.currentRoute.value.query},{type:'events',role:'hosting',event:'match-1'})
+    assert.equal(router.currentRoute.value.hash,'#guest')
+  }
 })

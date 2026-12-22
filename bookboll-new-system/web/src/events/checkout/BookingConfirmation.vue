@@ -169,7 +169,7 @@ function money(amount, currency) {
             class="action primary" :to="{ path: '/payment/cancel', query: { checkout_session: props.checkoutSession } }">
             <RefreshCw :size="17" />{{ t('Review times', 'مراجعة المواعيد') }}
           </router-link>
-          <router-link v-if="!['checking', 'signin'].includes(order.status)" class="action" to="/my-bookings">
+          <router-link v-if="!['checking', 'signin'].includes(order.status)" class="action" :to="{path:arabic?'/ar/my-bookings':'/my-bookings',query:order.rows?.[0]?.id ? {order:order.rows[0].id} : {}}">
             <CalendarCheck :size="17" />{{ t('My bookings', 'حجوزاتي') }}
           </router-link>
         </div>

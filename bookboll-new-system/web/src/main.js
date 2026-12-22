@@ -34,7 +34,6 @@ import ProgramDetail from './customer/pages/ProgramDetail.vue'
 import Rewards from './customer/pages/Rewards.vue'
 import Account from './customer/pages/Account.vue'
 import CreditWallet from './customer/pages/CreditWallet.vue'
-import MyGames from './customer/pages/MyGames.vue'
 import MyBookings from './customer/pages/MyBookings.vue'
 import ThankYou from './customer/pages/ThankYou.vue'
 import PaymentCancelled from './customer/pages/PaymentCancelled.vue'
@@ -119,7 +118,7 @@ const router = createRouter({
     customer('/account', Account),
     customer('/my-credit-wallet', CreditWallet),
     customer('/my-documents', () => import('./customer/pages/MyDocuments.vue')),
-    customer('/my-games', MyGames),
+    customer('/my-games', MyBookings),
     customer('/my-bookings', MyBookings),
     customer('/thank-you', ThankYou),
     customer('/payment/cancel', PaymentCancelled),
@@ -234,6 +233,12 @@ router.beforeEach(async (to) => {
     if (blocked.some(p => barePath === p || barePath.startsWith(p))) return '/'
     const mod = moduleForPath(barePath)
     if (mod && !brandShows(mod) && !isScopedEmbed()) return '/'
+  }
+  if (barePath.replace(/\/$/, '') === '/my-games') {
+    const {view, tab, ...query} = to.query
+    const role = {hosted:'hosting', hosting:'hosting', joined:'joined', participating:'joined'}[view || tab]
+    return { path: to.path.startsWith('/ar/') ? '/ar/my-bookings' : '/my-bookings',
+      query: { ...query, type:'events', ...(role && {role}) }, hash: to.hash, replace:true }
   }
 })
 

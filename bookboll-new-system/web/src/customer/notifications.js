@@ -90,7 +90,7 @@ export async function loadNotifications(customerId) {
         items.push({
           id: 'm_' + g.id, kind: 'mod', reqId: 'mod_' + g.id, status: g.moderation_status,
           text: `Your event “${gameLabel(g)}” was removed by Bookboll${g.moderation_reason ? ': ' + g.moderation_reason : '.'}`,
-          link: '/my-games', ts: g.moderated_at || new Date().toISOString(),
+          link: '/my-bookings?event=' + encodeURIComponent(g.id), ts: g.moderated_at || new Date().toISOString(),
           unread: seen['mod_' + g.id] !== g.moderation_status,
         })
       }

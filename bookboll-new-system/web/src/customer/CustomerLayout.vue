@@ -1,4 +1,5 @@
 <script setup>
+import { appLang } from '../lib/autoTranslate.js'
 import { Files as DocumentsIcon } from 'lucide-vue-next'
 import { ref, computed, onMounted, onUnmounted, watch, provide } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
@@ -151,12 +152,11 @@ function signOut() { customerSignOut(); menuOpen.value = false; router.push('/')
             <div v-if="menuOpen" class="cust-menu" @mouseleave="menuOpen = false">
               <router-link v-if="!isWhiteLabel" :to="`/u/${customer.id}`" class="cust-menu-item" @click="menuOpen=false"><User :size="15" />{{ $t('account.myProfile') }}</router-link>
               <router-link v-if="!isWhiteLabel" to="/rewards" class="cust-menu-item" @click="menuOpen=false"><Trophy :size="15" />{{ $t('account.myRewards') }}</router-link>
-              <router-link to="/my-bookings" class="cust-menu-item" @click="menuOpen=false"><CalendarCheck :size="15" />{{ $t('account.myBookings') }}</router-link>
+              <router-link :to="appLang === 'ar' ? '/ar/my-bookings' : '/my-bookings'" data-no-translate class="cust-menu-item" @click="menuOpen=false"><CalendarCheck :size="15" />{{ appLang === 'ar' ? (isWhiteLabel ? 'حجوزاتي' : 'حجوزاتي وفعالياتي') : (isWhiteLabel ? 'My bookings' : 'My bookings & events') }}</router-link>
               <router-link to="/my-memberships" class="cust-menu-item" @click="menuOpen=false"><Dumbbell :size="15" />My memberships</router-link>
               <router-link v-if="!isWhiteLabel" to="/my-credit-wallet" class="cust-menu-item" @click="menuOpen=false"><Wallet :size="15" />My wallet</router-link>
               <router-link v-if="!isWhiteLabel" to="/my-documents" class="cust-menu-item" @click="menuOpen=false"><DocumentsIcon :size="15" />My documents</router-link>
 
-              <router-link v-if="!isWhiteLabel" to="/my-games" class="cust-menu-item" @click="menuOpen=false"><CalendarDays :size="15" />{{ $t('account.myEvents') }}</router-link>
               <router-link v-if="!isWhiteLabel" to="/my-communities" class="cust-menu-item" @click="menuOpen=false"><UsersRound :size="15" />My Communities</router-link>
               <router-link to="/account" class="cust-menu-item" @click="menuOpen=false"><Settings :size="15" />{{ $t('account.settings') }}</router-link>
               <button class="cust-menu-item" @click="signOut"><LogOut :size="15" />{{ $t('account.signOut') }}</button>
