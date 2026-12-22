@@ -274,6 +274,10 @@ class CustomerBookingQuoteService
             $addonsTotal = (float) AddOn::whereIn('id', $addOnIds)->sum('price');
         }
 
+        // Validate the original windows and price them separately. Collapse only
+        // new court purchases, before allocating tax, promotions and payments.
+        $merge = config('preview.enabled') === true && config('preview.workspace') === true
+            && ! $this->isPerPerson($listing);
         $byDate = [];
         foreach ($slots as $slot) {
             $byDate[$slot['date']][] = $slot;
@@ -311,7 +315,9 @@ class CustomerBookingQuoteService
                 for ($unit = 0; $unit < $count; $unit++) {
                     $index = ($previous[$unit]['end'] ?? null) === $startTime
                         ? $previous[$unit]['index'] + 1 : 0;
-                    $previous[$unit] = ['end' => $endTime, 'index' => $index];
+                    $join = $index > 0 && $merge && $previous[$unit]['quantity'] === $quantity;
+                    $position = $join ? $previous[$unit]['position'] : count($quotedSlots);
+                    $previous[$unit] = ['end' => $endTime, 'index' => $index, 'position' => $position, 'quantity' => $quantity];
                     $slotPrice = $this->isExtensionIndex($listing, $index)
                         ? $this->extensionSlotPrice($listing, $offer['price'])
                         : $offer['price'];
@@ -341,7 +347,29 @@ class CustomerBookingQuoteService
                         $isFirstSlot           = false;
                     }
 
-                    $quotedSlots[] = $quoted;
+                    if ($join) {
+                        $booking = $quotedSlots[$position];
+                        $booking['end_time'] = $endTime;
+                        foreach (['subtotal', 'slots_total', 'full_total', 'savings', 'last_minute_discount'] as $key) {
+                            $booking[$key] = round($booking[$key] + $quoted[$key], 2);
+                        }
+                        // Store what was actually discounted, after any last-minute
+                        // offer and before tax or promo codes. Never reprice on read.
+                        $pricing = $booking['session_pricing'] ?? [
+                            'slots' => 1, 'saved' => 0.0,
+                            'percent' => $listing->extension_pricing === 'percent' ? (float) $listing->extension_value : null,
+                        ];
+                        $pricing['slots']++;
+                        if ($quoted['is_extension']) {
+                            $pricing['saved'] = max(0, round(round($offer['price'] * $players, 2) - $slotsTotal, 2));
+                        }
+                        $pricing['before'] = round($booking['slots_total'] + $pricing['saved'], 2);
+                        $pricing['after'] = $booking['slots_total'];
+                        $booking['session_pricing'] = $pricing;
+                        $quotedSlots[$position] = $booking;
+                    } else {
+                        $quotedSlots[] = $quoted;
+                    }
                 }
             }
         }

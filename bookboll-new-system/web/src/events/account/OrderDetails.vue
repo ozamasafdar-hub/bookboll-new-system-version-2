@@ -5,6 +5,7 @@ import { Files, MapPin, Clock3, CalendarCheck, Share2, Link2, CreditCard, Receip
 import { useBookingRewards } from '../../customer/providerRewards.js'
 import ServiceTerms from '../../customer/components/ServiceTerms.vue'
 import CheckoutArt from '../checkout/CheckoutArt.vue'
+import BookingInvites from '../invitations/BookingInvites.vue'
 import InvitationEntry from '../invitations/InvitationEntry.vue'
 import { isPreviewEnvironment } from '../../lib/brand.js'
 import { isEmbedded } from '../../lib/embed.js'
@@ -93,6 +94,12 @@ onMounted(()=>{if(props.balance) requestAnimationFrame(()=>{payment.value?.focus
       <section class="panel" ref="payment" tabindex="-1">
         <h2><CreditCard :size="19"/>{{b?t('Booking payments','دفعات الحجز'):t('Order summary','ملخص الطلب')}}</h2>
         <span v-if="b" :class="['tag',statusTone(b.payment_status)]">{{paymentLabel(b)}}</span>
+        <div v-if="b?.sessionPricing?.saved > 0" class="panel">
+          <h3>{{t('Session extension discount','خصم تمديد الحجز')}}</h3>
+          <div class="price"><span>{{t('Court price before extension discount','سعر الملعب قبل خصم التمديد')}}</span><bdi>{{money(b.sessionPricing.before,b.currency)}}</bdi></div>
+          <div class="price"><span>{{t('You saved','وفّرت')}} <bdi v-if="b.sessionPricing.percent">({{b.sessionPricing.percent}}%)</bdi></span><bdi class="tag green">{{money(b.sessionPricing.saved,b.currency)}}</bdi></div>
+          <div class="price"><span>{{t('Court subtotal','إجمالي الملعب')}}</span><bdi>{{money(b.sessionPricing.after,b.currency)}}</bdi></div>
+        </div>
         <div class="price"><span>{{t('Original total','الإجمالي الأصلي')}}</span><bdi dir="ltr">{{sum(showRows,'total')}}</bdi></div>
         <div class="price"><span>{{t('Paid','المدفوع')}}</span><bdi dir="ltr">{{sum(showRows,'paid')}}</bdi></div>
         <div v-if="active.length" class="remaining">
@@ -107,16 +114,15 @@ onMounted(()=>{if(props.balance) requestAnimationFrame(()=>{payment.value?.focus
         <p v-if="!docs.length">{{t('No receipt has been issued yet.','لم يصدر إيصال بعد.')}}</p>
         <router-link class="action" :to="local('/my-documents')"><Files :size="17"/>{{t('My documents','مستنداتي')}}</router-link>
       </section>
-      <section class="panel">
-        <h2><Share2 :size="18"/>{{invitations?t('Private invitations','الدعوات الخاصة'):t('Share the schedule','مشاركة المواعيد')}}</h2>
-        <p v-if="invitations">{{t('Select times and send players a private, free link.','حدّد المواعيد وشارك رابطاً خاصاً مجانياً مع اللاعبين.')}}</p>
+      <BookingInvites v-if="invitations" :bookings="showRows"/>
+      <section v-else class="panel">
+        <h2><Share2 :size="18"/>{{t('Share the schedule','مشاركة المواعيد')}}</h2>
         <button class="action solid" aria-haspopup="dialog" @click="share=true" :disabled="!eligible.some(canShareBooking)">
-          <component :is="b?Share2:ListChecks" :size="17"/>{{b?t('Share link','مشاركة الرابط'):t('Choose bookings','اختيار الحجوزات')}}
+          <Share2 :size="17"/>{{t('Share times','مشاركة المواعيد')}}
         </button>
-        <button v-if="invitations" class="action" aria-haspopup="dialog" @click="share='manage'"><Link2 :size="16"/>{{t('Manage links','إدارة الروابط')}}</button>
         <p v-if="!eligible.some(canShareBooking)">{{t('Only confirmed upcoming times can be shared.','يمكن مشاركة المواعيد القادمة المؤكدة فقط.')}}</p>
       </section>
     </aside>
   </div>
-  <InvitationEntry v-if="share" :current="b?.id" :manage="share==='manage'" :bookings="showRows.map(r=>r.period==='past'?{...r,booking_status:'completed'}:r)" @close="share=false"/>
+  <InvitationEntry v-if="share" :current="b?.id" :bookings="showRows.map(r=>r.period==='past'?{...r,booking_status:'completed'}:r)" @close="share=false"/>
 </template>

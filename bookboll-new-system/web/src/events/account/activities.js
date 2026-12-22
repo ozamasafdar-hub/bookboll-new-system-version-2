@@ -10,6 +10,7 @@ export function accountBooking(row) {
   const ref = /^CHK-[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(row.checkout_reference) ? row.checkout_reference : ''
   return { ...mapCustomerBooking(row), listingId: row.listing_id, venueId: row.venue_id,
     checkoutReference: ref, orderKey: ref || 'single-' + row.id, customerCancellation: !!row.customer_cancellation,
+    sessionPricing: row.session_pricing,
     paid: row.paid_amount == null ? null : Number(row.paid_amount), credit: Number(row.booking_credit || 0),
     timezone: row.timezone, address: row.address, mapUrl: row.map_url, phone: row.phone, documents: row.documents || [] }
 }

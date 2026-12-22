@@ -985,6 +985,10 @@ function generateInvoice() {
 
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Invoice ${esc(bookingRef.value)}</title>
 <style>
+.bdm-session-saving { display:flex;align-items:flex-start;gap:10px;border-radius:12px;padding:13px 15px;margin:12px 0;color:var(--success,#057452);background:color-mix(in srgb,currentColor 9%,transparent);font-size:14px;line-height:1.5 }
+.bdm-session-saving svg {flex:none;margin-top:2px}
+.bdm-session-saving small {display:block;margin-top:3px;color:var(--text)}
+
 
 
   * { box-sizing: border-box; }
@@ -1187,6 +1191,13 @@ function paymentStatusLabel(status) {
             <div class="bdm-section-bar">
               <h3 class="bdm-section-header"><CreditCard :size="18" />Booking payments</h3>
               <ReceiptDocumentActions v-if="can(CAP.ACCEPT_PAYMENTS) && can(CAP.MANAGE_BOOKINGS)" invoice :path="'/admin/bookings/'+booking.id+'/invoice'" title="Booking invoice" :description="[bookingRef,listing?.name].filter(Boolean).join(' · ')"/>
+            </div>
+            <div v-if="booking.session_pricing?.saved > 0" class="bdm-session-saving">
+              <Tag :size="18" aria-hidden="true"/>
+              <div><strong>{{fmtMoney(booking.session_pricing.saved)}} saved</strong> with the
+                <bdi v-if="booking.session_pricing.percent">{{booking.session_pricing.percent}}%</bdi> session extension discount.
+                <small>Court price at checkout · {{fmtMoney(booking.session_pricing.before)}} → {{fmtMoney(booking.session_pricing.after)}}</small>
+              </div>
             </div>
             <div v-if="showBookingTotal" class="bdm-price">
               <span>Booking total <strong>{{ fmtMoney(booking.total) }}</strong></span>

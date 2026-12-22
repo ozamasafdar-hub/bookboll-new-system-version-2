@@ -12,27 +12,12 @@ final class BookingInvitationController extends Controller
         'brand_owner' => 'nullable|string|max:100',
     ];
 
-    private const OFFER = self::ORDER + [
-        'booking_ids' => 'required|array|list|min:1|max:100',
-        'booking_ids.*' => 'required|integer|min:1|distinct',
-        'revision' => 'required|string|size:64',
-        'grouping' => 'required|in:together,date,booking',
-        'approval' => 'required|in:automatic,manual',
-        'places' => 'required|integer|min:1|max:2147483647',
-        'label' => 'required|string|max:80',
-    ];
-
     public function __construct(private readonly BookingInvitations $invitations) {}
 
     private function response(array $data): JsonResponse
     {
         return sendSuccess('Private invitation', $data, logActivity: false)
             ->header('Cache-Control', 'private, no-store');
-    }
-
-    public function index(Request $request): JsonResponse
-    {
-        return $this->response($this->invitations->index($request->validate(self::ORDER)));
     }
 
     private function validated(Request $request, array $rules): array
@@ -43,16 +28,31 @@ final class BookingInvitationController extends Controller
         return $request->validate($rules);
     }
 
-    public function review(Request $request): JsonResponse
+    public function free(Request $request): JsonResponse
     {
-        return $this->response($this->invitations->review($this->validated($request, self::OFFER)));
+        $data = $this->validated($request, self::ORDER);
+
+        return $this->response(['link' => $this->invitations->free($data)]);
     }
 
-    public function store(Request $request): JsonResponse
+    public function paidDraft(Request $request): JsonResponse
     {
-        $data = $this->validated($request, self::OFFER + ['retry_key' => 'required|uuid']);
+        $data = $this->validated($request, self::ORDER + ['paid_places' => 'required|integer|min:1|max:2147483647']);
 
-        return $this->response(['links' => $this->invitations->create($data)]);
+        return $this->response(['paid_places' => $this->invitations->free($data)['paid_places']]);
+    }
+
+    public function join(Request $request): JsonResponse
+    {
+        abort_if($request->query->count(), 422);
+        $data = $this->validated($request, ['token' => 'required|string|size:64|regex:/^[a-f0-9]+$/D']);
+
+        return $this->response($this->invitations->join($data['token']));
+    }
+
+    public function joined(): JsonResponse
+    {
+        return $this->response(['visits' => $this->invitations->joined()]);
     }
 
     public function manage(Request $request, int $id, string $action): JsonResponse

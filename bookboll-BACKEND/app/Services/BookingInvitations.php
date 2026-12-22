@@ -23,78 +23,74 @@ final class BookingInvitations
         BookingEventSchedules::guardPreviewWorkspace();
     }
 
-    public function index(array $data): array
+    public function free(array $data): array
     {
         $owner = $this->owner();
-        $order = $this->schedule->order($owner, $data);
-        $units = $order['units'];
-        $links = BookingInvitation::where('owner_id', $owner)
-            ->whereIn('anchor_booking_id', array_keys($units))
-            ->latest('id')->get()
-            ->filter(fn ($link) => ! array_diff($link->bookingIds(), array_keys($units)))
-            ->map(fn ($link) => $this->schedule->owner($link, $units))->values();
+        $id = (int) $data['booking_id'];
 
-        return [
-            'revision' => $order['revision'],
-            'bookings' => $this->schedule->choices($units),
-            'links' => $links,
-        ];
-    }
-
-    public function review(array $data): array
-    {
-        $owner = $this->owner();
-        $order = $this->schedule->order($owner, $data);
-        $this->checkRevision($order, $data);
-        $plan = $this->schedule->plan($owner, $order, $data);
-
-        return [
-            'revision' => $plan['revision'],
-            'links' => array_map(fn ($link) => $this->schedule->owner($link, $order['units']), $plan['links']),
-        ];
-    }
-
-    private function checkRevision(array $current, array $data): void
-    {
-        abort_unless(hash_equals($current['revision'], $data['revision']), 409, 'Review the updated bookings before continuing.');
-    }
-
-    public function create(array $data): array
-    {
-        $owner = $this->owner();
-
-        return $this->once($owner, 'create', $data, function () use ($owner, $data) {
-            $order = $this->schedule->order($owner, $data, true);
-            $plan = $this->schedule->plan($owner, $order, $data);
-            $this->checkRevision($plan, $data);
-
-            $units = $order['units'];
-            $windows = [];
-            foreach ($plan['links'] as $link) {
-                foreach ($link->schedule as $slot) {
-                    $id = $slot['id'];
-                    if ($units[$id]['places'] === null) {
-                        $windows[$slot['window_key']] ??= [
-                            'window_key' => $slot['window_key'], 'owner_id' => $owner,
-                            'anchor_booking_id' => $id, 'places' => $link->places,
-                        ];
-                        $units[$id]['places'] = $link->places;
-                    }
-                }
-            }
-            if ($windows) {
-                ksort($windows);
-                DB::table('booking_invitation_windows')->insert(array_values($windows));
-            }
-            foreach ($plan['links'] as $link) {
+        return DB::transaction(function () use ($owner, $id, $data) {
+            User::where('status', User::ACTIVE)->lockForUpdate()->findOrFail($owner, ['id']);
+            $link = BookingInvitation::where('anchor_booking_id', $id)->lockForUpdate()->first();
+            $units = $this->schedule->booking($owner, $id, $data['brand_owner'] ?? null);
+            $unit = $units[$id];
+            abort_if($unit['reason'], 409, 'This booking is not available for invitations.');
+            if ($link) {
+                abort_unless($link->owner_id === $owner && $this->schedule->current($link, $units),
+                    409, 'The booking has changed.');
+            } else {
+                $link = new BookingInvitation;
+                $link->owner_id = $owner;
+                $link->anchor_booking_id = $id;
+                $link->schedule = [\Illuminate\Support\Arr::except($unit, ['reason'])];
+                $link->policy_version = \App\Support\BookingEventPolicy::VERSION;
                 $link->version = 1;
+                $link->claimed = 0;
                 $link->paused = false;
                 $link->replaceCredential();
                 $link->save();
             }
+            if (isset($data['paid_places'])) {
+                // Only a private, owner-visible draft. No publication, inventory or money.
+                $link->paid_places = (int) $data['paid_places'];
+                $link->save();
+            }
 
-            return [$plan['links'], $units];
-        });
+            return $this->schedule->owner($link, $units);
+        }, 3);
+    }
+
+    public function join(string $token): array
+    {
+        $guest = $this->owner();
+
+        return DB::transaction(function () use ($guest, $token) {
+            $link = BookingInvitation::where('token_hash', hash('sha256', $token))
+                ->where('paused', false)->lockForUpdate()->firstOrFail();
+            abort_if($guest === $link->owner_id, 409, 'You already own this booking.');
+            $host = User::where('status', User::ACTIVE)->findOrFail($link->owner_id, ['id', 'name']);
+            abort_unless($this->schedule->current($link, $this->schedule->forLink($link, null, true)), 404);
+            $identity = ['invitation_id' => $link->id, 'user_id' => $guest];
+            if (!DB::table('booking_invitation_guests')->where($identity)->exists()) {
+                DB::table('booking_invitation_guests')->insert($identity + ['joined_at' => now()]);
+                $link->increment('claimed');
+            }
+
+            return $this->schedule->recipient($link, $host->name);
+        }, 3);
+    }
+
+    public function joined(): array
+    {
+        $guest = $this->owner();
+        $links = BookingInvitation::whereIn('id', DB::table('booking_invitation_guests')
+            ->select('invitation_id')->where('user_id', $guest))->get();
+        $hosts = User::where('status', User::ACTIVE)->whereIn('id', $links->pluck('owner_id'))->pluck('name', 'id');
+
+        // Pausing or rotating a URL does not revoke existing participation.
+        return $links->filter(fn ($link) => $hosts->has($link->owner_id)
+            && $this->schedule->current($link, $this->schedule->forLink($link)))
+            ->map(fn ($link) => $this->schedule->recipient($link, $hosts[$link->owner_id]))
+            ->sortBy('windows.0.date')->values()->all();
     }
 
     public function manage(int $id, string $action, array $data): array
@@ -118,8 +114,8 @@ final class BookingInvitations
                 $link->save();
             }
 
-            return [[$link], $units];
-        })[0];
+            return [$link, $units];
+        });
     }
 
     /** Serialize overlapping orders for the same host, including a retry from another tab. */
@@ -134,26 +130,17 @@ final class BookingInvitations
             $prior = DB::table('booking_invitation_requests')->where($key)->first();
             if ($prior) {
                 abort_unless(hash_equals($prior->fingerprint, $fingerprint), 409, 'This request was already used.');
-                $ids = json_decode($prior->invitation_ids, true, flags: JSON_THROW_ON_ERROR);
-                $links = BookingInvitation::where('owner_id', $owner)->whereKey($ids)->orderBy('id')->get()->all();
-                abort_unless(count($links) === count($ids), 409);
-                $order = $this->schedule->order($owner, [
-                    'booking_id' => $prior->anchor_booking_id, 'brand_owner' => $data['brand_owner'] ?? null,
-                ], true);
-                $units = $order['units'];
-                foreach ($links as $link) {
-                    abort_unless($this->schedule->current($link, $units), 409, 'This schedule changed.');
-                }
+                $link = BookingInvitation::where('owner_id', $owner)->findOrFail($prior->invitation_id);
+                $units = $this->schedule->forLink($link, $data['brand_owner'] ?? null, true);
+                abort_unless($this->schedule->current($link, $units), 409, 'This schedule changed.');
             } else {
-                [$links, $units] = $write();
+                [$link, $units] = $write();
                 DB::table('booking_invitation_requests')->insert($key + [
-                    'anchor_booking_id' => $links[0]->anchor_booking_id,
-                    'fingerprint' => $fingerprint,
-                    'invitation_ids' => json_encode(array_column($links, 'id'), JSON_THROW_ON_ERROR),
+                    'invitation_id' => $link->id, 'fingerprint' => $fingerprint,
                 ]);
             }
 
-            return array_map(fn ($link) => $this->schedule->owner($link, $units), $links);
+            return $this->schedule->owner($link, $units);
         }, 3);
     }
 

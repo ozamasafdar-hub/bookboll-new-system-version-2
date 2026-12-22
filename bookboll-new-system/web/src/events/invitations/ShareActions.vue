@@ -3,11 +3,15 @@ import { ref, computed, watch } from 'vue'
 import { Share2, Copy, Check, Mail, MessageCircle } from 'lucide-vue-next'
 import { t, arabic } from '../account/labels.js'
 import { webBaseUrl } from '../../lib/appBase.js'
+import { venueDay, venueTime } from '../../lib/bookingOrder.js'
 import { shareUrl } from './schedule.js'
 const props=defineProps({link:Object})
 const url=computed(()=>shareUrl(webBaseUrl(),props.link.token,arabic.value))
-const message=computed(()=>t('You’re invited! Check the full schedule for our game on Bookboll. It’s free to join.',
-  'أنت مدعو! اطّلع على جدول اللعب الكامل على بوكبول. المشاركة مجانية.')+'\n'+url.value)
+const message=computed(()=>{
+  const w=props.link.windows[0]
+  return [t('Join my booking for free on Bookboll','انضم إلى حجزي مجاناً على بوكبول'),w.venue+' · '+w.listing,
+    venueDay(w.date,arabic.value)+' · '+venueTime(w,arabic.value),url.value].join('\n')
+})
 const result=ref('')
 const manual=ref(null)
 const sharing=ref(false)

@@ -11,7 +11,7 @@ import { checkoutSession as heldCheckout, endCheckoutSession } from '../../custo
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
 import { appLang } from '../../lib/autoTranslate.js'
-import { activeBrand, isWhiteLabel } from '../../lib/brand.js'
+import { activeBrand, isWhiteLabel, isPreviewEnvironment } from '../../lib/brand.js'
 import { isEmbedded } from '../../lib/embed.js'
 import { useBookingRewards } from '../../customer/providerRewards.js'
 import { appPromptContext } from '../../lib/mobileApps.js'
@@ -36,6 +36,7 @@ const groups = computed(() => groupBookingTimes(rows.value))
 const ready = computed(() => order.value.status === 'confirmed')
 const awaitingVenue = computed(() => order.value.status === 'pending' && rows.value.length > 0 &&
   rows.value.every(row => row.paymentMethod === 'cash_on_arrival'))
+const eventInvites = typeof location !== 'undefined' && isPreviewEnvironment(location.hostname) && !isEmbedded()
 const shareable = computed(() => (ready.value || order.value.status === 'changed') && rows.value.some(canShareBooking))
 const rewardLabel = useBookingRewards(() => rows.value.length > 0)
 const appContext = computed(() => ready.value ? appPromptContext({
@@ -155,9 +156,10 @@ function money(amount, currency) {
           <h1>{{ status.title }}</h1>
           <p>{{ status.note }}</p>
         </div>
+        <p v-if="shareable && eventInvites">{{arabic?'شارك رابط كل حجز من حجوزاتي لتسهيل دخول اللاعبين إلى الملعب.':'Share each private link from My bookings so players can show their booking at the venue.'}}</p>
         <div class="actions">
-          <button v-if="shareable" type="button" class="action primary" aria-haspopup="dialog" @click="choosing = true">
-            <Share2 :size="17" />{{ t('Share link', 'مشاركة الرابط') }}
+          <button v-if="shareable && (!eventInvites || rows.length===1)" type="button" class="action primary" aria-haspopup="dialog" @click="choosing = true">
+            <Share2 :size="17" />{{ eventInvites ? t('Share free link','مشاركة الرابط المجاني') : t('Share link', 'مشاركة الرابط') }}
           </button>
           <button v-else-if="order.status === 'signin'" type="button" class="action primary" @click="ensureSignedIn()">
             <KeyRound :size="17" />{{ t('Sign in', 'تسجيل الدخول') }}

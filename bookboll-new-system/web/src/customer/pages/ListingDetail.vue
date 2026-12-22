@@ -20,7 +20,7 @@ import ProviderPoints from '../components/ProviderPoints.vue'
 import CheckoutTax from '../components/CheckoutTax.vue'
 import BookingCredit from '../components/BookingCredit.vue'
 import { clearCustomerLoyaltyCache } from '../../lib/customerSession.js'
-import { isWhiteLabel } from '../../lib/brand.js'
+import { isWhiteLabel, isPreviewEnvironment } from '../../lib/brand.js'
 import { getPrefillPhone, saveCustomerPhone } from '../../customer/customerPhones.js'
 import { phoneProblem, dialForIso } from '../../customer/phone.js'
 import { fmt12, dayPeriod, toMinutes, endMinutes, durationLabel } from '../../lib/slots.js'
@@ -340,18 +340,20 @@ const selectedAddons = computed(() => (data.value?.addons || []).map(a => ({ ...
 const fullQuote = computed(() => {
   const dates = Object.keys(selectedByDate.value).filter(d => (selectedByDate.value[d] || []).length).sort()
   let slotsTotal = 0, savings = 0, totalSlots = 0, totalMinutes = 0
+  const combine = typeof location !== 'undefined' && isPreviewEnvironment(location.hostname) && !perPerson.value
   const perDay = dates.map(d => {
     const q = quoteBooking(l.value, selectedByDate.value[d], [], players.value)
     slotsTotal += q.slotsTotal; savings += q.savings; totalSlots += q.totalSlots; totalMinutes += q.totalMinutes
     // A continuous range becomes ambiguous when more than one reservation
     // starts at a particular time. Show each time and its own total instead.
-    return { date: d, subtotal: q.slotsTotal, lines: q.blocks.flatMap(b => b.lines), blocks: q.blocks.flatMap(b => b.lines.some(line => line.count > 1) ? b.lines : [b]) }
+    return { date: d, sessions: combine ? q.sessions : null, subtotal: q.slotsTotal, lines: q.blocks.flatMap(b => b.lines), blocks: q.blocks.flatMap(b => b.lines.some(line => line.count > 1) ? b.lines : [b]) }
   })
   // Summed per slot: custom-slot listings mix lengths, so slots × slot_duration would be wrong.
   const totalHours = totalMinutes / 60
   const pricedAddons = selectedAddons.value.map(a => ({ ...a, amount: addonAmount(a, a.qty, totalHours) }))
   const addonsTotal = pricedAddons.reduce((n, a) => n + a.amount, 0)
-  return { dates, perDay, slotsTotal, savings, totalSlots, totalMinutes, addonsTotal, pricedAddons, total: slotsTotal + addonsTotal,
+  const totalBookings = combine ? perDay.reduce((n,day)=>n+day.sessions.length,0) : totalSlots
+  return { dates, perDay, totalBookings, slotsTotal, savings, totalSlots, totalMinutes, addonsTotal, pricedAddons, total: slotsTotal + addonsTotal,
     playersPerSlot: perPerson.value ? players.value : 1 }
 })
 
@@ -399,7 +401,7 @@ const bookingTerms = ref(null)
 const payMethod = ref('')
 const paymentAttempted = ref(false)
 const paymentMethods = ref(null)
-const slotSubtotals = computed(() => fullQuote.value.perDay.flatMap(day => day.blocks.flatMap(block => block.slotTotals))
+const slotSubtotals = computed(() => fullQuote.value.perDay.flatMap(day => day.sessions?.map(row=>row.total) ?? day.blocks.flatMap(block => block.slotTotals))
   .map((price, i) => price + (i === 0 ? fullQuote.value.addonsTotal : 0)))
 const plan = computed(() => {
   const options = effectivePaymentOptions(data.value?.paymentOptions, { surface: surface.value, providerHasPayout: providerHasPayout.value })
@@ -416,7 +418,7 @@ const bookingUnavailable = computed(() => !!data.value && !selectMode.value && !
 const unavailableMessage = 'Online booking is currently unavailable for this listing. Please contact the venue.'
 const paymentError = computed(() => bookingUnavailable.value ? unavailableMessage : paymentAttempted.value && !paymentSelected.value ? 'Please choose a payment method to continue.' : '')
 // A fixed deposit is charged once per booking, and the server books one slot per booking.
-const bookingCount = computed(() => fullQuote.value.totalSlots || 1)
+const bookingCount = computed(() => fullQuote.value.totalBookings || 1)
 // cur is the VENUE's currency, so the deposit rounds to the same minor unit the server bills in.
 const tax = ref(null), taxBusy = ref(false), taxError = ref(''), taxRetry = ref(0)
 const paySplit = computed(() => {
@@ -1029,7 +1031,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
           <button type="button" class="ld-selbar-cancel" @click="cancelSelect"><ArrowLeft :size="15" /> Back to venues</button>
         </div>
 
-        <CheckoutHeader v-else-if="bookingOpen || step !== 1" :stage="stage" :count="fullQuote.totalSlots"
+        <CheckoutHeader v-else-if="bookingOpen || step !== 1" :stage="stage" :count="fullQuote.totalBookings"
           :listing="l.name" :venue="loc?.name" :busy="saving || selectionPending"
           :payment="step === 2 && paymentSelected ? (payMethod === 'deposit' ? 'Deposit selected' : PAY_LABEL[payMethod]) : ''"
           @back="$event === 0 ? backToSelection() : backToReview()" />

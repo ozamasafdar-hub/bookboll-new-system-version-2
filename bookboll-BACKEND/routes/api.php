@@ -1027,9 +1027,10 @@ Route::prefix('customer')->group(function () {
     Route::middleware(['auth:sanctum', \App\Http\Middleware\RequirePolicyAgreement::class])->group(function () {
         Route::get('preferences', [UserController::class, 'customerPreferences'])->name('customer.preferences');
         Route::prefix('booking-invitations')->controller(BookingInvitationController::class)->group(function () {
-            Route::get('/', 'index');
-            Route::post('review', 'review')->middleware('throttle:60,1');
-            Route::post('/', 'store')->middleware('throttle:20,1');
+            Route::post('free', 'free')->middleware('throttle:60,1');
+            Route::post('paid-draft', 'paidDraft')->middleware('throttle:30,1');
+            Route::post('join', 'join')->middleware('throttle:30,1');
+            Route::get('joined', 'joined');
             Route::post('{id}/{action}', 'manage')->whereNumber('id')
                 ->whereIn('action', ['pause', 'resume', 'replace'])->middleware('throttle:30,1');
         });

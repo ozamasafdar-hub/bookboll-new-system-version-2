@@ -6,13 +6,14 @@ use Illuminate\Database\Eloquent\Model;
 
 final class BookingInvitation extends Model
 {
-    protected $hidden = ['token', 'token_hash', 'schedule', 'owner_id', 'label'];
+    protected $hidden = ['token', 'token_hash', 'schedule', 'owner_id'];
 
     protected $casts = [
         'schedule' => 'array',
         'paused' => 'boolean',
         'token' => 'encrypted',
-        'places' => 'integer',
+        'paid_places' => 'integer',
+        'claimed' => 'integer',
         'version' => 'integer',
     ];
 

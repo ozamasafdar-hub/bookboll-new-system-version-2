@@ -157,6 +157,7 @@ export function quoteBooking(listing, selectedSlots, addonsSelected = [], player
   // Track adjacent times independently for each simultaneous reservation.
   // For 2 at 9 and 3 at 10, only two 10 o'clock slots are extensions.
   const previous = []
+  const sessions = []
   // Match CustomerBookingQuoteService's two-decimal, per-reservation rounding.
   const roundPrice = value => Math.round((value + value * Number.EPSILON) * 100) / 100
   const blocks = groupBlocks(slots).map(block => {
@@ -166,11 +167,17 @@ export function quoteBooking(listing, selectedSlots, addonsSelected = [], player
       const slotTotals = Array.from({ length: count }, (_, copy) => {
         const last = previous[copy]
         const index = last && last.end === s.start_time ? last.index + 1 : 0
-        previous[copy] = { end: s.end_time, index }
         const extension = isExtensionIndex(listing, index)
         if (extension) hasExtension = true
         const price = extension ? extensionSlotPrice(listing, s.price) : Number(s.price) || 0
-        return roundPrice(price * ppl)
+        const cost = roundPrice(price * ppl)
+        const session = index ? last.session : { start:s.start_time, total:0, saved:0 }
+        if (!index) sessions.push(session)
+        session.end = s.end_time
+        session.total = roundPrice(session.total + cost)
+        if (extension) session.saved = roundPrice(Math.max(0, roundPrice(Number(s.price) * ppl) - cost))
+        previous[copy] = { end: s.end_time, index, session }
+        return cost
       })
       const total = roundPrice(slotTotals.reduce((sum, value) => sum + value, 0))
       return { slots: [s], start: s.start_time, end: s.end_time, count, slotTotals, total, hasExtension }
@@ -188,7 +195,7 @@ export function quoteBooking(listing, selectedSlots, addonsSelected = [], player
   const totalHours = totalMinutes / 60
   const pricedAddons = (addonsSelected || []).map(a => ({ ...a, amount: addonAmount(a, a.qty, totalHours) }))
   const addonsTotal = pricedAddons.reduce((n, a) => n + a.amount, 0)
-  return { blocks, slotsTotal, addonsTotal, total: slotsTotal + addonsTotal, totalHours, totalMinutes, totalSlots, pricedAddons, savings: Math.max(0, roundPrice(fullTotal - slotsTotal)) }
+  return { blocks, sessions, slotsTotal, addonsTotal, total: slotsTotal + addonsTotal, totalHours, totalMinutes, totalSlots, pricedAddons, savings: Math.max(0, roundPrice(fullTotal - slotsTotal)) }
 }
 
 /**

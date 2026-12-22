@@ -1,10 +1,9 @@
 <script setup>
 import { computed } from 'vue'
-import { Clock3, MapPin, CalendarDays, BadgeCheck, UserRoundCheck, LockKeyhole, TicketCheck } from 'lucide-vue-next'
+import { Clock3, MapPin, CalendarDays, BadgeCheck, LockKeyhole, TicketCheck } from 'lucide-vue-next'
 import { venueDay, venueTime } from '../../lib/bookingOrder.js'
 import { arabic, t } from '../account/labels.js'
 const props = defineProps({ link:{ type:Object, required:true } })
-const auto = computed(() => props.link.approval === 'automatic')
 const days = computed(() => {
   const groups = new Map()
   for (const w of props.link.windows) {
@@ -32,9 +31,7 @@ const days = computed(() => {
       </div>
     </section>
     <p class="inv-rule">
-      <component :is="auto ? BadgeCheck : UserRoundCheck" :size="19"/>
-      {{auto ? t('Automatic approval for the full schedule.','موافقة تلقائية على كامل الجدول.') :
-        t('One request for all times. The host approves each player.','طلب واحد لجميع المواعيد. يوافق المضيف على كل لاعب.')}}
+      <BadgeCheck :size="18"/>{{t('Anyone with this private link can join for free.','يمكن لأي شخص لديه هذا الرابط الخاص الانضمام مجاناً.')}}
     </p>
   </article>
 </template>

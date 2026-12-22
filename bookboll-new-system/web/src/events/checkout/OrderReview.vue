@@ -32,9 +32,9 @@ const money = amount => [props.currency, Number(amount).toLocaleString(undefined
           <h3>{{ dateLabel(day.date) }}</h3>
           <button :disabled="busy" type="button" :aria-label="t('Edit times for ', 'تعديل مواعيد يوم ') + dateLabel(day.date)" @click="$emit('edit', day.date)"><Pencil :size="15"/> {{ t('Edit times', 'تعديل المواعيد') }}</button>
         </header>
-        <template v-for="line in day.lines" :key="line.start">
+        <template v-for="line in day.lines" :key="line.start + line.end">
           <div v-if="line.gap" class="gap"><Clock :size="14" /> {{ gapLabel(line.gap) }}</div>
-          <details :open="line.count > 1 && quote.totalSlots <= 8">
+          <details :open="(line.count > 1 || line.savings?.some(Boolean)) && quote.totalBookings <= 8">
             <summary>
               <span class="time">
                 <strong>
@@ -42,13 +42,13 @@ const money = amount => [props.currency, Number(amount).toLocaleString(undefined
                   <small v-if="line.overnight">{{ t('Next day', 'اليوم التالي') }}</small>
                 </strong>
                 <span v-if="arabic">عدد الحجوزات في هذا الموعد {{ line.count }}<template v-if="quote.playersPerSlot > 1"> · عدد اللاعبين لكل حجز {{ quote.playersPerSlot }}</template></span>
-                <span v-else>{{ line.count }} {{ line.count === 1 ? 'slot' : 'slots at this time' }}<template v-if="quote.playersPerSlot > 1"> · {{ quote.playersPerSlot }} players per slot</template></span>
+                <span v-else>{{ line.count }} {{ line.count === 1 ? 'booking' : 'bookings' }}<template v-if="quote.playersPerSlot > 1"> · {{ quote.playersPerSlot }} players per slot</template></span>
               </span>
               <strong><bdi>{{ money(line.total) }}</bdi></strong><ChevronDown class="chevron" :size="17"/>
             </summary>
             <div class="units">
               <div v-for="unit in line.units" :key="unit.number" class="row">
-                <span><TicketCheck :size="16"/> {{ t('Booking', 'الحجز') }} {{ unit.number }}</span><bdi>{{ money(unit.amount) }}</bdi>
+                <span><TicketCheck :size="16"/> {{ t('Booking', 'الحجز') }} {{ unit.number }} <small v-if="unit.saved">{{t('Saved','وفّرت')}} {{money(unit.saved)}}</small></span><bdi>{{ money(unit.amount) }}</bdi>
               </div>
             </div>
           </details>
@@ -61,7 +61,7 @@ const money = amount => [props.currency, Number(amount).toLocaleString(undefined
     <aside>
       <h2><ReceiptText :size="21" /> {{ t('Order summary', 'ملخص الحجز') }}</h2>
       <div v-if="remaining" class="timer"><Timer :size="16" /> {{ t('Held for', 'الوقت المتبقي لتأكيد الحجز') }} <bdi dir="ltr">{{ remaining }}</bdi></div>
-      <div class="row"><span v-if="arabic">عدد الحجوزات {{ quote.totalSlots }}</span><span v-else>{{ quote.totalSlots }} {{ quote.totalSlots === 1 ? 'booking' : 'bookings' }}</span><bdi>{{ money(quote.slotsTotal) }}</bdi></div>
+      <div class="row"><span v-if="arabic">عدد الحجوزات {{ quote.totalBookings }}</span><span v-else>{{ quote.totalBookings }} {{ quote.totalBookings === 1 ? 'booking' : 'bookings' }}</span><bdi>{{ money(quote.slotsTotal) }}</bdi></div>
       <div v-if="quote.savings > 0" class="saving"><bdi>{{ money(quote.savings) }}</bdi> {{ t('saved on extensions', 'توفير عند تمديد الحجز') }}</div>
       <div v-for="extra in quote.pricedAddons" :key="extra.id" class="row"><span><bdi>{{ extra.name }}</bdi> × {{ extra.qty }}</span><bdi>{{ money(extra.amount) }}</bdi></div>
       <div class="row total"><span>{{ t('Subtotal', 'المجموع الفرعي') }}</span><bdi>{{ money(quote.total) }}</bdi></div>

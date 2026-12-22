@@ -28,25 +28,9 @@ function invitationBooking(int $id, array $changes = []): array
     ], $changes);
 }
 
-function invitationReview(array $changes = []): array
+function privateBooking(int $id = 1): array
 {
-    $id = $changes['booking_id'] ?? 1;
-    $revision = test()->getJson(INVITATIONS."?booking_id=$id")->assertOk()->json('data.revision');
-    $draft = array_replace([
-        'booking_id' => $id, 'revision' => $revision, 'booking_ids' => range(1, 6),
-        'grouping' => 'together', 'places' => 12, 'approval' => 'manual', 'label' => 'Private team',
-    ], $changes);
-    $review = test()->postJson(INVITATIONS.'/review', $draft)->assertOk()
-        ->assertDontSee('"token"', false)->json('data');
-    $draft['revision'] = $review['revision'];
-    $draft['retry_key'] = (string) Str::uuid();
-
-    return $draft;
-}
-
-function invitationCreate(array $changes = []): array
-{
-    return test()->postJson(INVITATIONS, invitationReview($changes))->assertOk()->json('data.links');
+    return test()->postJson(INVITATIONS.'/free', ['booking_id' => $id])->assertOk()->json('data.link');
 }
 
 beforeEach(function () {
@@ -113,143 +97,68 @@ beforeEach(function () {
         ->actingAs(User::findOrFail(10), 'sanctum');
 });
 
-it('creates one, two or six offers for the same six units without multiplying shared places', function () {
+it('shares exactly one booking directly, with no group, headcount or money', function () {
     $before = DB::table('bookings')->get()->toJson();
-    $draft = invitationReview();
-    expect(DB::table('booking_invitations')->count())->toBe(0);
-    $result = $this->postJson(INVITATIONS, $draft)->assertOk()->assertJsonCount(1, 'data.links')
-        ->assertJsonPath('data.links.0.places', 12)->assertJsonPath('data.links.0.status', 'active')
-        ->assertJsonPath('data.links.0.booking_ids', range(1, 6))->json('data');
-    expect(array_column($result['links'][0]['windows'], 'units'))->toBe([2, 1, 2, 1]);
-    $this->postJson(INVITATIONS, $draft)->assertOk()->assertJsonPath('data', $result);
-    $this->postJson(INVITATIONS, array_replace($draft, ['places' => 20]))->assertConflict();
-    expect(invitationCreate(['grouping' => 'date']))->toHaveCount(2);
-    $six = invitationCreate(['grouping' => 'booking', 'approval' => 'automatic']);
-    expect(array_unique(array_column($six, 'token')))->toHaveCount(6)
-        ->and(array_unique(array_column($six, 'label')))->toHaveCount(6)
-        ->and(DB::table('booking_invitations')->count())->toBe(9)
-        ->and(DB::table('booking_invitation_windows')->count())->toBe(4)
-        ->and(DB::table('booking_invitation_windows')->pluck('places')->unique()->all())->toBe([12])
+    $link = privateBooking();
+    expect(privateBooking()['token'])->toBe($link['token'])
+        ->and(privateBooking(2)['token'])->not->toBe($link['token'])
+        ->and($link['booking_ids'])->toBe([1])
+        ->and($link['paid_places'])->toBeNull()
         ->and(DB::table('bookings')->get()->toJson())->toBe($before);
-    $this->getJson(INVITATIONS.'?booking_id=6')->assertOk()->assertJsonCount(9, 'data.links')
-        ->assertJsonPath('data.bookings.0.places', 12);
+    foreach (['places','label','approval','booking_ids','amount','owner_id'] as $key) {
+        $this->postJson(INVITATIONS.'/free', ['booking_id'=>1,$key=>1])->assertUnprocessable();
+    }
+    $this->postJson(INVITATIONS.'/inspect', ['token'=>$link['token']])->assertOk()
+        ->assertJsonPath('data.host','Sam')->assertJsonPath('data.windows.0.units',1)
+        ->assertDontSee('RES-')->assertDontSee('booking_id')->assertDontSee('token')->assertDontSee('QAR');
+    $this->postJson(INVITATIONS.'/inspect?token='.$link['token'])->assertNotFound();
+});
+
+it('keeps the paid draft separate from unlimited, immediate free membership', function () {
+    $link = privateBooking();
+    $this->postJson(INVITATIONS.'/paid-draft',['booking_id'=>1,'paid_places'=>0])->assertUnprocessable();
+    $this->postJson(INVITATIONS.'/paid-draft',['booking_id'=>1,'paid_places'=>12])->assertOk()->assertJsonPath('data.paid_places',12);
+    expect(privateBooking()['token'])->toBe($link['token']);
+    $this->postJson(INVITATIONS.'/join',['token'=>$link['token']])->assertConflict();
+    DB::table('users')->insert(array_map(fn ($id)=>['id'=>$id,'status'=>'active'],range(12,24)));
+    foreach(range(11,24) as $id){
+        $this->actingAs(User::findOrFail($id),'sanctum');
+        $this->postJson(INVITATIONS.'/free',['booking_id'=>1])->assertNotFound();
+        $this->postJson(INVITATIONS.'/join',['token'=>$link['token']])->assertOk();
+    }
+    $this->postJson(INVITATIONS.'/join',['token'=>$link['token']])->assertOk();
+    $this->getJson(INVITATIONS.'/joined')->assertOk()->assertJsonCount(1,'data.visits')->assertDontSee('paid_places');
+    $this->actingAs(User::findOrFail(10),'sanctum');
+    expect(privateBooking()['claimed'])->toBe(14)->and(privateBooking()['paid_places'])->toBe(12);
+    $this->postJson(INVITATIONS.'/'.$link['id'].'/pause',['version'=>1,'retry_key'=>(string)Str::uuid()])->assertOk();
+    $this->actingAs(User::findOrFail(11),'sanctum');
+    $this->postJson(INVITATIONS.'/join',['token'=>$link['token']])->assertNotFound();
+    $this->getJson(INVITATIONS.'/joined')->assertOk()->assertJsonCount(1,'data.visits');
     DB::table('bookings')->delete();
-    foreach (['booking_invitations', 'booking_invitation_requests', 'booking_invitation_windows'] as $table) {
+    foreach(['booking_invitation_guests','booking_invitation_requests','booking_invitations','payments'] as $table)
         expect(DB::table($table)->count())->toBe(0);
-    }
 });
 
-it('permits anonymous body-only inspection of the exact selected windows without private fields or booking controls', function () {
-    $link = invitationCreate(['booking_ids' => [1, 2, 6]])[0];
-    $token = $link['token'];
-    expect(DB::table('booking_invitations')->value('token'))->not->toBe($token);
-    DB::table('bookings')->insert(invitationBooking(7));
-    DB::table('bookings')->where('id', 3)->update(['status' => 'cancelled']);
-    Auth::forgetGuards();
-    $this->getJson(INVITATIONS.'?booking_id=1')->assertUnauthorized();
-    $this->postJson(INVITATIONS, [])->assertUnauthorized();
-    $this->postJson(INVITATIONS.'/inspect', compact('token'))->assertOk()
-        ->assertHeader('Cache-Control', 'no-store, private')
-        ->assertJsonPath('data', ['host' => 'Sam', 'approval' => 'manual', 'windows' => [
-            ['date' => '2027-01-08', 'start_time' => '18:00:00', 'end_time' => '19:00:00',
-                'end_date' => '2027-01-08', 'timezone' => 'Asia/Qatar', 'venue' => 'Al Sadd', 'listing' => 'Football', 'units' => 2],
-            ['date' => '2027-01-09', 'start_time' => '19:00:00', 'end_time' => '20:00:00',
-                'end_date' => '2027-01-09', 'timezone' => 'Asia/Qatar', 'venue' => 'Al Sadd', 'listing' => 'Football', 'units' => 1],
-        ]])->assertDontSee($token)->assertDontSee('Private team')->assertDontSee('RES-');
-    $this->postJson(INVITATIONS.'/inspect?token='.$token)->assertNotFound();
-    $this->postJson(INVITATIONS.'/inspect', compact('token') + ['booking_ids' => [1]])->assertNotFound();
-    $this->postJson(INVITATIONS.'/inspect', ['token' => str_repeat('1', 64)])->assertNotFound();
-});
-
-it('explains 100 mixed units, accepts a settled deposit and never exposes a foreign booking', function () {
-    DB::table('bookings')->insert(array_map(fn ($id) => invitationBooking($id), range(7, 100)));
-    DB::table('bookings')->insert(invitationBooking(101, ['user_id' => 11]));
-    DB::table('bookings')->where('id', 5)->update(['status' => 'cancelled']);
-    DB::table('bookings')->whereIn('id', [20, 21])->update(['status' => 'pending']);
-    DB::table('payments')->insert(['booking_id' => 21, 'type' => 'deposit', 'status' => 'paid']);
-    DB::table('bookings')->where('id', 50)->update(['record_purpose' => BookingPurpose::BLOCK]);
-    DB::table('booking_histories')->insert(['booking_id' => 75, 'action' => 'user_changed']);
-    $order = $this->getJson(INVITATIONS.'?booking_id=100')->assertOk()->assertJsonCount(100, 'data.bookings')
-        ->assertDontSee('RES-101')->assertDontSee('financial_context')->assertDontSee('checkout_reference')->json('data');
-    expect(array_filter(array_column($order['bookings'], 'reason', 'id')))->toEqual([
-        5 => 'cancelled', 20 => 'pending', 50 => 'not_reservation', 75 => 'transferred',
-    ]);
-    $ids = array_column(array_filter($order['bookings'], fn ($row) => ! $row['reason']), 'id');
-    $draft = invitationReview(['booking_ids' => $ids, 'grouping' => 'booking']);
-    $this->postJson(INVITATIONS, $draft)->assertOk()->assertJsonCount(96, 'data.links');
-    $this->getJson(INVITATIONS.'?booking_id=101')->assertNotFound();
-    $review = $draft;
-    unset($review['retry_key']);
-    $review['revision'] = $this->getJson(INVITATIONS.'?booking_id=1')->json('data.revision');
-    foreach ([5, 20, 50, 75, 101] as $id) {
-        $this->postJson(INVITATIONS.'/review', array_replace($review, ['booking_ids' => [1, $id]]))->assertConflict();
-    }
-    DB::table('payments')->update(['status' => 'refunded']);
-    $current = $this->getJson(INVITATIONS.'?booking_id=21')->assertOk()->json('data.bookings');
-    expect(array_column($current, 'reason', 'id')[21])->toBe('pending');
-});
-
-it('rejects stale reviews, changed scope, payment parameters and partial schedules atomically', function () {
-    $draft = invitationReview(['grouping' => 'booking']);
-    foreach ([
-        ['booking_ids' => [1, 2]], ['approval' => 'automatic'], ['label' => 'Changed'],
-        ['grouping' => 'date'], ['places' => 20], ['brand_owner' => '80'],
-    ] as $changes) {
-        $this->postJson(INVITATIONS, array_replace($draft, $changes))->assertConflict();
-    }
-    foreach ([
-        ['booking_ids' => [1, 1]], ['places' => 0], ['price' => 1], ['access' => 'paid'],
-        ['owner_id' => 11], ['approval' => 'paid'], ['grouping' => 'unknown'], ['retry_key' => 'a'],
-    ] as $changes) {
-        $this->postJson(INVITATIONS, array_replace($draft, $changes))->assertUnprocessable();
-    }
-    DB::table('bookings')->where('id', 6)->update(['date' => '2027-01-10']);
-    $this->postJson(INVITATIONS, $draft)->assertConflict();
-    foreach (['booking_invitations', 'booking_invitation_requests', 'booking_invitation_windows'] as $table) {
-        expect(DB::table($table)->count())->toBe(0);
-    }
-});
-
-it('enforces the authenticated booking owner, provider scope, support restrictions and preview switches', function () {
-    $link = invitationCreate()[0];
-    $path = INVITATIONS.'/'.$link['id'].'/replace';
-    $request = ['version' => 1, 'retry_key' => (string) Str::uuid()];
-    $this->getJson(INVITATIONS.'?booking_id=1&brand_owner=80')->assertOk();
-    $this->getJson(INVITATIONS.'?booking_id=1&brand_owner=81')->assertNotFound();
-    $this->postJson($path, $request + ['brand_owner' => '81'])->assertNotFound();
-    $this->actingAs(User::findOrFail(11), 'sanctum');
-    $this->getJson(INVITATIONS.'?booking_id=1')->assertNotFound();
-    $this->postJson($path, $request)->assertNotFound();
-    $this->actingAs(User::findOrFail(10), 'sanctum');
-    request()->attributes->set('business_support_session', new BusinessSupportSession);
-    expect(fn () => app(BookingInvitations::class)->index(['booking_id' => 1]))
-        ->toThrow(fn (\Symfony\Component\HttpKernel\Exception\HttpException $e) => expect($e->getStatusCode())->toBe(403));
+it('gates private access by preview workspace, business, status and owner',function(){
+    $this->postJson(INVITATIONS.'/free',['booking_id'=>1,'brand_owner'=>'81'])->assertNotFound();
+    $this->postJson(INVITATIONS.'/free',['booking_id'=>1,'brand_owner'=>'80'])->assertOk();
+    DB::table('bookings')->whereIn('id',[2,3])->update(['status'=>'pending']);
+    DB::table('payments')->insert(['booking_id'=>3,'type'=>'deposit','status'=>'paid']);
+    $this->postJson(INVITATIONS.'/free',['booking_id'=>2])->assertConflict();
+    privateBooking(3);
+    $link=privateBooking();
+    request()->attributes->set('business_support_session',new BusinessSupportSession);
+    expect(fn()=>app(BookingInvitations::class)->free(['booking_id'=>1]))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
     request()->attributes->remove('business_support_session');
-    foreach (['booking_events.invitations', 'preview.workspace', 'preview.enabled'] as $flag) {
-        config([$flag => false]);
-        // The existing read-only snapshot middleware only allows its dedicated administrator.
-        $status = $flag === 'preview.workspace' ? 401 : 404;
-        $this->getJson(INVITATIONS.'?booking_id=1')->assertStatus($status);
-        $this->postJson(INVITATIONS.'/inspect', ['token' => $link['token']])->assertStatus($status);
-        config([$flag => true]);
-    }
-    $this->postJson(INVITATIONS.'/inspect', ['token' => $link['token']])->assertOk();
-    DB::table('users')->where('id', 10)->update(['status' => 'blocked']);
-    $this->postJson(INVITATIONS.'/inspect', ['token' => $link['token']])->assertNotFound();
+    config(['booking_events.invitations'=>false]);
+    $this->postJson(INVITATIONS.'/free',['booking_id'=>1])->assertNotFound();
+    $this->postJson(INVITATIONS.'/inspect',['token'=>$link['token']])->assertNotFound();
 });
 
-it('preserves shared use and sibling links when one credential is paused, resumed or replaced', function () {
-    $link = invitationCreate(['booking_ids' => [1, 3, 6]])[0];
-    $sibling = invitationCreate(['booking_ids' => [2]])[0];
-    $duplicate = invitationCreate(['booking_ids' => [1, 3, 6], 'approval' => 'automatic'])[0];
-    expect($duplicate['token'])->not->toBe($link['token']);
-    DB::table('booking_invitation_windows')->where('anchor_booking_id', 1)->update(['claimed' => 7]);
-    $order = $this->getJson(INVITATIONS.'?booking_id=2')->assertOk()->json('data');
-    expect(array_column($order['links'], 'claimed'))->toBe([7, 7, 7]);
-    $this->postJson(INVITATIONS.'/review', [
-        'booking_id' => 1, 'booking_ids' => [1, 2], 'revision' => $order['revision'],
-        'grouping' => 'together', 'places' => 20, 'approval' => 'automatic', 'label' => 'Players',
-    ])->assertConflict();
+it('preserves event attendance and sibling links when one credential is paused, resumed or replaced', function () {
+    $link = privateBooking(1);
+    $sibling = privateBooking(2);
+    DB::table('booking_invitations')->where('id', $link['id'])->update(['claimed' => 7]);
     $path = INVITATIONS.'/'.$link['id'];
     $inspect = INVITATIONS.'/inspect';
     $key = ['version' => 1, 'retry_key' => (string) Str::uuid()];
@@ -267,22 +176,21 @@ it('preserves shared use and sibling links when one credential is paused, resume
     $this->postJson("$path/replace", $request)->assertOk()->assertJsonPath('data.link', $current);
     $this->postJson("$path/replace", ['version' => 3, 'retry_key' => (string) Str::uuid()])->assertConflict();
     expect($current['id'])->toBe($link['id'])->and($current['token'])->not->toBe($link['token'])
-        ->and(DB::table('booking_invitation_windows')->sum('claimed'))->toBe(7);
+        ->and(DB::table('booking_invitations')->sum('claimed'))->toBe(7);
     $this->postJson($inspect, ['token' => $link['token']])->assertNotFound();
-    foreach ([$sibling, $duplicate, $current] as $active) {
+    foreach ([$sibling, $current] as $active) {
         $this->postJson($inspect, ['token' => $active['token']])->assertOk()
             ->assertJsonPath('data.windows', $active['windows']);
     }
 });
 
 it('closes the full offer after any selected visit changes without breaking unrelated visits', function (array $changes) {
-    $link = invitationCreate(['booking_ids' => [1, 6]])[0];
-    $other = invitationCreate(['booking_ids' => [5]])[0];
-    DB::table('bookings')->where('id', 6)->update($changes);
+    $link = privateBooking(1);
+    $other = privateBooking(5);
+    DB::table('bookings')->where('id', 1)->update($changes);
     $this->postJson(INVITATIONS.'/inspect', ['token' => $link['token']])->assertNotFound()
         ->assertDontSee('Al Sadd')->assertDontSee('Private team');
     $this->postJson(INVITATIONS.'/inspect', ['token' => $other['token']])->assertOk();
-    $this->getJson(INVITATIONS.'?booking_id=1')->assertOk()->assertDontSee($link['token']);
     $this->postJson(INVITATIONS.'/'.$link['id'].'/replace', [
         'version' => 1, 'retry_key' => (string) Str::uuid(),
     ])->assertStatus(isset($changes['user_id']) ? 404 : 409);
@@ -294,12 +202,24 @@ it('closes the full offer after any selected visit changes without breaking unre
     'blocked' => [['record_purpose' => BookingPurpose::BLOCK]],
 ]);
 
-it('keeps legacy rows individual and uses venue-local start for expiration', function () {
-    DB::table('bookings')->update(['checkout_reference' => null]);
-    $this->getJson(INVITATIONS.'?booking_id=1')->assertOk()->assertJsonCount(1, 'data.bookings');
-    $link = invitationCreate(['booking_ids' => [1]])[0];
-    $this->travelTo(now('UTC')->setDate(2027, 1, 8)->setTime(15, 0));
-    $this->postJson(INVITATIONS.'/inspect', ['token' => $link['token']])->assertNotFound();
-    $this->getJson(INVITATIONS.'?booking_id=1')->assertOk()->assertJsonPath('data.bookings.0.reason', 'past')
-        ->assertJsonPath('data.links.0.status', 'unavailable')->assertJsonPath('data.links.0.token', null);
-});
+it('prices one booking for every uninterrupted court, applying each extension independently', function (array $counts, array $totals) {
+    Schema::create('special_days', function(Blueprint $t) {
+        $t->id(); $t->integer('venue_id'); $t->integer('listing_id'); $t->string('status'); $t->date('date');
+    });
+    $listing=(new \App\Models\Listing)->forceFill(['id'=>30,'venue_id'=>20,'listing_type'=>'per_space',
+        'base_price'=>100,'extension_pricing'=>'percent','extension_value'=>20]);
+    $listing->setRelation('pricingGroups',new \Illuminate\Database\Eloquent\Collection());
+    $windows=[];
+    foreach($counts as $hour=>$count) if($count) $windows[]=['date'=>'2027-01-08','start_time'=>(10+$hour).':00',
+        'end_time'=>(11+$hour).':00','slot_count'=>$count];
+    $quote=app(\App\Services\CustomerBookingQuoteService::class)->quoteSlots($listing,$windows);
+    expect(array_column($quote['slots'],'subtotal'))->toEqual($totals)
+        ->and($quote['booking_count'])->toBe(count($totals));
+    foreach ($quote['slots'] as $slot) {
+        if($slot['subtotal']>100)expect($slot['session_pricing']['saved'])->toEqual(20)
+            ->and($slot['session_pricing']['percent'])->toEqual(20)
+            ->and($slot['session_pricing']['after'])->toEqual($slot['subtotal']);
+    }
+})->with([
+    [[2,2],[180,180]], [[2,1],[180,100]], [[1,2],[180,100]], [[1,1,1],[280]], [[1,0,1],[100,100]],
+]);

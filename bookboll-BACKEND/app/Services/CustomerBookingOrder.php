@@ -128,6 +128,7 @@ final class CustomerBookingOrder
             'currency' => $currency,
             'due_amount' => $cancelled ? 0 : Money::toMajor($due, $currency),
             'paid_amount' => Money::toMajor($received, $currency),
+            'session_pricing' => $booking->payment_breakdown['session_pricing'] ?? null,
             'booking_credit' => Money::toMajor($paid->where('method', 'account_credit')->sum($minor), $currency),
             'payments' => $booking->payments->map(fn (Payment $payment) =>
                 $payment->only(['type', 'status', 'method', 'currency', 'amount'])),

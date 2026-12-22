@@ -1,31 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { eligibleIds, visibleRows, groupTimes, pickedTimes, planStats, shareUrl, takeInvitation } from '../src/events/invitations/schedule.js'
+import { validHeadcount, shareUrl, takeInvitation } from '../src/events/invitations/schedule.js'
+import { quoteBooking } from '../src/customer/booking.js'
+import { reviewDays } from '../src/events/checkout/review.js'
 
-const rows = Array.from({length:100},(_,i)=>({
-  id:i+1,booking_id:'BKN_'+String(i+1).padStart(3,'0'),
-  venue:{id:7,name:'East Park'},listing:{id:4,name:'Padel',capacity:4},
-  date:i<3?'2027-01-02':'2027-01-04',start_time:i%3===2?'11:00':'10:00',end_time:i%3===2?'12:00':'11:00',
-  reason:({9:'pending',12:'transferred',77:'cancelled',89:'past'})[i]||null,
-}))
-test('A01 one selection supports one, two or six links and keeps simultaneous units distinct',()=>{
-  const units=rows.slice(0,6)
-  assert.deepEqual(['together','date','booking'].map(mode=>planStats(units,mode).links),[1,2,6])
-  assert.deepEqual(groupTimes(units).map(g=>g.units.length),[2,1,2,1])
-  assert.equal(planStats([], 'together').links,0)
+test('independent court sessions have one extension each and agree with order review',()=>{
+  const listing={listing_type:'per_space',extension_pricing:'percent',extension_value:20}
+  for (const [counts,totals] of [[[2,2],[180,180]],[[2,1],[180,100]],[[1,2],[180,100]],[[1,1,1],[280]]]){
+    const windows=counts.map((count,i)=>({start_time:(10+i)+':00',end_time:(11+i)+':00',slot_count:count,price:100}))
+    const q=quoteBooking(listing,windows)
+    const [day]=reviewDays({perDay:[{sessions:q.sessions}]})
+    assert.deepEqual(day.lines.flatMap(line=>line.units.map(u=>u.amount)),totals)
+    assert.equal(q.savings,totals.filter(x=>x>100).length*20)
+  }
 })
-test('A03 a search or page never drops hidden choices or selects ineligible bookings',()=>{
-  assert.equal(eligibleIds(rows).length,96)
-  const selected=[...eligibleIds(visibleRows(rows,'bkn_001')),...eligibleIds(visibleRows(rows,'100'))]
-  assert.deepEqual(selected,[1,100])
-  assert.deepEqual(pickedTimes(rows,[...selected,10,13,78,90,110]).map(r=>r.id),selected)
-  assert.equal(visibleRows(rows,'East Park').length,100)
-})
-test('A06 venue player suggestions never supply a limit. Host allocations are shared',()=>{
-  assert.equal(planStats(rows).limit,null)
-  const reserved=[{places:12},...rows]
-  assert.equal(planStats(reserved).limit,12)
-  assert.equal(planStats([...reserved,{places:8}]).conflict,true)
+test('paid places can exceed the suggested venue capacity',()=>{
+  assert(validHeadcount(12))
+  for(const n of [0,-1,2.1,'',NaN,Infinity]) assert(!validHeadcount(n))
 })
 test('a fragment is stripped before routing. No token in requests, paths or query strings',()=>{
   const token='ef'.repeat(32)

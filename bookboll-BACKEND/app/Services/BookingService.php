@@ -2479,7 +2479,7 @@ class BookingService
     }
 
     /**
-     * Customer marketplace checkout: one booking per selected slot with extension pricing.
+     * Customer marketplace checkout: one booking per quoted court session with extension pricing.
      * Single entry point for HTTP controllers and PaymentService.
      *
      * @param  array|null  $preparedCheckout  Output from prepareCustomerCheckout(); skips re-quote when provided.
@@ -2575,6 +2575,7 @@ class BookingService
 
                 $slotFormData            = $formData;
                 $slotFormData['_tax']    = $preparedCheckout['tax']['slots'][$slotIndex] ?? null;
+                $slotFormData['_session_pricing'] = $slot['session_pricing'] ?? null;
                 $slotFormData['date']    = $slot['date'];
                 $slotFormData['add_ons'] = $isFirst ? ($formData['add_ons'] ?? []) : [];
 
@@ -4038,6 +4039,7 @@ class BookingService
                 'is_free'               => $isPaymentSkipped,
                 'payment_breakdown'     => [
                     ...($tax ? ['tax' => $tax] : []),
+                    ...(!empty($formData['_session_pricing']) ? ['session_pricing' => $formData['_session_pricing']] : []),
                     'deposit_amount'   => $isDepositBooking ? $depositAmount : 0,
                     'deposit_method'   => $isDepositBooking ? PaymentMethod::ONLINE : null,
                     'remaining_amount' => $isDepositBooking ? $remainingAmount : 0,
@@ -5092,6 +5094,7 @@ class BookingService
         $payCur = $booking->currency ?: null;
         $mapped = $this->mapDashboardBooking($booking, $payCur ?: null)
             + $this->bookingRecordStamp($booking, $booking->venue?->timezone_override);
+        $mapped['session_pricing'] = $booking->payment_breakdown['session_pricing'] ?? null;
         $mapped['recorded_payment_summary'] = \App\Support\BookingPaymentSummary::fromBooking($booking);
         if ($booking->status === 'cancelled') {
             $canceller = $booking->cancelled_by ? User::find($booking->cancelled_by) : null;

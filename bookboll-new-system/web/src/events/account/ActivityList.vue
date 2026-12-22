@@ -7,6 +7,8 @@ import { walletMoney } from '../../lib/myWallet.js'
 import { groupBookingTimes, venueDay, venueTime } from '../../lib/bookingOrder.js'
 import { filterActivities, gameUrl, eventClosed, hasPass } from './activities.js'
 import { arabic, t, local, label, sum, paymentLabel, statusTone } from './labels.js'
+import BookingInvites from '../invitations/BookingInvites.vue'
+import JoinedBookings from '../invitations/JoinedBookings.vue'
 import CheckoutArt from '../checkout/CheckoutArt.vue'
 
 const props=defineProps({account:Object,refunds:Array,title:String,scopedSite:Boolean})
@@ -104,6 +106,7 @@ function go(item){
     </select></label>
     <button class="refresh" :aria-label="t('Refresh','تحديث')" @click="emit('refresh')"><RefreshCw :size="17"/></button>
   </div>
+  <JoinedBookings v-if="!scopedSite && filters.period==='upcoming' && ['all','joined'].includes(filters.role) && filters.type!=='events'" :query="filters.q"/>
   <div v-if="!result.visible.length" class="vacant">
     <CalendarDays :size="34"/><h2>{{t('No visits in this view','لا توجد زيارات في هذا العرض')}}</h2>
     <button v-if="filters.q||filters.role!=='all'||filters.type!=='all'" class="action" @click="set({q:'',type:'all',role:'all'})"><X :size="16"/>{{t('Clear filters','مسح الفلاتر')}}</button>
@@ -137,6 +140,7 @@ function go(item){
         <button v-if="item.event && item.period==='upcoming' && hasPass(item.event)" class="action solid" :data-focus="'pass'+item.key" @click="emit('open',{pass:item.event.game.id})"><TicketCheck :size="17"/>{{t('Show pass','عرض البطاقة')}}</button>
         <button v-else-if="!item.event?.host || eventClosed(item.event.game)" class="action soft" :data-focus="'view'+item.key" @click="go(item)">{{item.event?t('View activity','عرض النشاط'):account.orders.get(item.rows[0].orderKey).length>1?t('View order','عرض الطلب'):t('View booking','عرض الحجز')}}<ChevronRight class="flip" :size="16"/></button>
       </div>
+      <BookingInvites v-if="item.period==='upcoming' && item.rows.length" :bookings="item.rows"/>
     </article>
     <div class="pager" v-if="result.pages>1">
       <button class="action" :disabled="result.current===1" @click="page(result.current-1)" :aria-label="t('Previous page','السابق')"><ChevronLeft class="flip" :size="18"/></button>
