@@ -12,7 +12,8 @@ import { facilityPath } from '../../lib/cityPages.js'
 import { hostDraft, saveHostDraft } from '../../customer/hostDraft.js'
 import { loadListing } from '../../customer/data.js'
 import { quoteBooking, isPerPerson, extensionsEnabled, extensionSlotPrice, addonAmount, paymentPlan, paymentSplit, depositTag, effectivePaymentOptions } from '../../customer/booking.js'
-import { loadDayAvailability, buildDaySlots, dayScheduleInfo, quoteBookingTax, createCustomerBookingsMulti, holdSlots, releaseHolds, holdToken, loadMonthAvailability, cheapestAvailableForDay, PAY_MAP } from '../../customer/apiBooking.js'
+import { loadDayAvailability, buildDaySlots, dayScheduleInfo, quoteBookingTax, createCustomerBookingsMulti, holdSlots, releaseSlot, releaseHolds, holdToken, loadMonthAvailability, cheapestAvailableForDay, PAY_MAP } from '../../customer/apiBooking.js'
+import { MAX_ORDER_SLOTS, slotCount, checkoutSlots, checkoutAddonIds } from '../../lib/slotSelection.js'
 import { validatePromo } from '../../lib/promocodes.js'
 import CheckoutRewards from '../components/CheckoutRewards.vue'
 import ProviderPoints from '../components/ProviderPoints.vue'
@@ -101,7 +102,7 @@ const loadingSlots = ref(false)
 // Special-day / weekly-schedule info for the shown date — drives the
 // "Closed — <name>" and "Special hours" notices above the slot grid.
 const daySched = ref(null)
-const selectedByDate = ref({})     // { 'YYYY-MM-DD': [{start_time,end_time,price}] }
+const selectedByDate = ref({})     // { 'YYYY-MM-DD': [{start_time,end_time,price,slot_count}] }
 const players = ref(1)
 const addonQty = ref({})
 const saving = ref(false)
@@ -157,26 +158,28 @@ async function dropHolds() {
   holdExpiresAt.value = 0
   await releaseHolds(l.value)
 }
-// Reserve every currently-selected slot (across all dates) the moment selection changes,
-// so the customer's picks are locked in while they keep choosing — and the countdown runs
-// live from the first pick. Returns { ok }; ok:false means a slot was just taken.
-let syncing = false
-async function syncHolds() {
+// Each hold sets the absolute count for one window. A removed window needs an
+// explicit unlock even when the shopper is keeping other times in the cart.
+async function syncHolds({ changed, removed, day } = {}) {
   if (selectMode.value) return { ok: true }   // host-game picker doesn't reserve
   const generation = listingLoad, listing = l.value
   const selection = { ...selectedByDate.value }
-  const dates = Object.keys(selectedByDate.value).filter(d => (selectedByDate.value[d] || []).length)
+  const dates = Object.keys(selection).filter(d => selection[d]?.length)
   if (!dates.length) { await dropHolds(); clearCheckoutSession(); return { ok: true } }
-  syncing = true
-  let earliest = null, bad = null
-  for (const d of dates) {
-    const held = await holdSlots(listing, d, selection[d], { purpose: selectMode.value ? 'event' : 'booking' })
-    if (generation !== listingLoad) { syncing = false; return { ok: false, stale: true } }
-    if (!held.ok) { bad = { date: d, start_time: held.start_time, reason: held.reason }; break }
+  if (removed) {
+    if (selection[day]?.length) await Promise.all(removed.map(slot => releaseSlot(listing, day, slot)))
+    else await releaseHolds(listing, day)
+  }
+  // A +/- tap should only update its own hold. Keep the earlier expiry of any
+  // other holds. Revalidate every window on resume and before checkout.
+  const onlyChanged = changed && holdActive.value
+  let earliest = onlyChanged && (dates.length > 1 || selection[day].length > 1) ? holdExpiresAt.value : null
+  for (const d of onlyChanged ? [day] : dates) {
+    const held = await holdSlots(listing, d, onlyChanged ? [changed] : selection[d])
+    if (generation !== listingLoad || selection[d] !== selectedByDate.value[d]) return { ok: false, stale: true }
+    if (!held.ok) return { ok: false, date: d, start_time: held.start_time, reason: held.reason }
     if (held.expiresAt) { const t = new Date(held.expiresAt).getTime(); earliest = earliest ? Math.min(earliest, t) : t }
   }
-  syncing = false
-  if (bad) return { ok: false, ...bad }
   if (earliest) { startHoldTimer(earliest); writeCheckoutSession(earliest) }   // real holds → live countdown + resumable session (degraded → neither)
   return { ok: true }
 }
@@ -200,6 +203,8 @@ function writeCheckoutSession(expEpoch) {
     currency: cur.value,
     total: fullQuote.value.total,
     slotCount: fullQuote.value.totalSlots,
+    players: players.value,
+    addonQty: { ...addonQty.value },
     whenLabel: sessionWhenLabel(),
     selectionByDate: JSON.parse(JSON.stringify(selectedByDate.value)),
     expiresAt: expEpoch,
@@ -248,7 +253,7 @@ const slotPriceMap = computed(() => {
   if (!canExtend.value) return m
   for (const b of dayQuote.value.blocks) {
     b.slots.forEach((s, i) => {
-      const disc = i === 1
+      const disc = b.lines[i].hasExtension
       m[s.start_time] = disc ? { price: extensionSlotPrice(l.value, s.price), disc: true } : { price: Number(s.price), disc: false }
     })
     if (b.slots.length === 1) {
@@ -264,7 +269,22 @@ function isDisc(s) { return !!slotPriceMap.value[s.start_time]?.disc }
 // Hide times that have already passed today — they're never bookable and just
 // clutter the grid (booked/full FUTURE slots are still shown so the user can see
 // what's taken and pick an adjacent time).
-const visibleSlots = computed(() => slots.value.filter(s => !s.past))
+const visibleSlots = computed(() => {
+  const selectedLines = new Map(dayQuote.value.blocks.flatMap(block => block.lines).map(line => [line.start, line]))
+  return slots.value.filter(s => !s.past).map(s => {
+    const line = selectedLines.get(s.start_time)
+    const count = line?.count || 0
+    const available = availableForTime(s)
+    const limit = Math.min(available, s.slotCountLimit ?? s.capacity ?? 1, MAX_ORDER_SLOTS - fullQuote.value.totalSlots + count)
+    const adjustable = !selectMode.value && !!count && (count > 1 || limit > 1)
+    // A time can include a mixture of extension and standard rates.
+    const rates = new Map()
+    for (const price of line?.slotTotals || []) rates.set(price, (rates.get(price) || 0) + 1)
+    const playersPerSlot = !selectMode.value && perPerson.value && count && players.value > 1 ? players.value : 0
+    return { ...s, count, limit, adjustable, total: line?.total, rates, playersPerSlot, remaining: Math.max(0, available - count) }
+  })
+})
+const hasMultipleSlots = computed(() => !selectMode.value && visibleSlots.value.some(s => s.available && s.limit > 1))
 
 // Price heat-map for the day: green = cheapest tier, amber = mid, red = priciest.
 // Ranked over the day's DISTINCT prices so all three colours show even when prices
@@ -286,8 +306,8 @@ const offers = computed(() => {
   const out = []
   for (const b of dayQuote.value.blocks) {
     if (b.slots.length > 1) continue   // this run already hit its discount cap
-    const next = slots.value.find(x => x.start_time === b.end && x.available && !selectedSet.value.has(x.start_time))
-    if (next) { const full = Number(next.price), ext = extensionSlotPrice(l.value, full); out.push({ slot: { start_time: next.start_time, end_time: next.end_time, price: next.price }, fullPrice: full, extPrice: ext, savings: Math.max(0, full - ext), savePct: full > 0 ? Math.round((1 - ext / full) * 100) : 0 }) }
+    const next = visibleSlots.value.find(x => x.start_time === b.end && x.available && x.limit > 0 && !x.count)
+    if (next) { const full = Number(next.price), ext = extensionSlotPrice(l.value, full); out.push({ slot: next, fullPrice: full, extPrice: ext, savings: Math.max(0, full - ext), savePct: full > 0 ? Math.round((1 - ext / full) * 100) : 0 }) }
   }
   return out
 })
@@ -301,13 +321,16 @@ const fullQuote = computed(() => {
   const perDay = dates.map(d => {
     const q = quoteBooking(l.value, selectedByDate.value[d], [], players.value)
     slotsTotal += q.slotsTotal; savings += q.savings; totalSlots += q.totalSlots; totalMinutes += q.totalMinutes
-    return { date: d, blocks: q.blocks }
+    // A continuous range becomes ambiguous when more than one reservation
+    // starts at a particular time. Show each time and its own total instead.
+    return { date: d, blocks: q.blocks.flatMap(b => b.lines.some(line => line.count > 1) ? b.lines : [b]) }
   })
   // Summed per slot: custom-slot listings mix lengths, so slots × slot_duration would be wrong.
   const totalHours = totalMinutes / 60
   const pricedAddons = selectedAddons.value.map(a => ({ ...a, amount: addonAmount(a, a.qty, totalHours) }))
   const addonsTotal = pricedAddons.reduce((n, a) => n + a.amount, 0)
-  return { dates, perDay, slotsTotal, savings, totalSlots, totalMinutes, addonsTotal, pricedAddons, total: slotsTotal + addonsTotal }
+  return { dates, perDay, slotsTotal, savings, totalSlots, totalMinutes, addonsTotal, pricedAddons, total: slotsTotal + addonsTotal,
+    playersPerSlot: perPerson.value ? players.value : 1 }
 })
 
 // A restored checkout session or a bot deep-link arrives with slots already selected —
@@ -332,8 +355,8 @@ async function applyPromo() {
     listingId: l.value?.id || route.params.id,
     paymentMethod: PAY_MAP[payMethod.value],
     surface: surface.value, bookingCount: bookingCount.value,
-    slots: Object.entries(selectedByDate.value).flatMap(([date, slots]) => slots.map(s => ({ date, start_time: s.start_time, end_time: s.end_time, quantity: players.value || 1 }))),
-    addOns: selectedAddons.value.map(a => a.id),
+    slots: checkoutSlots(selectedByDate.value, players.value),
+    addOns: checkoutAddonIds(selectedAddons.value),
   })
   promoBusy.value = false
   if (!res.ok) { promo.value = null; promoError.value = res.reason; return }
@@ -430,7 +453,11 @@ const PAY_DESC = {
 const rewardSelection = ref(null)
 const rewardsControl = ref(null)
 const rewardsCountryId = computed(() => loc.value?.country_id || l.value?.country_id || null)
-const rewardsCheckout = computed(() => ({listing_id:l.value?.id,venue_id:loc.value?.id,selection_by_date:selectedByDate.value,addons:selectedAddons.value.map(a=>({id:a.id,qty:a.qty})),players:players.value,payment_method:PAY_MAP[payMethod.value],promocode:promo.value?.code?.code || null,surface:surface.value}))
+const rewardsCheckout = computed(() => ({
+  listing_id: l.value?.id, venue_id: loc.value?.id, surface: surface.value,
+  slots: checkoutSlots(selectedByDate.value, players.value), add_ons: checkoutAddonIds(selectedAddons.value),
+  payment_method: PAY_MAP[payMethod.value], promocode: promo.value?.code?.code || null,
+}))
 const providerSelection = ref(null), providerActive = ref(false)
 function providerStatus(active) {
   providerActive.value = active
@@ -522,10 +549,16 @@ async function load() {
   const resumed = !selectMode.value && active && sess.listingId === route.params.id
   if (resumed) {
     selectedByDate.value = JSON.parse(JSON.stringify(sess.selectionByDate || {}))
+    players.value = perPerson.value ? Math.max(1, Math.min(maxPlayers.value, Number(sess.players) || 1)) : 1
+    addonQty.value = { ...sess.addonQty }
     const firstDate = Object.keys(selectedByDate.value).sort()[0]
     if (firstDate) date.value = firstDate              // show the day their slots are on
     startHoldTimer(Number(sess.expiresAt))             // resume the live countdown
-    syncHolds()                                        // re-validate + refresh expiry on the server
+    selectionPending.value = true
+    const held = await syncHolds()
+    if (generation !== listingLoad) return
+    selectionPending.value = false
+    if (!held.ok && !held.stale) err.value = held.reason || 'Availability changed. Review your selected slots.'
   }
   // Deep link from the WhatsApp booking bot (…?d=YYYY-MM-DD&t=HH:MM): jump to that day and
   // pre-select the slot. Skipped for host-select mode, when resuming THIS listing, and — most
@@ -597,7 +630,7 @@ onMounted(load)
 // Switching between two listings REUSES this component (param-only route change), so clear
 // the previous listing's selection + local hold UI before load() restores any session for the new one.
 watch(() => route.params.id, () => {
-  selectedByDate.value = {}; step.value = 1
+  selectedByDate.value = {}; step.value = 1; selectionPending.value = false
   bookingOpen.value = false; lightbox.value = false; success.value = null
   payMethod.value = ''; paymentAttempted.value = false
   addonQty.value = {}; players.value = 1; err.value = ''; removePromo()
@@ -634,6 +667,7 @@ useSeo(() => {
 })
 
 async function goCheckout() {
+  if (selectionPending.value || saving.value) return
   err.value = ''
   if (bookingUnavailable.value) { err.value = unavailableMessage; return }
   holdExpiredMsg.value = false
@@ -649,6 +683,7 @@ async function goCheckout() {
   saving.value = true
   const res = await syncHolds()
   saving.value = false
+  if (res.stale) return
   if (!res.ok) { err.value = res.reason || 'One of your times was just taken — please pick another slot.'; loadDay(); return }
   step.value = 2
   if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -657,72 +692,119 @@ async function goCheckout() {
 // doesn't lose them — they're only released on expiry, an empty selection, or leaving.
 function backToSelection() { step.value = 1 }
 
-function setDay(day, arr) { selectedByDate.value = { ...selectedByDate.value, [day]: arr } }
+function setDay(day, arr) {
+  const next = { ...selectedByDate.value }
+  if (arr.length) next[day] = arr
+  else delete next[day]
+  selectedByDate.value = next
+}
 // Day/night glyph per slot — 7:00 vs 19:00 at a glance (AM/PM trips people up).
 const periodIcon = (t) => (dayPeriod(t) === 'day' ? Sun : Moon)
 
 const selectionPending = ref(false)
-function selectionUsesLastSpace(slot) {
-  if (selectedSet.value.has(slot.start_time)) return false
+// The API excludes this device's holds. Deduct the peak number of *other*
+// reservations overlapping this window, including simultaneous copies.
+function availableForTime(slot) {
   const start = toMinutes(slot.start_time)
   const end = toMinutes(slot.end_time)
   const finish = end > start ? end : end + 1440
   const changes = new Map()
   for (const pick of selected.value) {
+    if (pick.start_time === slot.start_time) continue
     const from = toMinutes(pick.start_time)
     const until = toMinutes(pick.end_time)
     const enters = Math.max(start, from)
     const leaves = Math.min(finish, until > from ? until : until + 1440)
     if (enters >= leaves) continue
-    changes.set(enters, (changes.get(enters) || 0) + 1)
-    changes.set(leaves, (changes.get(leaves) || 0) - 1)
+    changes.set(enters, (changes.get(enters) || 0) + slotCount(pick))
+    changes.set(leaves, (changes.get(leaves) || 0) - slotCount(pick))
   }
-  let used = 0
+  let used = 0, peak = 0
   for (const [, change] of [...changes].sort(([a], [b]) => a - b)) {
     used += change
-    if (used >= (slot.spacesLeft ?? 1)) return true
+    peak = Math.max(peak, used)
   }
-  return false
+  return Math.max(0, (slot.spacesLeft ?? 1) - peak)
+}
+function selectionUsesLastSpace(slot) {
+  return !selectedSet.value.has(slot.start_time) && (slot.remaining ?? availableForTime(slot)) < 1
 }
 async function toggleSlot(s, userAction = true) {
   if (!s.available || selectionPending.value || selectionUsesLastSpace(s)) return
   if (bookingUnavailable.value) { err.value = unavailableMessage; return }
+  if (!selectMode.value && !selectedSet.value.has(s.start_time) && fullQuote.value.totalSlots >= MAX_ORDER_SLOTS) {
+    err.value = `You can book up to ${MAX_ORDER_SLOTS} slots in one order.`
+    return
+  }
   selectionPending.value = true
   const generation = listingLoad, selectedDay = date.value
   const item = { kind: 'listing', id: l.value.id, currency: loc.value?.currency || serverCurrency.value }
   try {
-  err.value = ''; holdExpiredMsg.value = false
-  const cartBefore = fullQuote.value.total
-  const arr = selected.value
-  const i = arr.findIndex(x => x.start_time === s.start_time)
-  if (i >= 0) {
-    setDay(date.value, arr.filter((_, idx) => idx !== i))   // deselect → reconcile releases it
-    await syncHolds()
-  } else {
-    setDay(date.value, [...arr, { start_time: s.start_time, end_time: s.end_time, price: s.price }])
-    item.value = Math.max(0, fullQuote.value.total - cartBefore)
-    const res = await syncHolds()   // reserve it immediately so no one else can grab it
-    if (generation !== listingLoad || selectedDay !== date.value || res.stale) return
-    if (!res.ok) {                  // someone just took it between render and tap
-      setDay(selectedDay, selected.value.filter(x => x.start_time !== s.start_time))
-      err.value = res.reason || 'That time was just taken — please choose another.'
-      loadDay()
-    } else if (userAction && !selectMode.value) {
-      trackStorefrontEvent('AddToCart', item)
+    err.value = ''; holdExpiredMsg.value = false
+    const cartBefore = fullQuote.value.total
+    const arr = selected.value
+    const i = arr.findIndex(x => x.start_time === s.start_time)
+    if (i >= 0) {
+      setDay(date.value, arr.filter((_, idx) => idx !== i))
+      await syncHolds({ day: selectedDay, removed: [s] })
+    } else {
+      const changed = { start_time: s.start_time, end_time: s.end_time, price: s.price, slot_count: 1 }
+      setDay(date.value, [...arr, changed])
+      item.value = Math.max(0, fullQuote.value.total - cartBefore)
+      const res = await syncHolds({ day: selectedDay, changed })
+      if (generation !== listingLoad || res.stale) return
+      if (!res.ok) {                  // someone just took it between render and tap
+        setDay(selectedDay, arr)
+        err.value = res.reason || 'That time was just taken — please choose another.'
+        loadDay()
+      } else if (userAction && !selectMode.value) {
+        trackStorefrontEvent('AddToCart', item)
+      }
     }
-  }
-  } finally { selectionPending.value = false }
+  } finally { if (generation === listingLoad) selectionPending.value = false }
+}
+async function stepSlot(s, delta) {
+  if (selectMode.value || selectionPending.value || saving.value || bookingUnavailable.value) return
+  const generation = listingLoad, day = date.value
+  const before = selected.value
+  const pick = before.find(item => item.start_time === s.start_time)
+  if (!pick || !s.adjustable || slotCount(pick) !== s.count) return
+  const count = s.count + delta
+  if (count < 1 || (delta > 0 && count > s.limit)) return
+  const cartBefore = fullQuote.value.total
+  selectionPending.value = true
+  err.value = ''
+  const changed = { ...pick, slot_count: count }
+  setDay(day, before.map(item => item === pick ? changed : item))
+  try {
+    const res = await syncHolds({ day, changed })
+    if (generation !== listingLoad || res.stale) return
+    if (!res.ok) {
+      setDay(day, before)
+      err.value = res.reason || 'Availability changed. Try fewer slots or choose another time.'
+      loadDay()
+    } else if (delta > 0) {
+      trackStorefrontEvent('AddToCart', { kind: 'listing', id: l.value.id, currency: cur.value,
+        value: Math.max(0, fullQuote.value.total - cartBefore) })
+    }
+  } finally { if (generation === listingLoad) selectionPending.value = false }
 }
 async function addExtension(o) {
   return toggleSlot({ ...o.slot, available: true })
 }
-function clearDay(day) { const c = { ...selectedByDate.value }; delete c[day]; selectedByDate.value = c; syncHolds() }
-function removeBlock(day, block) {
+function clearDay(day) { return removeBlock(day, { slots: selectedByDate.value[day] }) }
+async function removeBlock(day, block) {
+  if (saving.value || selectionPending.value) return
   const starts = new Set((block.slots || []).map(s => s.start_time))
   const rest = (selectedByDate.value[day] || []).filter(s => !starts.has(s.start_time))
-  if (rest.length) setDay(day, rest); else clearDay(day)
-  syncHolds()
+  setDay(day, rest)
   if (!fullQuote.value.dates.length) step.value = 1   // nothing left to check out → back to selection
+  selectionPending.value = true
+  const generation = listingLoad
+  try {
+    const res = await syncHolds({ day, removed: block.slots })
+    if (!res.ok && !res.stale) err.value = res.reason || 'Availability changed. Review your selected slots.'
+  } finally { if (generation === listingLoad) selectionPending.value = false }
 }
 function removeAddon(a) { addonQty.value = { ...addonQty.value, [a.id]: 0 } }
 function stepAddon(a, d) {
@@ -766,7 +848,7 @@ watch(() => step.value === 2 && !success.value && !selectMode.value && paymentSe
   }, { immediate: true })
 
 async function confirm() {
-  if (saving.value || taxBusy.value || taxError.value) return
+  if (saving.value || selectionPending.value || taxBusy.value || taxError.value) return
   err.value = ''
   if (!requirePaymentMethod()) return
   if (rewardSelection.value && !rewardsControl.value?.validate()) { err.value = 'Review your refreshed points discount before confirming.'; return }
@@ -847,7 +929,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
           <h3>You're booked!</h3>
           <template v-for="day in success.perDay" :key="day.date">
             <div class="ld-success-day">{{ fmtDate(day.date) }}</div>
-            <div v-for="(b, i) in day.blocks" :key="i" class="ld-success-line"><Clock :size="14" /> {{ fmtTime(b.start) }} – {{ fmtTime(b.end) }}</div>
+            <div v-for="(b, i) in day.blocks" :key="i" class="ld-success-line"><Clock :size="14" /> {{ fmtTime(b.start) }} – {{ fmtTime(b.end) }} <strong v-if="b.count > 1" dir="ltr">× {{ b.count }}</strong></div>
           </template>
           <div class="ld-success-total">
             <template v-if="success.method === 'deposit'">Paid online <strong>{{ success.currency }} {{ Number(success.paidOnline).toLocaleString() }}</strong><span v-if="success.loyaltyDiscount"> + {{ success.currency }} {{ Number(success.loyaltyDiscount).toLocaleString() }} in rewards</span> <span class="ld-plan-nr">non-refundable deposit</span> · <strong>{{ success.currency }} {{ Number(success.arrival).toLocaleString() }}</strong> at the venue</template>
@@ -945,6 +1027,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
               <span v-if="canExtend && !selectMode" class="ld-ext-hint"><Sparkles :size="13" /> First adjacent slot discounted</span>
             </div>
             <div v-if="selectMode" class="ld-select-hint"><Info :size="13" /> Pick one or more times on this day — your {{ selectKind }}'s length is set by what you book (same day only).</div>
+            <p v-if="!loadingSlots && hasMultipleSlots" class="ld-count-hint">Select a time, then use + to book more slots at that same time.</p>
             <div v-if="loadingSlots" class="ld-slots-msg"><Loader :size="16" class="ld-spin" /> Loading times…</div>
             <div v-else-if="daySched?.closed" class="ld-slots-msg ld-closed-msg">
               <!-- A calendar that is not out yet gets the server's own sentence;
@@ -958,19 +1041,42 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
               <Info :size="13" /> Special hours on this date<template v-if="daySched.name && daySched.name !== 'Special schedule'"> — {{ daySched.name }}</template>
             </div>
             <div v-if="!loadingSlots && !daySched?.closed && visibleSlots.length" class="ld-slots">
-              <button v-for="s in visibleSlots" :key="s.start_time" class="ld-slot"
-                :class="[{ on: selectedSet.has(s.start_time), taken: !s.available || selectionUsesLastSpace(s) }, s.available ? tierClass(s) : '']"
-                :disabled="!s.available || selectionPending || selectionUsesLastSpace(s)" :aria-pressed="selectedSet.has(s.start_time)" @click="toggleSlot(s)">
-                <span class="ld-slot-heading"><span class="ld-slot-time"><component :is="periodIcon(s.start_time)" :size="14" class="ld-slot-sun" :class="`p-${dayPeriod(s.start_time)}`" />{{ fmtTime(s.start_time) }}</span><span class="ld-slot-choice" aria-hidden="true"><Check v-if="selectedSet.has(s.start_time)" :size="13" /></span></span>
-                <span class="ld-slot-endt">to {{ fmtTime(s.end_time) }}</span>
-                <span v-if="selectionUsesLastSpace(s) && s.available" class="ld-slot-x">Overlaps your selection</span>
-                <template v-else-if="s.available">
-                  <small v-if="s.last_minute_discount_pct" class="ld-last-minute">{{ s.last_minute_discount_pct }}% last-minute offer</small>
-                  <span class="ld-slot-price" :class="{ disc: !selectMode && isDisc(s) }">{{ cur }} {{ Number(selectMode ? s.price : priceFor(s)).toLocaleString() }}<s v-if="s.last_minute_discount_pct || (!selectMode && isDisc(s))" class="ld-slot-was">{{ Number(s.original_price || s.price).toLocaleString() }}</s></span>
-                  <span class="ld-slot-meta"><span v-if="!selectMode && isDisc(s)" class="ld-slot-discount">↓ Extension</span><span v-if="showSpacesLeft && s.capacity > 1" class="ld-slot-left">{{ s.spacesLeft }} left</span></span>
-                </template>
-                <span v-else class="ld-slot-x">{{ s.siblingTaken ? 'In this event' : (s.past ? 'Passed' : (s.capacity > 1 ? 'Full' : 'Booked')) }}</span>
-              </button>
+              <div v-for="s in visibleSlots" :key="s.start_time" class="ld-slot-option" :class="{ adjustable: s.adjustable }">
+                <button type="button" class="ld-slot"
+                  :class="[{ on: selectedSet.has(s.start_time), taken: !s.available || selectionUsesLastSpace(s) }, s.available ? tierClass(s) : '']"
+                  :disabled="!s.available || saving || selectionUsesLastSpace(s)" :aria-disabled="selectionPending || undefined" :aria-pressed="selectedSet.has(s.start_time)" @click="toggleSlot(s)">
+                  <span class="ld-slot-heading"><span class="ld-slot-time"><component :is="periodIcon(s.start_time)" :size="14" class="ld-slot-sun" :class="`p-${dayPeriod(s.start_time)}`" />{{ fmtTime(s.start_time) }}</span><span class="ld-slot-choice" aria-hidden="true"><Check v-if="selectedSet.has(s.start_time)" :size="13" /></span></span>
+                  <span class="ld-slot-endt">to {{ fmtTime(s.end_time) }}</span>
+                  <span v-if="selectionUsesLastSpace(s) && s.available" class="ld-slot-x">Overlaps your selection</span>
+                  <template v-else-if="s.available">
+                    <small v-if="s.last_minute_discount_pct" class="ld-last-minute">{{ s.last_minute_discount_pct }}% last-minute offer</small>
+                    <template v-if="s.count > 1 || s.playersPerSlot">
+                      <span class="ld-slot-price"><bdi data-no-translate>{{ cur }} {{ s.total.toLocaleString() }}</bdi></span>
+                      <template v-if="s.count > 1">
+                        <span v-for="[rate, n] in s.rates" :key="rate" class="ld-slot-rate"><bdi data-no-translate dir="ltr">{{ n }} × {{ cur }} {{ rate.toLocaleString() }}</bdi></span>
+                      </template>
+                      <span v-if="s.playersPerSlot" class="ld-slot-rate">{{ s.playersPerSlot }} players per slot</span>
+                    </template>
+                    <span v-else class="ld-slot-price" :class="{ disc: !selectMode && isDisc(s) }">{{ cur }} {{ Number(selectMode ? s.price : priceFor(s)).toLocaleString() }}<s v-if="s.last_minute_discount_pct || (!selectMode && isDisc(s))" class="ld-slot-was">{{ Number(s.original_price || s.price).toLocaleString() }}</s></span>
+                    <span class="ld-slot-meta">
+                      <span v-if="!selectMode && isDisc(s)" class="ld-slot-discount">↓ Extension</span>
+                      <span v-if="s.adjustable && s.count >= s.limit" class="ld-slot-left">Limit reached</span>
+                      <template v-else><span v-if="showSpacesLeft && s.capacity > 1" class="ld-slot-left">{{ s.remaining }} left</span></template>
+                    </span>
+                  </template>
+                  <span v-else class="ld-slot-x">{{ s.siblingTaken ? 'In this event' : (s.past ? 'Passed' : (s.capacity > 1 ? 'Full' : 'Booked')) }}</span>
+                </button>
+                <div v-if="s.adjustable" class="ld-slot-count" role="group" :aria-label="`Slots at ${fmtTime(s.start_time)}`">
+                  <span>Slots at this time</span>
+                  <div class="ld-count-controls">
+                    <button type="button" :aria-label="`Decrease slots at ${fmtTime(s.start_time)}`"
+                      :disabled="s.count <= 1 || saving" :aria-disabled="selectionPending || undefined" @click="stepSlot(s, -1)"><Minus :size="17" /></button>
+                    <output aria-live="polite" aria-atomic="true"><bdi>{{ s.count }}</bdi><span class="ld-count-sr"> slots at {{ fmtTime(s.start_time) }}, {{ cur }} {{ s.total.toLocaleString() }}</span></output>
+                    <button type="button" :aria-label="`Increase slots at ${fmtTime(s.start_time)}`"
+                      :disabled="s.count >= s.limit || saving" :aria-disabled="selectionPending || undefined" @click="stepSlot(s, 1)"><Plus :size="17" /></button>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <p v-if="err" class="ld-err" role="alert">{{ err }}</p>
@@ -987,7 +1093,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
             </button>
 
             <template v-if="perPerson && maxPlayers > 1">
-              <h2 class="ld-h2">How many players?</h2>
+              <h2 class="ld-h2">{{ hasMultipleSlots ? 'How many players per slot?' : 'How many players?' }}</h2>
               <div class="ld-stepper">
                 <button @click="players = Math.max(1, players - 1)" :disabled="players <= 1"><Minus :size="16" /></button>
                 <span>{{ players }} <span class="ld-step-note">· priced per player (max {{ maxPlayers }})</span></span>
@@ -1050,9 +1156,9 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
 
             <div v-if="fullQuote.dates.length" class="ld-side-sel">
               <div v-for="day in fullQuote.perDay" :key="day.date" class="ld-sel-day">
-                <div class="ld-sel-row"><Calendar :size="14" /> {{ fmtDate(day.date) }}<button type="button" class="ld-sel-clear" @click="clearDay(day.date)"><X :size="13" /></button></div>
+                <div class="ld-sel-row"><Calendar :size="14" /> {{ fmtDate(day.date) }}<button type="button" class="ld-sel-clear" :disabled="selectionPending || saving" :aria-label="`Remove all slots on ${fmtDate(day.date)}`" @click="clearDay(day.date)"><X :size="13" /></button></div>
                 <div v-for="(b, i) in day.blocks" :key="i" class="ld-sel-block">
-                  <span><Clock :size="13" /> {{ fmtTime(b.start) }}–{{ fmtTime(b.end) }}<span v-if="b.slots.length > 1" class="ld-sel-ext"> ({{ b.slots.length }} slots)</span></span>
+                  <span><Clock :size="13" /> {{ fmtTime(b.start) }}–{{ fmtTime(b.end) }}<strong v-if="b.count > 1" dir="ltr">× {{ b.count }}</strong><span v-else-if="b.slots.length > 1" class="ld-sel-ext"> ({{ b.slots.length }} slots)</span></span>
                   <span class="ld-sel-bprice">{{ cur }} {{ Number(b.total).toLocaleString() }}</span>
                 </div>
               </div>
@@ -1069,7 +1175,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
               <div class="ld-bk-row ld-bk-total"><span>Total</span><strong>{{ cur }} {{ Number(fullQuote.total).toLocaleString() }}</strong></div>
             </div>
 
-            <button type="button" class="ld-book-btn" :disabled="bookingUnavailable" @click="goCheckout">Continue to checkout <ArrowRight :size="17" /></button>
+            <button type="button" class="ld-book-btn" :disabled="bookingUnavailable || selectionPending || saving" @click="goCheckout">Continue to checkout <ArrowRight :size="17" /></button>
             </div>
             </template>
           </aside>
@@ -1085,14 +1191,15 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
 
             <section class="checkout-section" aria-labelledby="checkout-summary-title">
             <div class="checkout-section-head"><h2 id="checkout-summary-title" class="ld-h2">Your booking</h2><button type="button" class="checkout-edit" @click="backToSelection()">Edit date &amp; time</button></div>
+            <p v-if="fullQuote.playersPerSlot > 1" class="ld-count-hint">{{ fullQuote.playersPerSlot }} players per slot</p>
             <div class="ld-cart">
               <div v-for="day in fullQuote.perDay" :key="day.date" class="ld-cart-day">
                 <div class="ld-cart-dayhead"><Calendar :size="15" /> {{ fmtDate(day.date) }}</div>
                 <div v-for="b in day.blocks" :key="b.start" class="ld-cart-row">
-                  <span class="ld-cart-l"><Clock :size="14" /> {{ fmtTime(b.start) }}–{{ fmtTime(b.end) }}<span v-if="b.slots.length > 1" class="ld-sel-ext"> · {{ b.slots.length }} slots</span></span>
+                  <span class="ld-cart-l"><Clock :size="14" /> {{ fmtTime(b.start) }}–{{ fmtTime(b.end) }}<strong v-if="b.count > 1" dir="ltr">× {{ b.count }}</strong><span v-else-if="b.slots.length > 1" class="ld-sel-ext"> · {{ b.slots.length }} slots</span></span>
                   <span class="ld-cart-r">
                     <span class="ld-cart-p">{{ cur }} {{ Number(b.total).toLocaleString() }}</span>
-                    <button type="button" class="ld-cart-x" @click="removeBlock(day.date, b)" :aria-label="`Remove ${fmtDate(day.date)}, ${fmtTime(b.start)} to ${fmtTime(b.end)}`" title="Remove this time"><X :size="15" /></button>
+                    <button type="button" class="ld-cart-x" :disabled="selectionPending || saving" @click="removeBlock(day.date, b)" :aria-label="`Remove ${fmtDate(day.date)}, ${fmtTime(b.start)} to ${fmtTime(b.end)}`" title="Remove this time"><X :size="15" /></button>
                   </span>
                 </div>
               </div>
@@ -1212,7 +1319,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
             <p v-else-if="!paymentSelected && !bookingUnavailable" class="ld-pay-prompt">Choose a payment method to see what you’ll pay now and at the venue.</p>
             <BookingPolicyNotice v-if="!bookingUnavailable" :rules="bookingTerms?.rules || data?.serviceRules" :deadlines="bookingTerms?.deadlines" :method="payMethod" :online="paymentSelected && payMethod !== 'cash'" />
             <div v-if="err" class="ld-err">{{ err }}</div>
-            <button type="button" class="ld-book-btn" :disabled="saving || bookingUnavailable || taxBusy || !!taxError" @click="confirm">{{ confirmLabel }}</button>
+            <button type="button" class="ld-book-btn" :disabled="saving || selectionPending || bookingUnavailable || taxBusy || !!taxError" @click="confirm">{{ confirmLabel }}</button>
             <div v-if="paymentSelected && payMethod !== 'cash'" class="ld-pay-note"><ShieldCheck :size="14" /> Secure payment by Stripe. Cards are never seen by Bookboll.</div>
             <button type="button" class="ld-map-btn" @click="step = 1"><ArrowLeft :size="16" /> Back to selection</button>
           </aside>
@@ -1321,10 +1428,11 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
 .ld-side-sel { background: color-mix(in srgb, var(--brand) 8%, var(--surface, white)); border: 1px solid var(--success-border, #99f6e4); border-radius: 12px; padding: 12px 14px; margin: 16px 0; }
 .ld-sel-day + .ld-sel-day { margin-top: 10px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--brand) 18%, white); }
 .ld-sel-row { display: flex; align-items: center; gap: 7px; font-size: 14px; color: var(--text, #0f172a); font-weight: 700; margin-bottom: 6px; }
-.ld-sel-clear { margin-left: auto; color: var(--text-light, #94a3b8); display: flex; }
+.ld-sel-clear { margin-inline-start: auto; color: var(--text-light, #94a3b8); display: flex; }
 .ld-sel-clear:hover { color: var(--danger-ink, #dc2626); }
 .ld-sel-block { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--text-secondary, #334155); margin-top: 5px; }
-.ld-sel-block > span:first-child { display: flex; align-items: center; gap: 5px; }
+.ld-sel-block > span:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.ld-sel-block strong, .ld-cart-l strong { white-space: nowrap; color: var(--brand-ink, var(--brand)); }
 .ld-sel-ext { color: var(--warning-ink, #b45309); font-weight: 700; }
 .ld-sel-bprice { font-weight: 700; }
 .ld-side-hint { font-size: 13.5px; color: var(--text-muted, #64748b); background: var(--canvas, #f8fafc); border-radius: 12px; padding: 14px; text-align: center; margin: 16px 0; display: flex; align-items: center; justify-content: center; gap: 7px; }
@@ -1672,11 +1780,14 @@ button.ld-step.done:hover .ld-step-t { text-decoration: underline; }
 .listing-availability-help { color: var(--text-muted); font-size: 13px; line-height: 1.6; margin-bottom: 20px; }
 .listing-availability .ld-time-label { font-weight: 600; font-size: 13px; }
 .listing-availability .ld-slots { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; }
+.ld-slot-option { display: flex; flex-direction: column; min-width: 0; }
+.ld-slot-option .ld-slot { flex: 1; }
+.ld-count-hint { color: var(--text-muted); font-size: 13px; line-height: 1.5; margin: 0 0 12px; }
 .listing-availability .ld-slot { align-items: stretch; text-align: start; padding: 14px; gap: 0; min-height: 132px; border: 1.5px solid var(--border-strong); background: color-mix(in srgb, var(--text) 5%, var(--surface)); border-radius: 12px; box-shadow: 0 2px 3px #08152605; color: var(--text); }
 .ld-slot-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ld-slot-choice { width: 20px; height: 20px; display: grid; place-items: center; border: 1.5px solid var(--text-muted); background: var(--surface); border-radius: 5px; flex-shrink: 0; }
 .listing-availability .ld-slot-time { font-size: 15px; font-weight: 700; white-space: nowrap; gap: 6px; }
-.listing-availability .ld-slot-endt { font-size: 12px; font-weight: 500; margin: 4px 0 12px 20px; color: var(--text-muted); }
+.listing-availability .ld-slot-endt { font-size: 12px; font-weight: 500; margin-block: 4px 12px; margin-inline-start: 20px; color: var(--text-muted); }
 .listing-availability .ld-slot-price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px; border-top: 1px solid var(--border); padding-top: 10px; font-size: 15px; font-weight: 700; }
 .listing-availability .ld-slot-was { font-size: 11px; margin: 0; }
 .ld-slot-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 16px; margin-top: 6px; }
@@ -1688,6 +1799,29 @@ button.ld-step.done:hover .ld-step-t { text-decoration: underline; }
 .listing-availability .ld-slot.on :is(.ld-slot-time,.ld-slot-endt,.ld-slot-price,.ld-slot-left,.ld-slot-discount) { color: #fff; }
 .listing-availability .ld-slot.on .ld-slot-price { border-color: #ffffff40; }
 .listing-availability .ld-slot.on .ld-slot-choice { background: #fff; border-color: #fff; color: var(--brand); }
+.listing-availability .adjustable .ld-slot.on { border-radius: 12px 12px 0 0; box-shadow: none; min-height: auto; padding-block: 10px 8px; }
+.listing-availability .adjustable .ld-slot-endt { margin-bottom: 7px; }
+.listing-availability .adjustable .ld-slot-price { padding-top: 6px; }
+.adjustable .ld-slot-meta:empty { display: none; }
+.ld-slot-rate { color: var(--brand-on, #fff); font-size: 12px; font-weight: 500; margin-top: 3px; }
+.ld-slot-count {
+  padding: 7px 5px 5px; background: var(--surface); color: var(--text);
+  border: 2px solid var(--brand); border-top: 0; border-radius: 0 0 12px 12px;
+  text-align: center; font-size: 12px; line-height: 1.35; font-weight: 600; overflow-wrap: anywhere;
+}
+.ld-count-controls { display: grid; grid-template-columns: minmax(0,1fr) minmax(30px,auto) minmax(0,1fr); align-items: center; margin-top: 4px; }
+.ld-count-controls output { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ld-count-controls button {
+  display: grid; place-items: center; height: 42px; padding: 0; cursor: pointer;
+  color: var(--brand-ink, var(--brand)); background: color-mix(in srgb, var(--brand) 10%, var(--surface));
+  border: 0; border-radius: 7px; touch-action: manipulation;
+}
+.ld-count-controls button:disabled { background: var(--bg); color: var(--text-muted); opacity: .55; cursor: default; }
+.ld-count-controls button:focus-visible { outline: 2px solid var(--brand-ink, var(--brand)); outline-offset: 1px; }
+.ld-count-controls button:enabled:hover { background: color-mix(in srgb, var(--brand) 18%, var(--surface)); }
+.ld-count-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ld-count-controls button[aria-disabled="true"] { cursor: wait; opacity: .65; }
+.ld-count-controls button { scroll-margin-bottom: 112px; }
 .listing-availability .ld-slot.taken { opacity: 1; color: var(--text-muted); box-shadow: none; border-style: dashed; }
 .listing-availability .ld-slot.taken .ld-slot-choice { visibility: hidden; }
 .listing-availability .ld-slot-x { font-size: 12px; color: var(--text-muted); border-top: 1px solid var(--border); padding-top: 10px; }

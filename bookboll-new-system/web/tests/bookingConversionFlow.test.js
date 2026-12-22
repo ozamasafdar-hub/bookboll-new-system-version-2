@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import { toMinutes } from '../src/lib/slots.js'
+import { slotCount, MAX_ORDER_SLOTS } from '../src/lib/slotSelection.js'
 
 const verified = { value: 15, currency: 'QAR', event_id: `bb_purchase_${'a'.repeat(64)}`, num_items: 2 }
 const cleanImports = source => source.replace(/^import .*$/gm, '').replace(/^export \{.*$/gm, '').replace(/export /g, '')
@@ -86,7 +87,7 @@ function slotSelection(hold = async () => ({ ok: true })) {
     ref: value => ({ value }), listingLoad: 1, date: { value: '2026-12-01' },
     l: { value: { id: 2 } }, loc: { value: { currency: 'QAR' } }, serverCurrency: { value: 'USD' },
     selectMode: { value: false }, bookingUnavailable: { value: false }, err: { value: '' }, holdExpiredMsg: { value: false },
-    toMinutes,
+    toMinutes, slotCount, MAX_ORDER_SLOTS,
     selectedSet: { get value() { return new Set(state.selection.map(s => s.start_time)) } },
     selected: { get value() { return state.selection } },
     fullQuote: { get value() { return { total: state.selection.reduce((n, s, i) => n + s.price * (i ? .8 : 1), 0) } } },

@@ -9,7 +9,7 @@ import ReceiptDocumentActions from './ReceiptDocumentActions.vue'
 import { fetchBookingCrm, fetchBookingOccupancy, fetchBookingLookups, updateDashboardBooking, cancelDashboardBooking, registerCustomer, collectDashboardPayment, generateDashboardPaymentLink, closeOnlineCollection, firstError } from '../lib/bookings.js'
 import { ArrowLeft, ChevronLeft, Search, LockKeyhole, Moon, Sun, Sunrise, Sunset, UserPlus, Users, TicketCheck, CalendarClock, CircleCheck, CircleX, History, Printer, X, MapPin, Calendar, Clock, Star, CreditCard, Send, Tag, Check, CircleAlert as AlertCircle, Loader, Pencil, StickyNote, ChevronRight, ChevronDown, Plus, User, Banknote } from 'lucide-vue-next'
 import TransactionCustomer from './TransactionCustomer.vue'
-import { slotConflicts, fmt12 } from '../lib/slots.js'
+import { slotAvailability, fmt12 } from '../lib/slots.js'
 import { bookingRefLabel } from '../lib/bookingRef.js'
 import { bookingInstallmentStatus, bookingInstallmentLabel } from '../lib/bookingActivity.js'
 import { bookingStatusDescription } from '../lib/bookingStatusDescription.js'
@@ -126,6 +126,7 @@ const editLocations     = ref([])
 const editListings      = ref([])
 const editCustomers     = ref([])
 const editExistingBookings = ref([])
+const editOccupancyListing = ref(null)
 const editPricingCells  = ref([])
 const editPricingGroups = ref([])
 const editListingHours  = ref([])
@@ -236,6 +237,7 @@ watch([editListingId, editDate, editing, editScope, editRetry], async ([lid, dat
   let stale = false
   onCleanup(() => { stale = true })
   editExistingBookings.value = []
+  editOccupancyListing.value = null
   editPricingCells.value = []
   editPricingGroups.value = []
   editListingHours.value = []
@@ -249,7 +251,8 @@ watch([editListingId, editDate, editing, editScope, editRetry], async ([lid, dat
     if (stale) return
     if (!occ.success || !occ.data) throw new Error()
     const data = occ.data
-    editExistingBookings.value = (data.existing_bookings || []).filter(b => String(b.id) !== String(booking.value?.id))
+    editExistingBookings.value = data.existing_bookings || []
+    editOccupancyListing.value = data.listing
     editPricingCells.value = data.pricing_cells || []
     editPricingGroups.value = data.pricing_groups || []
     editListingHours.value = data.listing_hours || []
@@ -306,8 +309,8 @@ function isOriginalSlot(slot) {
 
 function editIsBooked(slot) {
   if (isOriginalSlot(slot)) return false
-  const buffer = Number(editSelectedListing.value?.buffer_time) || 0
-  return slotConflicts(slot, editExistingBookings.value, buffer)
+  const listing = { ...editSelectedListing.value, ...editOccupancyListing.value }
+  return slotAvailability(slot, listing, editExistingBookings.value, [], booking.value?.id) === 0
 }
 
 

@@ -94,6 +94,14 @@ it('offers nothing, as a priced answer rather than an error, at zero commission'
         ->and($res->json('data.reason'))->toContain('no Bookboll fee');
 });
 
+it('prices each simultaneous booking in rewards quotes', function () {
+    $listing = qaListing();
+    $listing->update(['max_bookings_per_slot'=>3]);
+    $slot = ['date'=>now()->addDay()->toDateString(), 'start_time'=>'10:00', 'end_time'=>'11:00', 'slot_count'=>3];
+    askQuote(customerWith(10000), $listing, ['checkout'=>['listing_id'=>$listing->id, 'slots'=>[$slot]]])
+        ->assertOk()->assertJsonPath('data.order_total_before', 300)->assertJsonPath('data.discount', 45);
+});
+
 it('offers nothing when the customer has too few points', function () {
     $res = askQuote(customerWith(50), qaListing(100, 15))->assertOk();
 

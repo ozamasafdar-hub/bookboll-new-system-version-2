@@ -1167,7 +1167,7 @@ class BookingService
         return $endsAtMidnight || $bEnd->lte($sEnd);
     }
 
-    private function validateBooking(array $data, $editingId = null)
+    private function validateBooking(array $data, $editingId = null, bool $checkCapacity = true)
     {
         $errors = [];
 
@@ -1250,7 +1250,9 @@ class BookingService
             $errors['start_time'] = $slotError;
         }
 
-        return $errors + $this->physicalCapacityErrors($listing, $data, $editingId);
+        // Customer checkout checks the entire cart, including other sessions'
+        // holds, in collectCustomerSlotsValidationErrors().
+        return $checkCapacity ? $errors + $this->physicalCapacityErrors($listing, $data, $editingId) : $errors;
     }
 
     /**
@@ -1311,13 +1313,19 @@ class BookingService
      * MUST be called inside the transaction that performs the insert — the lock is
      * held until commit, which is what closes the window.
      */
-    public function lockListingForBooking($listingId): void
+    public function lockListingForBooking($listingId): ?Listing
     {
         if (! $listingId) {
-            return;
+            return null;
         }
 
-        Listing::whereKey($listingId)->lockForUpdate()->first();
+        $listing = Listing::whereKey($listingId)->lockForUpdate()->first();
+        // Different listings can draw from the same pool. Serialize on the pool as well.
+        if ($listing) {
+            $listing->setRelation('resourceRequirements', $listing->resourceRequirements()
+                ->orderBy('resources.id')->lockForUpdate()->get(['resources.id', 'resources.total_quantity']));
+        }
+        return $listing;
     }
 
     /**
@@ -2138,11 +2146,13 @@ class BookingService
             'slots.*.start_time'     => 'required|date_format:H:i',
             'slots.*.end_time'       => 'required|date_format:H:i',
             'slots.*.quantity'       => 'nullable|numeric|min:1',
+            'slots.*.slot_count'     => 'sometimes|required|integer|between:1,100',
             'blocks'                 => 'required_without:slots|array|min:1',
             'blocks.*.date'          => 'required|date|after_or_equal:today',
             'blocks.*.start_time'    => 'required|date_format:H:i',
             'blocks.*.end_time'      => 'required|date_format:H:i',
             'blocks.*.quantity'      => 'nullable|numeric|min:1',
+            'blocks.*.slot_count'    => 'sometimes|required|integer|between:1,100',
             'payment_method'         => 'required|in:' . implode(',', $methods),
             // Which storefront the booking came from. It decides what a deposit
             // means: Bookboll's platform fee on the marketplace, the provider's own
@@ -2286,8 +2296,15 @@ class BookingService
     public function prepareCustomerCheckout(array $formData, User $user, bool $previewTax = false): array
     {
         $listing      = $this->listingModel::with('pricingGroups')->findOrFail($formData['listing_id']);
+        if ((int) $listing->venue_id !== (int) $formData['venue_id']) {
+            return ['errors' => ['venue_id' => ['This listing does not belong to the selected venue.']]];
+        }
         $quoteService = app(CustomerBookingQuoteService::class);
-        $normalizedSlots = $quoteService->normalizeCustomerSlots($listing, $formData);
+        try {
+            $normalizedSlots = $quoteService->normalizeCustomerSlots($listing, $formData);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return ['errors' => $e->errors()];
+        }
 
         if (empty($normalizedSlots)) {
             return ['errors' => ['slots' => ['Please pick at least one time slot.']]];
@@ -2295,7 +2312,7 @@ class BookingService
 
         $formData['slots'] = $normalizedSlots;
 
-        $validationErrors = $this->collectCustomerSlotsValidationErrors($formData);
+        $validationErrors = $this->collectCustomerSlotsValidationErrors($listing, $formData);
         if (! empty($validationErrors)) {
             return ['errors' => $validationErrors];
         }
@@ -2711,64 +2728,14 @@ class BookingService
         ))));
     }
 
-    /**
-     * What the slot_locks table says about one requested slot.
-     *
-     * Two separate things used to go unsaid here, both of which a customer reads
-     * as "the site is broken":
-     *
-     *   SOMEONE ELSE IS HOLDING IT. lockSlot() refuses to hand out a second hold
-     *   on a slot another session holds, but the BOOKING path never looked at
-     *   slot_locks at all — so a request sent straight to /bookings/create took
-     *   the slot out from under whoever was mid-checkout on it.
-     *
-     *   THIS SHOPPER'S OWN HOLD LAPSED. Holds expire after a few minutes. Once
-     *   one lapses the slot is fair game, and if it has since been taken the
-     *   only thing the customer saw was a capacity count that reads as jargon.
-     *   An expired row of their own is proof of exactly that, and is worth
-     *   saying plainly: pick it again.
-     *
-     * @param  bool  $alreadyFull  whether capacity validation already failed,
-     *                             which is what turns a lapsed hold into the
-     *                             REASON rather than a harmless detail
-     * @return string|null         the message, or null when nothing is wrong
-     */
-    private function slotHoldError($listingId, array $slot, string $sessionId, bool $alreadyFull): ?string
+    private function unavailableSlotMessage($listingId, array $slot, string $sessionId): string
     {
-        if (! $listingId) {
-            return null;
-        }
-
         $overlapping = fn ($query) => applyBookingOverlapWhere(
             $query,
             $slot['date'],
             $slot['start_time'],
             $slot['end_time']
         );
-
-        $otherHolds = SlotLock::where('listing_id', $listingId)
-            ->where('session_id', '!=', $sessionId)
-            ->active()
-            ->where($overlapping);
-        $heldByAnother = $otherHolds->exists();
-        if ($heldByAnother) {
-            $listing = Listing::find($listingId);
-            if ($listing?->startTimeMode() === Listing::START_TIME_FLEXIBLE && $listing->max_bookings_per_slot > 1) {
-                $fields = ['date', 'start_time', 'end_time'];
-                $bookings = Booking::where('listing_id', $listingId)->whereNotIn('status', [BookingStatus::CANCELLED, BookingStatus::COMPLETED])
-                    ->where($overlapping)->get($fields);
-                $peak = SlotOccupancy::peak($bookings->concat($otherHolds->get($fields)), $slot['date'], $slot['start_time'], $slot['end_time']);
-                $heldByAnother = $peak + ($slot['quantity'] ?? 1) > $listing->max_bookings_per_slot;
-            }
-        }
-
-        if ($heldByAnother) {
-            return 'Someone else is checking out with this time right now. Please pick another slot.';
-        }
-
-        if (! $alreadyFull) {
-            return null;
-        }
 
         $ownHoldLapsed = SlotLock::where('listing_id', $listingId)
             ->where('session_id', $sessionId)
@@ -2815,34 +2782,39 @@ class BookingService
         return 'Your selected times are no longer available. Please pick them again.';
     }
 
-    private function collectCustomerSlotsValidationErrors(array $formData): array
+    private function collectCustomerSlotsValidationErrors(Listing $listing, array $formData): array
     {
         $errors = [];
 
         // Holds guard the shopper queue, not the front desk — see
         // actorBypassesSlotHolds().
         $sessionId  = getSessionId();
-        $listingId  = $formData['listing_id'] ?? null;
-        $holdsApply = ! $this->actorBypassesSlotHolds();
+        $ignoreHolds = $this->actorBypassesSlotHolds();
+        $availability = app(ListingService::class);
+        $cart = [];
 
         foreach ($formData['slots'] ?? [] as $index => $slot) {
             $slotData = array_merge($formData, [
                 'date'       => $slot['date'],
                 'start_time' => $slot['start_time'],
                 'end_time'   => $slot['end_time'],
-                'quantity'   => $slot['quantity'] ?? 1,
+                'quantity'   => $slot['slot_count'],
             ]);
             unset($slotData['slots'], $slotData['blocks']);
 
-            $validationErrors = $this->validateBooking($slotData);
-
-            if ($holdsApply
-                && ($holdError = $this->slotHoldError($listingId, $slot, $sessionId, isset($validationErrors['capacity'])))) {
-                // The hold explains the slot better than a raw capacity count,
-                // so it replaces it rather than piling up beside it.
-                unset($validationErrors['capacity']);
-                $validationErrors['slot'] = $holdError;
+            $validationErrors = $this->validateBooking($slotData, checkCapacity: false);
+            $capacity = $availability->slotAvailability(
+                $listing, $slot['date'], $slot['start_time'], $slot['end_time'],
+                $sessionId, cartSlots: $cart, ignoreHolds: $ignoreHolds
+            );
+            if ($capacity['available_spots'] < $slot['slot_count']) {
+                $validationErrors['slot'] = match (true) {
+                    $capacity['available_spots'] > 0 => $availability->fewerSlotsMessage($capacity['available_spots']),
+                    $capacity['locked'] > 0 => 'Someone else is checking out with this time right now. Please pick another slot.',
+                    default => $this->unavailableSlotMessage($listing->id, $slot, $sessionId),
+                };
             }
+            $cart[] = $slot;
 
             if (! empty($validationErrors)) {
                 $errors['slots'][$index] = $validationErrors;
@@ -5180,21 +5152,17 @@ class BookingService
             'date'       => 'required|date',
         ]);
 
-        $listing = Listing::with(['schedules', 'addOns', 'pricingGroups'])->find($data['listing_id']);
+        $query = Listing::with(['schedules', 'addOns', 'pricingGroups', 'resourceRequirements']);
+        AccessScope::applyVenue($query, 'venue_id', auth()->user());
+        if ($pins = AccessScope::pinnedListingIds(auth()->user())) {
+            $query->whereIn('id', $pins);
+        }
+        $listing = $query->find($data['listing_id']);
         if (! $listing) {
             return sendError('Listing not found', [], 404);
         }
 
-        $existing = $this->bookingModel::query()
-            ->where('listing_id', $listing->id)
-            ->whereDate('date', $data['date'])
-            ->where('status', '!=', BookingStatus::CANCELLED)
-            ->get(['id', 'start_time', 'end_time'])
-            ->map(fn(Booking $b) => [
-                'id'         => (string) $b->id,
-                'start_time' => $this->fmtTime($b->start_time),
-                'end_time'   => $this->fmtTime($b->end_time),
-            ])->values();
+        $inventory = DashboardSlotInventory::forDay($listing, $data['date']);
 
         $dowMap = [
             'sunday' => 0,
@@ -5231,14 +5199,37 @@ class BookingService
         [$pricingCells, $pricingGroups] = $this->mapDashboardPricing($listing);
 
         return sendSuccess('Occupancy fetched', [
-            'existing_bookings' => $existing,
+            'existing_bookings' => $inventory['existing_bookings'],
             'listing_hours'     => $listingHours,
             'pricing_cells'     => $pricingCells,
             'pricing_groups'    => $pricingGroups,
             'add_ons'           => $addOns,
-            'listing'           => $this->mapDashboardListing($listing),
+            'listing'           => $this->mapDashboardListing($listing) + ['resource_limits' => $inventory['resource_limits']],
             'special_days'      => $this->mapDashboardSpecialDays($listing, $data['date']),
         ]);
+    }
+
+    /** Check the same physical inventory as customer checkout, including active holds. */
+    private function dashboardSlot($listingId, $date, $start, $end, ?int $editingId = null): Listing
+    {
+        $listing = $this->lockListingForBooking($listingId);
+        abort_unless($listing, 422, 'Choose an available listing.');
+        $available = app(ListingService::class)->slotAvailability(
+            $listing, Carbon::parse($date)->toDateString(), $this->fmtTime($start), $this->fmtTime($end), null, $editingId
+        );
+        if ($available['available_spots'] < 1) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'capacity' => 'There are not enough slots left at '.$this->fmtTime($start).' on '.Carbon::parse($date)->toDateString().'. Refresh availability and try again.',
+            ]);
+        }
+        return $listing;
+    }
+
+    private function allocateDashboardResources(Booking $booking, Listing $listing): void
+    {
+        $booking->resourcesAllocated()->sync($listing->resourceRequirements->mapWithKeys(
+            fn ($resource) => [$resource->id => ['quantity' => (int) ($resource->pivot->quantity ?? 1)]]
+        )->all());
     }
 
     public function dashboardStore(Request $request)
@@ -5284,20 +5275,9 @@ class BookingService
         try {
             DB::beginTransaction();
 
-            // A court cannot hold two bookings at once however it was created. This
-            // path inserted without checking at all, so staff could overbook a slot
-            // the customer site had already sold. Under the listing lock, so a
-            // simultaneous booking elsewhere cannot slip in between check and insert.
-            // Only PHYSICAL limits are enforced — schedule and holiday rules stay
-            // overridable by staff, as before.
-            $conflict = $this->capacityGuard(
+            $listing = $this->dashboardSlot(
                 $listing->id, $data['booking_date'], $data['start_time'], $data['end_time']
             );
-            if ($conflict) {
-                DB::rollBack();
-
-                return sendError($conflict, ['capacity' => $conflict], 422);
-            }
 
             $startMins = $this->timeToMinutes($this->fmtTime($data['start_time']));
             $endMins   = $this->timeToMinutes($this->fmtTime($data['end_time']));
@@ -5337,6 +5317,9 @@ class BookingService
                 ],
             ]);
 
+            if ($listing->resourceRequirements->isNotEmpty()) {
+                $this->allocateDashboardResources($booking, $listing);
+            }
             if ($addonRows) {
                 $sync = [];
                 foreach ($addonRows as $row) {
@@ -5438,6 +5421,18 @@ class BookingService
                 abort_unless(($prior->first()->payment_breakdown['dashboard_batch_hash'] ?? null) === $hash, 409, 'This booking request was already saved. Refresh before changing it.');
                 $links=\App\Models\BookingPaymentLink::whereIn('id',$prior->first()->payment_breakdown['dashboard_payment_link_ids']??[])->get();
                 return sendSuccess('Bookings already created', ['bookings' => $prior->map(fn ($b) => $this->mapDashboardBooking($b))->values(),'payment_links'=>$links->map(fn($l)=>app(BookingPaymentLinks::class)->staffSummary($l))->values()]);
+            }
+            $listing = Listing::findOrFail($common['listing_id'] ?? null);
+            $limit = $listing->slotCountLimit();
+            $times = [];
+            foreach ($data['slots'] as $slot) {
+                $key = $slot['booking_date'].' '.$slot['start_time'];
+                $times[$key] = ($times[$key] ?? 0) + 1;
+                if ($times[$key] > $limit) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'slots' => "Choose up to $limit per time for this listing.",
+                    ]);
+                }
             }
             $bookings = [];
             foreach ($data['slots'] as $slot) {
@@ -5565,8 +5560,8 @@ class BookingService
         $before = [];
         $blocked = DB::transaction(function () use ($booking, $payload, &$before) {
             if(array_intersect(array_keys($payload),['venue_id','listing_id','date','start_time','end_time'])) {
-                $conflict=$this->capacityGuard($payload['listing_id']??$booking->listing_id,$payload['date']??$booking->date,$payload['start_time']??$booking->start_time,$payload['end_time']??$booking->end_time,1,$booking->id);
-                if($conflict)throw \Illuminate\Validation\ValidationException::withMessages(['start_time'=>$conflict]);
+                $destination = $this->dashboardSlot($payload['listing_id'] ?? $booking->listing_id, $payload['date'] ?? $booking->date,
+                    $payload['start_time'] ?? $booking->start_time, $payload['end_time'] ?? $booking->end_time, $booking->id);
             }
             $booking->refresh();
             $locked=$this->bookingModel::whereKey($booking->id)->lockForUpdate()->firstOrFail();
@@ -5575,6 +5570,9 @@ class BookingService
                 ->whereHas('paymentRefund',fn($q)=>$q->whereNotIn('status',['failed','canceled']))->exists()) return true;
             $before = array_intersect_key($locked->getRawOriginal(), $payload);
             $booking->update($payload);
+            if (isset($destination) && ((int) $locked->listing_id !== (int) $destination->id || $destination->resourceRequirements->isNotEmpty())) {
+                $this->allocateDashboardResources($booking, $destination);
+            }
             return false;
         });
         if ($blocked) return sendError('The deposit is being refunded or has been refunded. Cancel this reservation and create a new booking to take a new payment.', [], 409);
@@ -6035,6 +6033,8 @@ class BookingService
             'offline_fee_rate' => \App\Services\BusinessWalletLedger::offlineRate($l)['rate'],
             'collection_fee_rate' => \App\Support\CommissionPolicy::resolve($l,'collection')['rate'],
             'capacity'       => (int) ($l->capacity ?? 99),
+            'max_bookings_per_slot' => max(1, (int) $l->max_bookings_per_slot),
+            'slot_count_limit' => $l->slotCountLimit(),
             'slot_duration'  => $mins,
             'buffer_time'    => 0,
             'start_time_mode'   => $l->startTimeMode(),

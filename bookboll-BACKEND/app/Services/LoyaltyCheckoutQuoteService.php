@@ -187,8 +187,19 @@ class LoyaltyCheckoutQuoteService
             $price = app(CustomerBookingQuoteService::class);
             if (!empty($checkout['selection_by_date'])) {
                 $checkout['slots'] = [];
-                foreach ($checkout['selection_by_date'] as $day => $items) foreach ($items as $slot) $checkout['slots'][] = ['date'=>$day,'start_time'=>$slot['start_time']??null,'end_time'=>$slot['end_time']??null,'quantity'=>max(1,(int)($checkout['players']??1))];
+                foreach ($checkout['selection_by_date'] as $day => $items) {
+                    foreach ($items as $slot) {
+                        $checkout['slots'][] = [
+                            'date' => $day,
+                            'start_time' => $slot['start_time'] ?? null,
+                            'end_time' => $slot['end_time'] ?? null,
+                            'quantity' => max(1, (int) ($checkout['players'] ?? 1)),
+                            'slot_count' => $slot['slot_count'] ?? 1,
+                        ];
+                    }
+                }
             }
+            validator($checkout, ['slots.*.slot_count' => 'sometimes|required|integer|between:1,100'])->validate();
             foreach ($checkout['slots'] ?? [] as $slot) {
                 if (empty($slot['date']) || empty($slot['start_time']) || empty($slot['end_time'])) return [null,sendError('Select complete booking slots before applying rewards.',[],422),null];
             }

@@ -234,19 +234,58 @@ export function validateCustomSlots(rows, hours = [], venueHours = null, { scope
   return errors
 }
 
-/**
- * Does a candidate slot conflict with any existing booking?
- * Buffer is applied symmetrically: each booking reserves `buffer` minutes of
- * turnaround on both sides, so two bookings always keep at least `buffer` apart.
- */
-export function slotConflicts(slot, bookings, buffer = 0) {
-  const s = toMinutes(slot.start_time)
-  const e = endMinutes(slot.end_time)
-  return (bookings || []).some(b => {
-    const bs = toMinutes(b.start_time) - buffer
-    const be = endMinutes(b.end_time) + buffer
-    return !(e <= bs || s >= be)
-  })
+// Maximum quantity for ONE selected time, including the slots already picked
+// at that exact time. Other picks compete with existing reservations and holds.
+export function slotAvailability(slot, listing, bookings = [], picks = [], editingId = null) {
+  const capacity = Math.max(1, Number(listing.max_bookings_per_slot) || 1)
+  const limit = Math.min(capacity, Number(listing.slot_count_limit ?? capacity))
+  const buffer = Number(listing.buffer_time) || 0
+  const start = toMinutes(slot.start_time)
+  const end = start + slotLength(slot.start_time, slot.end_time)
+  const events = []
+  let occupied = 0, picked = 0
+
+  // Server rows have offsets relative to this date. Draft picks use calendar
+  // dates, so compare them on the same clock even across a midnight boundary.
+  function overlap(row) {
+    if (editingId != null && String(row.id) === String(editingId)) return null
+    const offset = row.day_offset ?? (row.booking_date && slot.booking_date && row.booking_date !== slot.booking_date
+      ? (Date.parse(row.booking_date) - Date.parse(slot.booking_date)) / 86400000 : 0)
+    const from = toMinutes(row.start_time) + offset * 1440
+    const to = from + slotLength(row.start_time, row.end_time)
+    if (from - buffer >= end || to + buffer <= start) return null
+    return [Math.max(start, from - buffer), Math.min(end, to + buffer)]
+  }
+  function reserve(range, count) {
+    if (listing.start_time_mode === 'flexible') {
+      events.push([range[0], count], [range[1], -count])
+    } else occupied += count
+  }
+  for (const row of bookings) {
+    const range = overlap(row)
+    if (range) reserve(range, 1)
+  }
+  for (const pick of picks) {
+    if (pick.booking_date === slot.booking_date && pick.start_time === slot.start_time && pick.end_time === slot.end_time) continue
+    const range = overlap(pick)
+    if (!range) continue
+    const quantity = pick.quantity ?? 1
+    picked += quantity
+    reserve(range, quantity)
+  }
+  // For flexible starts only simultaneous reservations count. End events
+  // precede starts at the same minute, so back-to-back slots share capacity.
+  let active = 0
+  for (const [, delta] of events.sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+    active += delta
+    occupied = Math.max(occupied, active)
+  }
+  let remaining = Math.min(limit, capacity - occupied)
+  for (const resource of listing.resource_limits || []) {
+    const used = resource.used.reduce((sum, row) => sum + (overlap(row) ? Number(row.units) : 0), 0)
+    remaining = Math.min(remaining, Math.floor((resource.total - used) / resource.per_booking) - picked)
+  }
+  return Math.max(0, remaining)
 }
 
 /** Human label for a duration value, e.g. 90 -> "1h 30m". */

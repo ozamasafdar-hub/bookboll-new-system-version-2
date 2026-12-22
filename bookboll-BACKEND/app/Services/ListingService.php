@@ -1987,6 +1987,7 @@ class ListingService
                     'capacity'            => $listing->capacity,
                     'time'                => "{$slotStart} - {$slotEnd}",
                     'max_bookings_per_slot' => $listing->max_bookings_per_slot,
+                    'slot_count_limit'      => $listing->slotCountLimit(),
                     'price'                 => round($price, 2),
                     'original_price'        => $offer['original_price'],
                     'last_minute_discount_pct' => $offer['discount_pct'],
@@ -2384,6 +2385,7 @@ class ListingService
         $request->validate([
             'listing_id' => 'required|numeric|exists:listings,id',
             'hold_purpose' => 'nullable|in:booking,event',
+            'slot_count' => 'sometimes|required|integer|between:1,100',
             'date'       => 'required|date|after_or_equal:today',
             'start_time' => 'required|date_format:H:i',
             'end_time'   => 'required|date_format:H:i',
@@ -2420,7 +2422,10 @@ class ListingService
             ]);
         }
 
-        $listing = $this->listingModel->with('venue')->lockForUpdate()->findOrFail($listingId);
+        $listing = app(BookingService::class)->lockListingForBooking($listingId);
+        if (! $listing) {
+            return sendError('Listing not found', [], 404);
+        }
 
         if (! $listing->isVisibleToRequestSurface() || ! $listing->venue || $listing->venue->status !== 'active') {
             return sendError('Listing is not available for booking');
@@ -2434,87 +2439,56 @@ class ListingService
             return sendError($minAdvanceError);
         }
 
-        $maxBookingsPerSlot = (int) $listing->max_bookings_per_slot;
-
-        $bookingQuery = Booking::where('listing_id', $listingId)
-            ->whereNotIn('status', [BookingStatus::CANCELLED, BookingStatus::COMPLETED])
-            ->where(function ($q) use ($date, $startTime, $endTime) {
-                applyBookingOverlapWhere($q, $date->toDateString(), $startTime, $endTime);
-            });
-
-        $lockQuery = SlotLock::where('listing_id', $listingId)
-            ->where(function ($q) use ($listing, $sessionId, $startTime, $endTime, $date) {
-                $q->where('session_id', '!=', $sessionId);
-                if ($listing->startTimeMode() === Listing::START_TIME_FLEXIBLE) {
-                    // Refreshing this exact hold is idempotent. Other holds in this cart consume capacity.
-                    $q->orWhere('start_time', '!=', $startTime)->orWhere('end_time', '!=', $endTime)
-                        ->orWhere('date', '!=', $date->toDateString());
-                }
-            })
-            ->active()
-            ->where(function ($q) use ($date, $startTime, $endTime) {
-                applyBookingOverlapWhere($q, $date->toDateString(), $startTime, $endTime);
-            });
-
-        if ($listing->startTimeMode() === Listing::START_TIME_FLEXIBLE) {
-            $fields = ['date', 'start_time', 'end_time'];
-            $bookings = $bookingQuery->get($fields);
-            $locks = $lockQuery->get($fields);
-            $existingBookingCount = $bookings->count();
-            $existingLockCount = $locks->count();
-            $occupiedSpots = SlotOccupancy::peak($bookings->concat($locks), $date->toDateString(), $startTime, $endTime);
-        } else {
-            $existingBookingCount = $bookingQuery->count();
-            $existingLockCount = $lockQuery->count();
-            $occupiedSpots = $existingBookingCount + $existingLockCount;
+        $count = (int) $request->input('slot_count', 1);
+        $limit = $listing->slotCountLimit();
+        if ($count > $limit) {
+            return sendError("Choose up to {$limit} ".($limit === 1 ? 'slot' : 'slots').' for the same time.');
         }
 
-        if ($maxBookingsPerSlot === 1) {
-            if ($existingLockCount > 0) {
+        $capacity = $this->slotAvailability($listing, $date->toDateString(), $startTime, $endTime, $sessionId);
+        if ($capacity['available_spots'] < $count) {
+            if ($capacity['available_spots'] > 0) {
+                return sendError($this->fewerSlotsMessage($capacity['available_spots']), $capacity);
+            }
+            if ($capacity['max_bookings'] === 1 && $capacity['locked'] > 0) {
                 return sendError('This slot is currently locked by another user. Please try again in a moment.');
             }
-            if ($existingBookingCount >= $maxBookingsPerSlot) {
-                return sendError('This slot is already fully booked.');
+            if ($capacity['resource_capacity'] === 0) {
+                return sendError('This slot is no longer available. All courts are taken for this time.');
             }
-        } else {
-            if ($occupiedSpots >= $maxBookingsPerSlot) {
-                return sendError('This slot is already fully booked. All spots are taken.');
-            }
-        }
-
-        // The listing has room, but the pool it shares with other listings may not.
-        $resourceCapacity = $this->remainingResourceCapacityForSlot(
-            $listing,
-            $date->toDateString(),
-            $startTime,
-            $endTime,
-            $sessionId
-        );
-
-        if ($resourceCapacity !== null && $resourceCapacity < 1) {
-            return sendError('This slot is no longer available. All courts are taken for this time.');
+            return sendError('This slot is already fully booked.');
         }
 
         $rules = \App\Support\ServiceRuleOverrides::venue($listing->venue);
         $lockDuration = $rules[$request->input('hold_purpose') === 'event' ? 'event_hold_minutes' : 'booking_hold_minutes'];
 
-        $lock = SlotLock::updateOrCreate(
-            [
-                'start_time' => $startTime,
-                'end_time'   => $endTime,
-                'session_id' => $sessionId,
-                'listing_id' => $listingId,
-                'date'       => $date->toDateString(),
-            ],
-            [
-                'user_id'      => $user?->id,
-                'ip_address'   => $ipAddress,
-                'locked_until' => now()->addMinutes($lockDuration),
-            ]
-        );
+        // One row per held unit keeps every capacity reader (including shared
+        // resources) in sync. Re-locking sets an absolute count, even on a retry.
+        $identity = [
+            'start_time' => $startTime,
+            'end_time'   => $endTime,
+            'session_id' => $sessionId,
+            'listing_id' => $listingId,
+            'date'       => $date->toDateString(),
+        ];
+        $details = [
+            'user_id'      => $user?->id,
+            'ip_address'   => $ipAddress,
+            'locked_until' => now()->addMinutes($lockDuration),
+        ];
+        $existing = SlotLock::where($identity)->orderBy('id')->lockForUpdate()->get();
+        foreach ($existing->slice($count) as $extra) {
+            $extra->delete();
+        }
+        for ($i = 0; $i < $count; $i++) {
+            $row = $existing[$i] ?? new SlotLock($identity);
+            $row->fill($details)->save();
+            $lock ??= $row;
+        }
 
         return sendSuccess('Slot locked successfully', [
             'lock_id'      => $lock->id,
+            'slot_count'   => $count,
             'listing_id'   => $listingId,
             'start_time'   => $startTime,
             'end_time'     => $endTime,
@@ -2529,57 +2503,51 @@ class ListingService
             'slots' => collect($request->input('slots', []))->map(fn ($slot) => [
                 'start_time' => data_get($slot, 'start_time'),
                 'end_time'   => data_get($slot, 'end_time'),
+                'slot_count' => data_get($slot, 'slot_count', 1),
             ])->all(),
         ]);
 
         $request->validate([
             'listing_id'           => 'required|numeric|exists:listings,id',
             'date'                 => 'required|date|after_or_equal:today',
+            'hold_purpose'         => 'nullable|in:booking,event',
             'slots'                => 'required|array|min:1',
             'slots.*.start_time'   => 'required|date_format:H:i',
             'slots.*.end_time'     => 'required|date_format:H:i',
+            'slots.*.slot_count'   => 'required|integer|between:1,100',
         ], [
             'date.after_or_equal' => 'You cannot lock a slot for a past date.',
         ]);
 
+        if (array_sum(array_column($request->slots, 'slot_count')) > 100) {
+            return sendError('Choose up to 100 slots per checkout.', [], 422);
+        }
+
         try {
-            $earliestLock = null;
-            $locked       = [];
-
-            foreach ($request->slots as $slot) {
-                $slot = (array) $slot;
-                $singleRequest = Request::create(
-                    '/',
-                    'POST',
-                    [
-                        'listing_id' => $request->listing_id,
-                        'date'       => $request->date,
-                        'start_time' => $slot['start_time'],
-                        'end_time'   => $slot['end_time'],
-                    ]
-                );
-                $singleRequest->headers->replace($request->headers->all());
-
-                $result = $this->lockSlot($singleRequest);
-                $data   = $result->getData();
-
-                if (! ($data->success ?? false)) {
-                    return $result;
+            return DB::transaction(function () use ($request) {
+                $locked = [];
+                $earliest = null;
+                foreach ($request->slots as $slot) {
+                    $single = clone $request;
+                    $single->merge((array) $slot);
+                    $result = $this->reserveSlot($single);
+                    $data = $result->getData();
+                    if (! ($data->success ?? false)) {
+                        // A failed resize must leave every original hold intact.
+                        throw new \Illuminate\Http\Exceptions\HttpResponseException($result);
+                    }
+                    $locked[] = $data->data;
+                    $until = Carbon::parse($data->data->locked_until);
+                    $earliest = $earliest ? $earliest->min($until) : $until;
                 }
 
-                $locked[] = $data->data ?? null;
-
-                $until = $data->data->locked_until ?? null;
-                if ($until) {
-                    $ts = Carbon::parse($until)->getTimestamp();
-                    $earliestLock = $earliestLock ? min($earliestLock, $ts) : $ts;
-                }
-            }
-
-            return sendSuccess('Slots locked successfully', [
-                'locks'        => $locked,
-                'locked_until' => $earliestLock ? Carbon::createFromTimestamp($earliestLock)->toIso8601String() : null,
-            ]);
+                return sendSuccess('Slots locked successfully', [
+                    'locks' => $locked,
+                    'locked_until' => $earliest?->toIso8601String(),
+                ]);
+            }, 3);
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            return $e->getResponse();
         } catch (Exception $e) {
             Log::error('Failed to lock slots: ' . $e->getMessage(), ['exception' => $e]);
 
@@ -2691,32 +2659,33 @@ class ListingService
             $startTime = $request->start_time;
             $endTime   = $request->end_time;
 
-            $lock = SlotLock::where('listing_id', $listingId)
-                ->where('date', $date->toDateString())
-                ->where('start_time', $startTime)
-                ->where('end_time', $endTime)
-                ->where('session_id', $sessionId)
-                ->first();
+            return DB::transaction(function () use ($listingId, $date, $startTime, $endTime, $sessionId) {
+                $venue = Listing::lockForUpdate()->findOrFail($listingId)->venue;
+                $locks = SlotLock::where('listing_id', $listingId)
+                    ->where('date', $date->toDateString())
+                    ->where('start_time', $startTime)
+                    ->where('end_time', $endTime)
+                    ->where('session_id', $sessionId)
+                    ->active()->lockForUpdate()->get();
 
-            if (! $lock) {
-                return sendError('Slot lock not found');
-            }
+                if ($locks->isEmpty()) {
+                    return sendError('Slot lock not found');
+                }
 
-            $venue = Listing::findOrFail($listingId)->venue;
-            $lockDuration = \App\Support\ServiceRuleOverrides::venue($venue)['booking_hold_minutes'];
+                $duration = \App\Support\ServiceRuleOverrides::venue($venue)['booking_hold_minutes'];
+                $until = now()->addMinutes($duration);
+                SlotLock::whereKey($locks->modelKeys())->update(['locked_until' => $until]);
 
-            $lock->locked_until = now()->addMinutes($lockDuration);
-            $lock->save();
-
-            return sendSuccess('Slot lock extended successfully', [
-                'lock_id'      => $lock->id,
-                'start_time'   => $startTime,
-                'end_time'     => $endTime,
-                'listing_id'   => $listingId,
-                'date'         => $date->toDateString(),
-                'locked_until' => $lock->locked_until->toIso8601String(),
-            ]);
-
+                return sendSuccess('Slot lock extended successfully', [
+                    'lock_id'      => $locks->first()->id,
+                    'slot_count'   => $locks->count(),
+                    'start_time'   => $startTime,
+                    'end_time'     => $endTime,
+                    'listing_id'   => $listingId,
+                    'date'         => $date->toDateString(),
+                    'locked_until' => $until->toIso8601String(),
+                ]);
+            });
         } catch (Exception $e) {
             Log::error('Failed to extend slot lock: ' . $e->getMessage(), ['exception' => $e]);
             return sendError('Failed to extend slot lock: ' . $e->getMessage(), [], 500);
@@ -2727,6 +2696,7 @@ class ListingService
     {
         $request->validate([
             'listing_id' => 'required|numeric|exists:listings,id',
+            'slot_count' => 'sometimes|required|integer|between:1,100',
             'date'       => 'required|date|after_or_equal:today',
             'start_time' => 'required|date_format:H:i',
             'end_time'   => 'required|date_format:H:i',
@@ -2773,47 +2743,12 @@ class ListingService
                 ]);
             }
 
-            $maxBookingsPerSlot = (int) $listing->max_bookings_per_slot;
-
-            $bookingQuery = Booking::where('listing_id', $listingId)
-                ->whereNotIn('status', [BookingStatus::CANCELLED, BookingStatus::COMPLETED])
-                ->where(function ($q) use ($date, $startTime, $endTime) {
-                    applyBookingOverlapWhere($q, $date->toDateString(), $startTime, $endTime);
-                });
-
-            $lockQuery = SlotLock::where('listing_id', $listingId)
-                ->where('session_id', '!=', $sessionId)
-                ->active()
-                ->where(function ($q) use ($date, $startTime, $endTime) {
-                    applyBookingOverlapWhere($q, $date->toDateString(), $startTime, $endTime);
-                });
-
-            if ($listing->startTimeMode() === Listing::START_TIME_FLEXIBLE) {
-                $fields = ['date', 'start_time', 'end_time'];
-                $bookings = $bookingQuery->get($fields);
-                $locks = $lockQuery->get($fields);
-                $existingBookingCount = $bookings->count();
-                $existingLockCount = $locks->count();
-                $occupiedSpots = SlotOccupancy::peak($bookings->concat($locks), $date->toDateString(), $startTime, $endTime);
-            } else {
-                $existingBookingCount = $bookingQuery->count();
-                $existingLockCount = $lockQuery->count();
-                $occupiedSpots = $existingBookingCount + $existingLockCount;
-            }
-            $availableSpots = max(0, $maxBookingsPerSlot - $occupiedSpots);
-
-            // Keep this in step with fetch-time-slots: the shared pool can be the tighter limit.
-            $resourceCapacity = $this->remainingResourceCapacityForSlot(
-                $listing,
-                $date->toDateString(),
-                $startTime,
-                $endTime,
-                $sessionId
-            );
-
-            if ($resourceCapacity !== null) {
-                $availableSpots = min($availableSpots, $resourceCapacity);
-            }
+            $capacity = $this->slotAvailability($listing, $date->toDateString(), $startTime, $endTime, $sessionId);
+            $maxBookingsPerSlot = $capacity['max_bookings'];
+            $availableSpots = $capacity['available_spots'];
+            $occupiedSpots = $capacity['occupied_spots'];
+            $existingBookingCount = $capacity['booked'];
+            $resourceCapacity = $capacity['resource_capacity'];
 
             if ($availableSpots <= 0) {
                 if ($resourceCapacity !== null && $resourceCapacity < 1) {
@@ -2832,8 +2767,19 @@ class ListingService
                 ]);
             }
 
+            $selectable = min($listing->slotCountLimit(), $availableSpots);
+            if ($selectable < (int) $request->input('slot_count', 1)) {
+                return sendSuccess('Slot availability checked', [
+                    'available' => false,
+                    'reason' => $this->fewerSlotsMessage($selectable),
+                    'available_spots' => $availableSpots,
+                    'slot_count_limit' => $listing->slotCountLimit(),
+                ]);
+            }
+
             return sendSuccess('Slot availability checked', [
                 'available'       => true,
+                'slot_count_limit' => $listing->slotCountLimit(),
                 'available_spots' => $availableSpots,
                 'occupied_spots'  => $occupiedSpots,
                 'max_bookings'    => $maxBookingsPerSlot,
@@ -2855,7 +2801,11 @@ class ListingService
      */
     protected function listingResourceRequirements($listing)
     {
-        return $listing->resources()->get([
+        $query = $listing->resources();
+        if (DB::transactionLevel() > 0) {
+            $query->sharedLock();
+        }
+        return $query->get([
             'resources.id',
             'resources.total_quantity',
             'listing_resource.quantity as required_qty',
@@ -2920,43 +2870,110 @@ class ListingService
     }
 
     /**
-     * Remaining shared-pool capacity for a single slot, read straight from the
-     * database. Used by the lock/check endpoints, which handle one slot at a
-     * time and so have no pre-loaded collections to work from.
+     * Count simultaneous bookings, active holds and earlier selections in this
+     * checkout. During a resize only the exact hold being replaced is free.
+     * Checkout supplies its cart instead of counting its session's holds twice.
      *
-     * Returns null when the listing uses no resources (nothing to limit it).
+     * @return array{available_spots:int, occupied_spots:int, max_bookings:int, booked:int, locked:int, resource_capacity:?int}
      */
-    protected function remainingResourceCapacityForSlot($listing, string $date, string $startTime, string $endTime, ?string $sessionId): ?int
-    {
-        $listingResources = $this->listingResourceRequirements($listing);
-
-        if ($listingResources->isEmpty()) {
-            return null;
+    public function slotAvailability(
+        Listing $listing,
+        string $date,
+        string $start,
+        string $end,
+        ?string $sessionId,
+        ?int $editingId = null,
+        ?array $cartSlots = null,
+        bool $ignoreHolds = false
+    ): array {
+        $start = substr($start, 0, 5);
+        $end = substr($end, 0, 5);
+        $resources = $this->listingResourceRequirements($listing);
+        $overlap = fn ($q) => applyBookingOverlapWhere($q, $date, $start, $end);
+        // Staff can book historical times. A completed booking still occupied
+        // that time, even though it no longer blocks the customer calendar.
+        $bookingQuery = Booking::where('status', '!=', BookingStatus::CANCELLED)
+            ->when($sessionId !== null, fn ($q) => $q->where('status', '!=', BookingStatus::COMPLETED))
+            ->when($editingId, fn ($q) => $q->where('id', '!=', $editingId))
+            ->where($overlap);
+        $lockQuery = SlotLock::active()->where($overlap);
+        if ($sessionId !== null) {
+            $lockQuery->where(function ($q) use ($listing, $sessionId, $cartSlots, $date, $start, $end) {
+                $q->where('session_id', '!=', $sessionId)->orWhere('listing_id', '!=', $listing->id);
+                if ($cartSlots === null) {
+                    $q->orWhere('date', '!=', $date)->orWhere('start_time', '!=', $start)->orWhere('end_time', '!=', $end);
+                }
+            });
         }
 
-        $bookings = Booking::where('venue_id', $listing->venue_id)
-            ->whereNotIn('status', [BookingStatus::CANCELLED, BookingStatus::COMPLETED])
-            ->where(function ($q) use ($date, $startTime, $endTime) {
-                applyBookingOverlapWhere($q, $date, $startTime, $endTime);
-            })
-            ->with('resourcesAllocated')
-            ->get();
+        // Read the current allocations after the listing and its resource rows
+        // are locked, even if the transaction already opened a read snapshot.
+        $locking = DB::transactionLevel() > 0;
+        if ($locking) {
+            $bookingQuery->sharedLock();
+            $lockQuery->sharedLock();
+        }
+        if ($resources->isEmpty()) {
+            $bookingQuery->where('listing_id', $listing->id);
+            $lockQuery->where('listing_id', $listing->id);
+        } else {
+            // A resource belongs to a pool, which can span more than one
+            // venue. Bookings consume their recorded allocations even if the
+            // listing's requirements changed after purchase.
+            $ids = $resources->modelKeys();
+            $allocation = fn ($q) => $q->whereIn('resources.id', $ids)
+                ->when($locking, fn ($q) => $q->sharedLock());
+            $bookingQuery->where(function ($q) use ($listing, $allocation) {
+                $q->where('listing_id', $listing->id)->orWhereHas('resourcesAllocated', $allocation);
+            })->with(['resourcesAllocated' => $allocation]);
+            $sharing = DB::table('listing_resource')->whereIn('resource_id', $ids)
+                ->when($locking, fn ($q) => $q->sharedLock())->pluck('listing_id');
+            $lockQuery->whereIn('listing_id', $sharing)->with(['listing.resources' => $allocation]);
+        }
 
-        // A session never blocks itself, so re-locking the same slot still works.
-        $locks = SlotLock::whereHas('listing', function ($q) use ($listing) {
-            $q->where('venue_id', $listing->venue_id);
-        })
-            ->where('session_id', '!=', $sessionId)
-            ->active()
-            ->where(function ($q) use ($date, $startTime, $endTime) {
-                applyBookingOverlapWhere($q, $date, $startTime, $endTime);
-            })
-            ->with(['listing' => function ($q) {
-                $q->with('resources');
-            }])
-            ->get();
+        $fields = ['id', 'listing_id', 'date', 'start_time', 'end_time'];
+        $bookings = $bookingQuery->get($fields);
+        $locks = $ignoreHolds ? collect() : $lockQuery->get($fields);
+        $resourceCapacity = $this->calculateResourceAvailability($resources, $bookings, $locks)['capacity'];
+        $bookings = $bookings->where('listing_id', $listing->id);
+        $locks = $locks->where('listing_id', $listing->id);
 
-        return $this->calculateResourceAvailability($listingResources, $bookings, $locks)['capacity'];
+        $uses = $bookings->concat($locks);
+        if ($cartSlots) {
+            [$from, $until] = SlotOccupancy::interval($date, $start, $end);
+            foreach ($cartSlots as $slot) {
+                [$first, $last] = SlotOccupancy::interval($slot['date'], $slot['start_time'], $slot['end_time']);
+                if ($first >= $until || $last <= $from) {
+                    continue;
+                }
+                $count = $slot['slot_count'] ?? 1;
+                if ($resourceCapacity !== null) {
+                    $resourceCapacity = max(0, $resourceCapacity - $count);
+                }
+                for ($i = 0; $i < $count; $i++) {
+                    $uses->push((object) $slot);
+                }
+            }
+        }
+        $occupied = $listing->startTimeMode() === Listing::START_TIME_FLEXIBLE
+            ? SlotOccupancy::peak($uses, $date, $start, $end)
+            : $uses->count();
+        $maximum = (int) $listing->max_bookings_per_slot;
+
+        return [
+            'available_spots' => max(0, min($maximum - $occupied, $resourceCapacity ?? PHP_INT_MAX)),
+            'occupied_spots' => $occupied,
+            'max_bookings' => $maximum,
+            'booked' => $bookings->count(),
+            'locked' => $locks->count(),
+            'resource_capacity' => $resourceCapacity,
+        ];
+    }
+
+    public function fewerSlotsMessage(int $available): string
+    {
+        $remaining = $available === 1 ? '1 slot is' : "{$available} slots are";
+        return "Only {$remaining} available at this time. Choose fewer slots or another time.";
     }
 
     protected function slotsOverlap($start1, $end1, $start2, $end2)

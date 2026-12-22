@@ -15,11 +15,14 @@ const selected=ref([]),mode=ref('combined'),total=ref(0),amounts=ref({}),timeout
 const expiryOptions=[{value:'never',label:'Never',sub:'Keep unpaid bookings for payment on arrival'},{value:'10',label:'10 minutes'},{value:'30',label:'30 minutes'},{value:'60',label:'1 hour'}]
 watch(()=>props.rows,rows=>{selected.value=rows.filter(r=>r.amount>0).map(r=>r.index);amounts.value=Object.fromEntries(rows.map(r=>[r.index,r.amount]))},{immediate:true})
 const chosen=computed(()=>props.rows.filter(r=>selected.value.includes(r.index)))
-watch(chosen,rows=>{total.value=rows.reduce((s,r)=>s+r.amount,0)},{immediate:true})
+const minorUnits = computed(() => 10 ** (moneyFormat.value?.resolvedOptions().maximumFractionDigits ?? 2))
+watch([chosen, minorUnits], ([rows, factor]) => {
+  total.value = rows.reduce((sum, r) => sum + Math.round(r.amount * factor), 0) / factor
+}, {immediate:true})
 const money=n=>moneyFormat.value?.format(n) ?? new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(n)
 const allocation=computed(()=>{
   if(mode.value==='separate')return chosen.value.map(r=>({...r,collect:Number(amounts.value[r.index])||0}))
-  const f=10**(moneyFormat.value?.resolvedOptions().maximumFractionDigits??2)
+  const f=minorUnits.value
   const minor=Math.round(Number(total.value)*f),sum=chosen.value.reduce((s,r)=>s+Math.round(r.amount*f),0)
   if(!sum||!Number.isFinite(minor)||minor<=0)return chosen.value.map(r=>({...r,collect:0}))
   const rows=chosen.value.map(r=>{const exact=minor*Math.round(r.amount*f)/sum;return {...r,minor:Math.floor(exact),fraction:exact-Math.floor(exact)}})
@@ -44,7 +47,19 @@ watch([allocation,mode,timeout,moneyFormat],()=>emit('change',{
     <p v-if="showErrors && !chosen.length" id="bls-selection-error" class="bls-error" role="alert">Select at least one booking below.</p>
     <div class="bls-list" :class="{'bls-invalid':showErrors && !chosen.length}" tabindex="0" role="region" aria-label="Bookings for payment link">
       <article v-for="r in rows" :key="r.index" :class="{muted:!selected.includes(r.index)}">
-        <label class="bls-booking"><input v-model="selected" type="checkbox" :aria-invalid="showErrors && !chosen.length" :aria-describedby="showErrors && !chosen.length?'bls-selection-error':undefined" :value="r.index" :disabled="r.amount<=0" :aria-label="'Include '+r.date+' '+fmt12(r.start_time)"/><CalendarDays :size="17"/><span><strong>{{r.date}}</strong><small>{{fmt12(r.start_time)}}–{{fmt12(r.end_time)}}</small></span><b>{{money(r.amount)}}</b></label>
+        <label class="bls-booking">
+          <input v-model="selected" type="checkbox" :aria-invalid="showErrors && !chosen.length"
+            :aria-describedby="showErrors && !chosen.length?'bls-selection-error':undefined"
+            :value="r.index" :disabled="r.amount<=0"
+            :aria-label="['Include', r.date, fmt12(r.start_time), r.label].filter(Boolean).join(' ')"/>
+          <CalendarDays :size="17"/>
+          <span>
+            <strong>{{r.date}}</strong>
+            <small>{{fmt12(r.start_time)}}–{{fmt12(r.end_time)}}</small>
+            <small v-if="r.label">{{r.label}}</small>
+          </span>
+          <b>{{money(r.amount)}}</b>
+        </label>
         <template v-if="selected.includes(r.index)">
           <label v-if="mode==='separate'" class="bls-amount">Collect ({{currency}})<input v-model="amounts[r.index]" :aria-invalid="showErrors && amountInvalid(amounts[r.index])" :aria-describedby="showErrors && amountInvalid(amounts[r.index])?'bls-amount-error-'+r.index:undefined" type="number" min="0" step="any" inputmode="decimal"/><span v-if="showErrors && amountInvalid(amounts[r.index])" :id="'bls-amount-error-'+r.index" class="bls-error" role="alert">Enter an amount greater than zero.</span></label>
           <template v-for="a in allocation.filter(a=>a.index===r.index)" :key="a.index"><div v-if="mode==='combined'" class="bls-allocation">Via this link <b>{{money(a.collect)}}</b></div><div v-if="a.collect<r.amount" class="bls-balance">Remaining on arrival <b>{{money(r.amount-a.collect)}}</b></div><div v-else-if="a.collect>r.amount" class="bls-increase">New total after payment <b>{{money(a.collect)}}</b></div></template>

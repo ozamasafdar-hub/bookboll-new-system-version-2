@@ -476,6 +476,34 @@ it('records partial and increased offline arrivals without collection fees or du
         ->and(\App\Models\BusinessWalletEntry::count())->toBe($before);
 })->with([40,200]);
 
+it('checks out two slots at the same time with independent players, prices and resource use', function ($surface, $method) {
+    config(['business_wallet.enabled'=>true, 'business_wallet.settlement_currency'=>true]);
+    $this->listing->update(['payment_options'=>array_merge($this->listing->payment_options, [
+        'online_deposit_pct'=>20, 'site_online_deposit_pct'=>20,
+    ])]);
+    $body = [
+        'venue_id'=>$this->venue->id, 'listing_id'=>$this->listing->id, 'surface'=>$surface,
+        'payment_method'=>$method, 'add_ons'=>[],
+        'slots'=>[['date'=>$this->date, 'start_time'=>'20:00', 'end_time'=>'21:00', 'quantity'=>3, 'slot_count'=>2]],
+    ];
+    $url = '/api/customer/payments/create-checkout-session';
+    $this->actingAs($this->customer)->postJson($url, $body)->assertOk()->assertJsonPath('success', true);
+    $bookings = Booking::orderBy('id')->get();
+    expect($bookings)->toHaveCount(2);
+    foreach ($bookings as $booking) {
+        expect((int) $booking->players)->toBe(3)
+            ->and(substr($booking->start_time, 0, 5))->toBe('20:00')
+            ->and((float) $booking->total_price)->toBe(100.0)
+            ->and((int) $booking->resourcesAllocated()->sum('booking_resource.quantity'))->toBe(1);
+    }
+    $lines = $this->stripeTransport->checkout['line_items'];
+    $online = array_sum(array_map(fn ($row) => $row['price_data']['unit_amount'] * ($row['quantity'] ?? 1), $lines));
+    expect($online)->toBe($method === 'online_payment' ? 20000 : 4000)
+        ->and((float) Payment::sum('amount'))->toBe(200.0);
+    $this->postJson($url, $body)->assertJsonPath('success', false);
+    expect(Booking::count())->toBe(2);
+})->with(['marketplace','site'])->with(['online_payment','deposit_remaining_on_arrival']);
+
 it('creates a multi-date batch once and rolls the entire batch back on a capacity conflict', function () {
     $this->listing->update(['max_bookings_per_slot'=>1]);
     $slot=['booking_date'=>$this->date,'start_time'=>'18:00','end_time'=>'19:00','total'=>100];

@@ -14,7 +14,7 @@ export async function renderCheckout(overrides = {}) {
     isCustomer:true,customer:{full_name:'Alex Player',email:'alex@example.test'},phone:'',selectedCountry:{iso_code:'QA'},showPhoneErr:false,phoneErr:'',phoneTouched:false,
     plan:{methods:['online','deposit']},paymentError:'',payMethod:'',saving:false,paymentSelected:false,
     PAY_LABEL:{online:'Pay online',deposit:'Deposit + on arrival'},PAY_NOTE:{online:'Pay securely online.',deposit:'Deposit secures your booking; pay the balance at the venue.'},PAY_DESC:{deposit:'The deposit is non-refundable. Pay the rest at the venue.'},
-    selectMode:false,bookingOpen:true,hoursLabel:'1 hr',promoDiscount:0,payableTotal:85,promo:null,promoInput:'',promoBusy:false,promoError:'',
+    selectMode:false,selectionPending:false,bookingOpen:true,hoursLabel:'1 hr',promoDiscount:0,payableTotal:85,promo:null,promoInput:'',promoBusy:false,promoError:'',
     paySplit:null,depositLabel:'20%',chargeNow:17,bookingUnavailable:false,err:'',confirmLabel:'Continue',isWhiteLabel:true,rewardAmount:0,
     backToSelection:()=>{},removeBlock:()=>{},removeAddon:()=>{},applyPromo:()=>{},removePromo:()=>{},confirm:()=>{},step:2,
     ...overrides,

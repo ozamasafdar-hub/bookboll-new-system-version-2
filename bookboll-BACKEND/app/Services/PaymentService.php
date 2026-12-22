@@ -24,6 +24,7 @@ use Exception;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use PaymentMethod;
 use PaymentStatus;
 use PaymentType;
@@ -1784,7 +1785,12 @@ class PaymentService
                 $t = trim($startAmPm . ($startAmPm && $endAmPm ? ' - ' : '') . $endAmPm);
                 $slotLines[] = $t ? "{$d} {$t}" : $d;
             }
-            $allSlotsSummary = implode('; ', $slotLines);
+            $summary = [];
+            foreach (array_count_values($slotLines) as $time => $count) {
+                $summary[] = $count > 1 ? "{$time} × {$count}" : $time;
+            }
+            $allSlotsSummary = Str::limit(implode('; ', $summary), 497);
+            $bookingIdsJson = json_encode($allBookingIds);
 
             $productName = $paymentType === 'deposit'
                 ? "Deposit: {$listingName} @ {$venueName} ({$totalSlots} slots)"
@@ -1800,7 +1806,7 @@ class PaymentService
                 "Total: {$descriptionCurrency} " . number_format($totalPrice, $descriptionDigits),
                 $paymentType === 'deposit' ? "Deposit due: {$descriptionCurrency} " . number_format($paymentAmount, $descriptionDigits) : null,
             ])));
-            $productDescription = strlen($productDescription) > 500 ? substr($productDescription, 0, 497) . '...' : $productDescription;
+            $productDescription = Str::limit($productDescription, 497);
 
             // Every booking in one checkout belongs to the same listing, so they
             // share a currency. Taken from the booking rather than guessed: it is
@@ -1831,8 +1837,10 @@ class PaymentService
                     'user_name' => $user->name ?? '',
                     'booking_id' => (string) $mainBookingId,
                     'booking_ref' => $bookingRef,
-                    'all_booking_ids' => json_encode($allBookingIds),
-                    'all_booking_refs' => $allBookings->pluck('booking_id')->filter()->implode(','),
+                    // The locally stored StripeSession has the complete ID list.
+                    // Omit oversized JSON so settlement uses that intact list.
+                    ...(strlen($bookingIdsJson) <= 500 ? ['all_booking_ids' => $bookingIdsJson] : []),
+                    'all_booking_refs' => Str::limit($allBookings->pluck('booking_id')->filter()->implode(','), 497),
                     'all_slots' => $allSlotsSummary,
                     'venue_id' => (string) ($listing->venue_id ?? ''),
                     'venue_name' => $venueName,
@@ -1870,7 +1878,7 @@ class PaymentService
                                 'venue' => $venueName,
                                 'listing' => $listingName,
                                 'slot_count' => (string) $totalSlots,
-                                'slots' => strlen($allSlotsSummary) <= 500 ? $allSlotsSummary : substr($allSlotsSummary, 0, 497) . '...',
+                                'slots' => $allSlotsSummary,
                             ],
                         ],
                     ],

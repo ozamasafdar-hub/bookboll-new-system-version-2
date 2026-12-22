@@ -231,6 +231,72 @@ it('lets the holder themselves complete the booking', function () {
     expect(Booking::where('user_id', $this->customer->id)->count())->toBe(1);
 });
 
+it('books one row per unit with players per unit and one checkout add-on', function () {
+    $this->listing->update(['max_bookings_per_slot' => 2, 'listing_type' => 'per_person']);
+    $this->venue->update(['currency_override' => 'QAR']);
+    $extra = \App\Models\AddOn::create(['name'=>'Equipment', 'price'=>10, 'currency'=>'QAR', 'status'=>'active']);
+    $this->listing->addOns()->attach($extra->id);
+    $slot = array_merge(theSlot(), ['quantity'=>3, 'slot_count'=>2]);
+    $this->actingAs($this->customer)->postJson('/api/lock-slot', ['listing_id'=>$this->listing->id] + $slot)
+        ->assertOk()->assertJsonPath('data.slot_count', 2);
+    $order = [
+        'venue_id'=>$this->venue->id, 'listing_id'=>$this->listing->id, 'slots'=>[$slot],
+        'payment_method'=>'cash_on_arrival', 'add_ons'=>[$extra->id],
+    ];
+    $this->postJson('/api/customer/bookings/tax-quote', $order)->assertOk();
+    $this->postJson('/api/customer/bookings/create', $order)->assertOk()->assertJsonCount(2, 'data.bookings');
+    $bookings = Booking::with('resourcesAllocated', 'payments', 'invoices.document')->orderBy('id')->get();
+    expect($bookings->pluck('subtotal')->all())->toBe(['145.00','135.00'])
+        ->and((float) $bookings->sum('total_price'))->toBe(280.0)
+        ->and(SlotLock::active()->count())->toBe(0);
+    foreach ($bookings as $booking) {
+        expect((int) $booking->players)->toBe(3)
+            ->and((int) $booking->resourcesAllocated->sole()->pivot->quantity)->toBe(1)
+            ->and((float) $booking->payments->sole()->amount)->toEqual((float) $booking->total_price)
+            ->and($booking->invoices->sole()->document->snapshot['total'])->toBe('QAR '.$booking->total_price);
+    }
+});
+
+it('only discounts the courts continuing from the previous hour', function () {
+    $this->listing->update([
+        'max_bookings_per_slot'=>3, 'listing_type'=>'court',
+        'extension_pricing'=>'flat', 'extension_value'=>15,
+    ]);
+    bookTheSlot([
+        theSlot() + ['slot_count'=>2],
+        ['date'=>$this->date, 'start_time'=>'21:00', 'end_time'=>'22:00', 'slot_count'=>3],
+        ['date'=>$this->date, 'start_time'=>'22:00', 'end_time'=>'23:00'],
+    ])->assertOk()->assertJsonCount(6, 'data.bookings');
+    expect(Booking::orderBy('id')->get()->pluck('subtotal')->all())
+        ->toBe(['45.00','45.00','15.00','15.00','45.00','45.00']);
+});
+
+it('allows the remaining spots beside another hold and rejects insufficient inventory atomically', function () {
+    $this->listing->update(['max_bookings_per_slot'=>3]);
+    holdTheSlot('other-session');
+    $tooMany = [theSlot() + ['slot_count'=>3]];
+    bookTheSlot($tooMany)->assertUnprocessable();
+    payForTheSlot($tooMany)->assertUnprocessable();
+    expect(Booking::count())->toBe(0);
+    bookTheSlot([theSlot() + ['slot_count'=>2]])->assertOk()->assertJsonCount(2, 'data.bookings');
+    expect(SlotLock::active()->count())->toBe(1);
+});
+
+it('enforces a per-order limit across duplicate entries and overlapping windows', function () {
+    $this->listing->update([
+        'max_bookings_per_slot'=>3, 'allow_multiple_bookings'=>true, 'max_multiple_bookings'=>2,
+        'start_time_mode'=>'flexible',
+    ]);
+    bookTheSlot([theSlot() + ['slot_count'=>2], theSlot()])->assertUnprocessable();
+    bookTheSlot([theSlot() + ['slot_count'=>0]])->assertUnprocessable();
+    bookTheSlot([theSlot() + ['slot_count'=>1.5]])->assertUnprocessable();
+    bookTheSlot([
+        theSlot() + ['slot_count'=>2],
+        ['date'=>$this->date, 'start_time'=>'20:30', 'end_time'=>'21:30', 'slot_count'=>2],
+    ])->assertUnprocessable();
+    expect(Booking::count())->toBe(0);
+});
+
 it('ignores a hold that has already lapsed when the slot is still free', function () {
     // A lapsed hold releases the slot. Nobody took it, so the booking stands.
     holdTheSlot('a-different-browser', now()->subMinute());

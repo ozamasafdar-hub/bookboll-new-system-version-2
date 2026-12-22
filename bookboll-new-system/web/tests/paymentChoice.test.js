@@ -7,6 +7,7 @@ import * as vue from 'vue'
 import * as booking from '../src/customer/booking.js'
 import * as money from '../src/lib/money.js'
 import * as slots from '../src/lib/slots.js'
+import * as slotSelection from '../src/lib/slotSelection.js'
 
 // Exercise the actual checkout setup with its I/O replaced. No live slots,
 // customer accounts, booking endpoints or payment sessions are touched.
@@ -32,12 +33,12 @@ async function confirmAfterQuote(state) {
   return state.confirm()
 }
 
-function checkout(t, paymentOptions = options, {site = false, providerHasPayout = false, mobile = true, tax = null} = {}) {
+function checkout(t, paymentOptions = options, {site = false, providerHasPayout = false, mobile = true, tax = null, api = {}, sessionStore = {}, query = {}, promo = {}} = {}) {
   const calls = []
   const scope = vue.effectScope()
   t.after(() => scope.stop())
   const noop = () => {}
-  const route = vue.reactive({ params: { id: 'fixture' }, query: {}, path: '/listings/fixture' })
+  const route = vue.reactive({ params: { id: 'fixture' }, query, path: '/listings/fixture' })
   const session = {
     selectedCountry: vue.ref({ id: 1, iso_code: 'QA', currency_code: 'QAR' }),
     customer: vue.ref({ id: 'test-customer', full_name: 'Test Customer' }),
@@ -48,20 +49,23 @@ function checkout(t, paymentOptions = options, {site = false, providerHasPayout 
     'vue-router': { useRoute: () => route, useRouter: () => ({ push: noop }), onBeforeRouteLeave: noop },
     '../../lib/customerSession.js': session,
     '../../lib/brand.js': { isWhiteLabel: vue.ref(site) },
-    '../../customer/bookingSession.js': { checkoutSession: vue.ref(null) },
+    '../../customer/bookingSession.js': { checkoutSession: vue.ref(null), ...sessionStore },
     '../../customer/hostDraft.js': { hostDraft: {} },
     '../../customer/booking.js': booking,
     '../../lib/slots.js': slots,
+    '../../lib/slotSelection.js': slotSelection,
     '../../lib/money.js': money,
     '../../customer/apiBooking.js': {
       quoteBookingTax: async () => ({ tax }),
       holdToken: () => 'test', PAY_MAP: { online: 'online_payment', deposit: 'deposit_remaining_on_arrival', cash: 'cash_on_arrival' },
       createCustomerBookingsMulti: async input => { calls.push(input); return { redirect: true } },
+      ...api,
     },
-    '../../lib/promocodes.js': { validatePromo: async () => { calls.push('promo'); return { ok: false, reason: 'Test' } } },
+    '../../lib/promocodes.js': { validatePromo: async () => { calls.push('promo'); return { ok: false, reason: 'Test' } }, ...promo },
   }
   const imports = new Proxy(modules, { get: (target, key) => target[key] || new Proxy({}, { get: () => noop }) })
-  const state = scope.run(() => componentFactory(imports, { matchMedia: () => ({ matches: mobile }) }).setup({}, { expose: noop }))
+  const state = scope.run(() => componentFactory(imports, { matchMedia: () => ({ matches: mobile }), scrollTo: noop }).setup({}, { expose: noop }))
+  t.after(state.stopHoldTimer)
   state.data.value = { listing: { id: 'fixture', slot_duration: 60, listing_type: 'court' }, location: { id: 1, owner_user_id: 1 }, paymentOptions, providerHasPayout }
   state.selectedByDate.value = { '2026-10-13': [{ start_time: '10:00', end_time: '11:00', price: 125 }] }
   state.phone.value = '12345678'
@@ -340,4 +344,156 @@ test('uses the server total and sends the reviewed tax fingerprint for checkout'
   await confirmAfterQuote(state)
   assert.equal(state.chargeNow.value, 131.25)
   assert.equal(calls[0].payment.tax_fingerprint, 'reviewed')
+})
+
+const firstSlot = { start_time: '10:00', end_time: '11:00', available: true, price: 125, capacity: 6, spacesLeft: 4, slotCountLimit: 3 }
+function picker(t, {site = false, api = {}, query} = {}) {
+  const holds = [], releases = [], sessions = [], promos = []
+  const paymentOptions = { deposit_enabled: true, deposit_amount: 30, site_deposit_enabled: true, site_deposit_amount: 30 }
+  const { state, calls } = checkout(t, paymentOptions, {
+    site, query,
+    sessionStore: { setCheckoutSession: s => sessions.push(s), clearCheckoutSession: () => sessions.push(null) },
+    promo: { validatePromo: async (_, input) => { promos.push(input); return { ok: false } } },
+    api: {
+      holdSlots: async (_, day, picks) => {
+        holds.push({ day, picks })
+        return { ok: true, expiresAt: new Date(Date.now() + 600_000).toISOString() }
+      },
+      releaseSlot: async (_, day, slot) => releases.push({ day, slot }),
+      releaseHolds: async (_, day) => releases.push({ day }),
+      loadDayAvailability: async () => ({ slots: [firstSlot] }),
+      dayScheduleInfo: () => ({}),
+      buildDaySlots: (_listing, day, data) => data.slots,
+      ...api,
+    },
+  })
+  state.step.value = 1
+  state.selectedByDate.value = {}
+  state.slots.value = [firstSlot]
+  return { state, holds, releases, sessions, promos, calls }
+}
+
+test('both surfaces hold the exact count, quote deposits and preserve the same duration and add-ons', async t => {
+  for (const site of [false, true]) {
+    const { state: s, holds, sessions, promos, calls } = picker(t, {site})
+    s.data.value.listing.show_slot_capacity = false
+    s.data.value.addons = [{id: 7, price: 5}]
+    s.addonQty.value = {7: 2}
+    const tile = () => s.visibleSlots.value[0]
+    assert.equal(tile().adjustable, false)
+    await s.toggleSlot(tile())
+    assert.equal(tile().adjustable, true)
+    assert.equal(s.showSpacesLeft.value, false)
+    await s.stepSlot(tile(), -1)
+    await s.stepSlot(tile(), 1)
+    await s.stepSlot(tile(), 1)
+    await s.stepSlot(tile(), 1)
+    assert.deepEqual(holds.map(h => h.picks[0].slot_count), [1, 2, 3])
+    assert.equal(tile().remaining, 1)
+    assert.equal(tile().limit, 3)
+    assert.equal(s.fullQuote.value.totalSlots, 3)
+    assert.equal(s.fullQuote.value.total, 385)
+    assert.equal(s.fullQuote.value.totalMinutes, 60)
+    assert.equal(sessions.at(-1).slotCount, 3)
+    assert.equal(sessions.at(-1).selectionByDate[s.date.value][0].slot_count, 3)
+    await s.stepSlot(tile(), -1)
+    assert.equal(holds.at(-1).picks[0].slot_count, 2)
+    await s.goCheckout()
+    await vue.nextTick()
+    assert.equal(s.fullQuote.value.perDay[0].blocks[0].count, 2)
+    assert.deepEqual(s.slotSubtotals.value, [135, 125])
+    assert.equal(s.paySplit.value.online, 60)
+    assert.equal(s.paySplit.value.arrival, 200)
+    assert.equal(s.rewardsCheckout.value.slots[0].slot_count, 2)
+    await s.applyPromo()
+    assert.deepEqual(promos[0].slots, s.rewardsCheckout.value.slots)
+    await confirmAfterQuote(s)
+    assert.equal(calls[0].surface, site ? 'site' : 'marketplace')
+    assert.equal(calls[0].selectionByDate[s.date.value][0].slot_count, 2)
+  }
+})
+
+test('single-capacity times, exhausted capacity and event pickers do not offer more slots', async t => {
+  for (const [changes, query] of [[{ capacity: 1, spacesLeft: 1 }], [{ spacesLeft: 1 }], [{ slotCountLimit: 1 }], [{}, {host: 'game'}]]) {
+    const { state: s } = picker(t, { query })
+    s.slots.value = [{ ...firstSlot, ...changes }]
+    await s.toggleSlot(s.visibleSlots.value[0])
+    assert.equal(s.visibleSlots.value[0].adjustable, false)
+    await s.stepSlot(s.visibleSlots.value[0], 1)
+    assert.equal(s.fullQuote.value.totalSlots, 1)
+  }
+})
+
+test('failed or pending increments keep the previous hold, price and session intact', async t => {
+  let finish
+  const { state: s } = picker(t, { api: { holdSlots: () => new Promise(resolve => { finish = resolve }) } })
+  s.selectedByDate.value = { [s.date.value]: [firstSlot] }
+  const pending = s.stepSlot(s.visibleSlots.value[0], 1)
+  assert.equal(s.selectionPending.value, true)
+  await s.stepSlot(s.visibleSlots.value[0], 1)
+  await s.goCheckout()
+  assert.equal(s.step.value, 1)
+  assert.equal(s.fullQuote.value.totalSlots, 2)
+  finish({ok: false, reason: 'That slot was just taken.'})
+  await pending
+  assert.equal(s.fullQuote.value.totalSlots, 1)
+  assert.equal(s.fullQuote.value.total, 125)
+  assert.equal(s.selectionPending.value, false)
+  assert.equal(s.err.value, 'That slot was just taken.')
+})
+
+test('overlap limits account for the peak number of copies and partial removal unlocks only its own time', async t => {
+  const { state: s, releases } = picker(t)
+  s.slots.value = [firstSlot, { ...firstSlot, start_time: '10:30', end_time: '11:30' },
+    { ...firstSlot, start_time: '11:00', end_time: '12:00' }]
+  s.selectedByDate.value = { [s.date.value]: [0,2].map(i => ({...s.slots.value[i], slot_count: 2})) }
+  assert.equal(s.visibleSlots.value[1].limit, 2)
+  await s.toggleSlot(s.visibleSlots.value[1])
+  await s.stepSlot(s.visibleSlots.value[1], 1)
+  assert.equal(s.visibleSlots.value[0].remaining, 0)
+  assert.equal(s.visibleSlots.value[2].limit, 2)
+  await s.toggleSlot(s.visibleSlots.value[1])
+  assert.equal(releases.length, 1)
+  assert.equal(releases[0].slot.start_time, '10:30')
+  assert.equal(s.fullQuote.value.totalSlots, 4)
+  assert.equal(s.visibleSlots.value[0].remaining, 2)
+  await s.clearDay(s.date.value)
+  assert.equal(s.fullQuote.value.totalSlots, 0)
+  assert.equal(releases.length, 2)
+})
+
+test('one order cannot exceed 100 reservations across days', async t => {
+  const { state: s } = picker(t)
+  s.selectedByDate.value = { '2040-02-09': [{ ...firstSlot, slot_count: 98 }] }
+  await s.toggleSlot(s.visibleSlots.value[0])
+  assert.equal(s.visibleSlots.value[0].limit, 2)
+  await s.stepSlot(s.visibleSlots.value[0], 1)
+  await s.stepSlot(s.visibleSlots.value[0], 1)
+  assert.equal(s.fullQuote.value.totalSlots, 100)
+})
+
+test('tax, cash, online and hold payloads keep player count and simultaneous slots separate', async () => {
+  adapter.requests.length = 0
+  const day = '2040-02-09'
+  const pick = { ...firstSlot, slot_count: 2 }
+  const input = { ...request, players: 3, selectionByDate: { [day]: [pick] } }
+  await adapter.holdSlots(input.listing, day, [pick])
+  assert.equal(adapter.requests[0].body.slot_count, 2)
+  await adapter.quoteBookingTax({ ...input, payment: { method: 'deposit' } })
+  for (const method of ['cash', 'online', 'deposit']) {
+    await adapter.createCustomerBookingsMulti({ ...input, payment: { method } })
+  }
+  assert.equal(adapter.requests.length, 5)
+  for (const req of adapter.requests.slice(1)) {
+    assert.deepEqual(req.body.slots, [{ date: day, start_time: '10:00', end_time: '11:00', quantity: 3, slot_count: 2 }])
+  }
+})
+
+test('extension rates apply independently to simultaneous bookings and player pricing', () => {
+  const windows = [2, 3, 3].map((slot_count, i) => ({ slot_count, price: 100, start_time: `${10 + i}:00`, end_time: `${11 + i}:00` }))
+  const q = booking.quoteBooking({ listing_type: 'per_person', extension_pricing: 'percent', extension_value: 20 }, windows, [], 2)
+  assert.deepEqual(q.blocks[0].slotTotals, [200, 200, 160, 160, 200, 200, 200, 160])
+  assert.equal(q.totalSlots, 8)
+  assert.equal(q.totalMinutes, 180)
+  assert.equal(q.savings, 120)
 })

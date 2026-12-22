@@ -45,6 +45,40 @@ function checkCourt(\App\Models\Listing $listing, string $date, string $start, s
 
 describe('lock-slot honours the shared pool', function () {
 
+    it('resizes every held unit, keeps previous holds on failure, and releases them together', function () {
+        ['listings'=>$l, 'date'=>$date] = alSaddPair();
+        $slot = ['listing_id'=>$l['badminton']->id, 'date'=>$date, 'start_time'=>'20:00', 'end_time'=>'21:00'];
+        $this->withHeaders(['User-Agent'=>'session-a']);
+        foreach ([1,4,4,3] as $count) {
+            $this->postJson('/api/lock-slot', $slot + ['slot_count'=>$count])
+                ->assertOk()->assertJsonPath('data.slot_count', $count);
+            expect(\App\Models\SlotLock::active()->count())->toBe($count);
+        }
+        $this->postJson('/api/extend-slot-lock', $slot)->assertOk()->assertJsonPath('data.slot_count', 3);
+        expect(\App\Models\SlotLock::active()->pluck('locked_until')->unique()->count())->toBe(1);
+        bookCourt($l['pickleball'], $date, '20:00', '21:00', times: 2);
+        $this->postJson('/api/lock-slot', $slot + ['slot_count'=>5])->assertJsonPath('success', false);
+        expect(\App\Models\SlotLock::active()->count())->toBe(3);
+        $this->withHeaders(['User-Agent'=>'session-b'])->postJson('/api/check-slot-availability', $slot + ['slot_count'=>2])
+            ->assertOk()->assertJsonPath('data.available', false)->assertJsonPath('data.available_spots', 1);
+        $this->withHeaders(['User-Agent'=>'session-a'])->postJson('/api/unlock-slot', $slot)->assertOk();
+        expect(\App\Models\SlotLock::active()->count())->toBe(0);
+    });
+
+    it('rolls back earlier quantity changes in a batch if a later time is full', function () {
+        ['listings'=>$l, 'date'=>$date] = alSaddPair();
+        bookCourt($l['badminton'], $date, '21:00', '22:00', times: 4);
+        $payload = ['listing_id'=>$l['badminton']->id, 'date'=>$date, 'slots'=>[
+            ['start_time'=>'20:00', 'end_time'=>'21:00', 'slot_count'=>3],
+            ['start_time'=>'21:00', 'end_time'=>'22:00', 'slot_count'=>2],
+        ]];
+        $this->postJson('/api/lock-slots', $payload)->assertOk()->assertJsonPath('data.locks.1.slot_count', 2);
+        $payload['slots'][0]['slot_count'] = 1;
+        $payload['slots'][1]['slot_count'] = 3;
+        $this->postJson('/api/lock-slots', $payload)->assertJsonPath('success', false);
+        expect(\App\Models\SlotLock::active()->count())->toBe(5);
+    });
+
     it('preserves a browser hold across proxy IP changes and isolates other browsers', function () {
         ['listings' => $l, 'date' => $date] = courtPool(1, ['court' => ['max' => 1]]);
         $slot = ['listing_id' => $l['court']->id, 'date' => $date, 'start_time' => '20:00', 'end_time' => '21:00'];
@@ -72,6 +106,19 @@ describe('lock-slot honours the shared pool', function () {
             ->assertJson(['success' => false]);
 
         expect(\App\Models\SlotLock::count())->toBe(0);
+    });
+
+    it('counts allocated resources and active holds for the same pool across listings', function () {
+        ['listings'=>$l, 'date'=>$date] = alSaddPair();
+        $other = \App\Models\Venue::create(['name'=>'Second venue', 'status'=>'active']);
+        $l['pickleball']->update(['venue_id'=>$other->id]);
+        bookCourt($l['pickleball'], $date, '20:00', '21:00', times: 2);
+        lockCourt($l['pickleball'], $date, '20:00', '21:00', 'session-b')->assertOk();
+        checkCourt($l['badminton'], $date, '20:00', '21:00')->assertJsonPath('data.available_spots', 3);
+        $this->postJson('/api/lock-slot', [
+            'listing_id'=>$l['badminton']->id, 'date'=>$date,
+            'start_time'=>'20:00', 'end_time'=>'21:00', 'slot_count'=>4,
+        ])->assertJsonPath('success', false);
     });
 
     it('allows a lock while the pool still has a court', function () {
@@ -135,6 +182,18 @@ describe('lock-slot honours the shared pool', function () {
 });
 
 describe('check-slot-availability agrees with fetch-time-slots', function () {
+
+    it('counts completed bookings for historical dashboard entries and excludes only the edited booking', function () {
+        ['listings'=>$l, 'date'=>$date] = courtPool(2, ['court'=>['max'=>3]]);
+        bookCourt($l['court'], $date, '20:00', '21:00', times: 2);
+        \App\Models\Booking::query()->update(['status'=>BookingStatus::COMPLETED]);
+        $service = app(\App\Services\ListingService::class);
+        $window = [$l['court'], $date, '20:00', '21:00', null];
+        expect($service->slotAvailability(...$window)['available_spots'])->toBe(0);
+        $window[] = \App\Models\Booking::first()->id;
+        expect($service->slotAvailability(...$window)['available_spots'])->toBe(1)
+            ->and(checkCourt($l['court'], $date, '20:00', '21:00')->json('data.available_spots'))->toBe(2);
+    });
 
     it('reports the same number of spots as the slot listing does', function () {
         ['listings' => $l, 'date' => $date] = alSaddPair();

@@ -172,6 +172,23 @@ test('a late occupancy response cannot replace availability for the latest date'
   assert.equal(state.editSlotsLoading.value, false)
 })
 
+test('rescheduling can take one remaining space and excludes the original booking from resource use', async t => {
+  const move = { start_time:'10:30', end_time:'11:30' }
+  const reserved = { ...move, id:null, units:1 }
+  const self = { ...booking, units:1 }
+  const { state } = mount(t, {
+    fetchBookingOccupancy: async () => ok({
+      existing_bookings:[self, reserved],
+      listing:{max_bookings_per_slot:2, resource_limits:[{total:2, per_booking:1, used:[self, reserved]}]},
+    }),
+  })
+  await state.openEdit('reservation')
+  await vue.nextTick()
+  assert.equal(state.editIsBooked(move), false)
+  state.editOccupancyListing.value.resource_limits[0].used.push(reserved)
+  assert.equal(state.editIsBooked(move), true)
+})
+
 test('editing only the customer skips slot availability', async t => {
   const calls = []
   const { state } = mount(t, {

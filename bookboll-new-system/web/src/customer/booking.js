@@ -1,4 +1,5 @@
 import { toMinor, toMajor, percentOf } from '../lib/money.js'
+import { slotCount } from '../lib/slotSelection.js'
 /**
  * booking.js — customer-side facility booking, reusing the SAME engine as the
  * admin dashboard: slot generation/conflicts from lib/slots.js, the pricing-cell →
@@ -150,24 +151,44 @@ export function depositTag(depositPct = 0, depositAmount = 0, bookingCount = 1) 
 // The actual charge happens server-side: customer/apiBooking.js posts to
 // /customer/payments/create-checkout-session and the customer is redirected to Stripe.
 export function quoteBooking(listing, selectedSlots, addonsSelected = [], players = 1) {
-  const slots = [...(selectedSlots || [])].sort((a, b) => (a.start_time < b.start_time ? -1 : 1))
+  const slots = [...(selectedSlots || [])].sort((a, b) => a.start_time.localeCompare(b.start_time))
   const perPerson = isPerPerson(listing)
   const ppl = perPerson ? Math.max(1, players) : 1
+  // Track adjacent times independently for each simultaneous reservation.
+  // For 2 at 9 and 3 at 10, only two 10 o'clock slots are extensions.
+  const previous = []
+  // Match CustomerBookingQuoteService's two-decimal, per-reservation rounding.
+  const roundPrice = value => Math.round((value + value * Number.EPSILON) * 100) / 100
   const blocks = groupBlocks(slots).map(block => {
-    // Only the first adjacent slot receives the extension discount.
-    const slotTotals = block.map((s, i) => (isExtensionIndex(listing, i) ? extensionSlotPrice(listing, s.price) : (Number(s.price) || 0)) * ppl)
-    const total = slotTotals.reduce((sum, value) => sum + value, 0)
-    return { slots: block, slotTotals, start: block[0].start_time, end: block[block.length - 1].end_time, total }
+    const lines = block.map(s => {
+      const count = slotCount(s)
+      let hasExtension = false
+      const slotTotals = Array.from({ length: count }, (_, copy) => {
+        const last = previous[copy]
+        const index = last && last.end === s.start_time ? last.index + 1 : 0
+        previous[copy] = { end: s.end_time, index }
+        const extension = isExtensionIndex(listing, index)
+        if (extension) hasExtension = true
+        const price = extension ? extensionSlotPrice(listing, s.price) : Number(s.price) || 0
+        return roundPrice(price * ppl)
+      })
+      const total = roundPrice(slotTotals.reduce((sum, value) => sum + value, 0))
+      return { slots: [s], start: s.start_time, end: s.end_time, count, slotTotals, total, hasExtension }
+    })
+    const slotTotals = lines.flatMap(line => line.slotTotals)
+    const total = roundPrice(slotTotals.reduce((sum, value) => sum + value, 0))
+    return { slots: block, lines, slotTotals, start: block[0].start_time, end: block[block.length - 1].end_time, total }
   })
-  const slotsTotal = blocks.reduce((n, b) => n + b.total, 0)
-  const fullTotal = slots.reduce((n, s) => n + (Number(s.price) || 0), 0) * ppl   // price with no extension discount
+  const slotsTotal = roundPrice(blocks.reduce((n, b) => n + b.total, 0))
+  const totalSlots = slots.reduce((n, s) => n + slotCount(s), 0)
+  const fullTotal = slots.reduce((n, s) => n + (Number(s.price) || 0) * slotCount(s), 0) * ppl
   // Each slot's own length: a custom-slot listing sells 60- and 90-minute
   // slots side by side, so "slots × slot_duration" would misstate the time.
   const totalMinutes = slots.reduce((n, s) => n + slotMinutes(s, listing), 0)
   const totalHours = totalMinutes / 60
   const pricedAddons = (addonsSelected || []).map(a => ({ ...a, amount: addonAmount(a, a.qty, totalHours) }))
   const addonsTotal = pricedAddons.reduce((n, a) => n + a.amount, 0)
-  return { blocks, slotsTotal, addonsTotal, total: slotsTotal + addonsTotal, totalHours, totalMinutes, totalSlots: slots.length, pricedAddons, savings: Math.max(0, fullTotal - slotsTotal) }
+  return { blocks, slotsTotal, addonsTotal, total: slotsTotal + addonsTotal, totalHours, totalMinutes, totalSlots, pricedAddons, savings: Math.max(0, roundPrice(fullTotal - slotsTotal)) }
 }
 
 /**

@@ -7,6 +7,7 @@ use App\Models\Listing;
 use App\Models\SpecialDay;
 use App\Support\SpecialHours;
 use Carbon\Carbon;
+use Illuminate\Validation\ValidationException;
 
 class CustomerBookingQuoteService
 {
@@ -200,26 +201,16 @@ class CustomerBookingQuoteService
      * Normalize customer checkout payload to one entry per bookable slot window.
      * Expands legacy blocks[] and multi-hour spans into individual slots.
      *
-     * @return array<int, array{date: string, start_time: string, end_time: string, quantity: int}>
+     * Keep the number of simultaneous bookings separate from players per booking.
+     *
+     * @return array<int, array{date: string, start_time: string, end_time: string, quantity: int, slot_count: int}>
      */
     public function normalizeCustomerSlots(Listing $listing, array $formData): array
     {
-        $raw = [];
-
-        foreach ($formData['slots'] ?? [] as $slot) {
-            $raw[] = $slot;
-        }
-
-        foreach ($formData['blocks'] ?? [] as $block) {
-            $raw[] = [
-                'date'       => $block['date'],
-                'start_time' => $block['start_time'],
-                'end_time'   => $block['end_time'],
-                'quantity'   => $block['quantity'] ?? 1,
-            ];
-        }
-
+        $raw = array_merge($formData['slots'] ?? [], $formData['blocks'] ?? []);
         $normalized = [];
+        $limit = $listing->slotCountLimit();
+        $total = 0;
 
         foreach ($raw as $entry) {
             $windows = $this->splitBlockIntoSlots(
@@ -229,33 +220,52 @@ class CustomerBookingQuoteService
             );
 
             if (empty($windows)) {
-                $normalized[] = [
-                    'date'       => $entry['date'],
+                $windows[] = [
                     'start_time' => substr($entry['start_time'], 0, 5),
                     'end_time'   => substr($entry['end_time'], 0, 5),
-                    'quantity'   => max(1, (int) ($entry['quantity'] ?? 1)),
                 ];
-
-                continue;
             }
 
+            $count = (int) ($entry['slot_count'] ?? 1);
+            $players = max(1, (int) ($entry['quantity'] ?? 1));
+            if ($listing->capacity > 0 && $players > $listing->capacity) {
+                throw ValidationException::withMessages(['slots' => "Choose up to {$listing->capacity} players per slot."]);
+            }
+            $date = Carbon::parse($entry['date'])->toDateString();
             foreach ($windows as $window) {
-                $normalized[] = [
-                    'date'       => $entry['date'],
+                // Legacy blocks and slots may resolve to the same window. They
+                // must share a single capacity check and per-order limit.
+                $key = $date.' '.$window['start_time'].' '.$window['end_time'];
+                $previous = $normalized[$key] ?? null;
+                if ($previous && $previous['quantity'] !== $players) {
+                    throw ValidationException::withMessages(['slots' => 'Choose one player count per time slot.']);
+                }
+                $combined = $count + ($previous['slot_count'] ?? 0);
+                if ($count < 1 || $combined > $limit) {
+                    $unit = $limit === 1 ? 'slot' : 'slots';
+                    throw ValidationException::withMessages(['slots' => "Choose up to {$limit} {$unit} for the same time."]);
+                }
+                $total += $count;
+                if ($total > 100) {
+                    throw ValidationException::withMessages(['slots' => 'Choose up to 100 slots per checkout.']);
+                }
+                $normalized[$key] = [
+                    'date'       => $date,
                     'start_time' => $window['start_time'],
                     'end_time'   => $window['end_time'],
-                    'quantity'   => max(1, (int) ($entry['quantity'] ?? 1)),
+                    'quantity'   => $players,
+                    'slot_count' => $combined,
                 ];
             }
         }
 
-        return $normalized;
+        return array_values($normalized);
     }
 
     /**
      * Quote individual slots with extension pricing within contiguous chains per day.
      *
-     * @param  array<int, array{date: string, start_time: string, end_time: string, quantity?: int}>  $slots
+     * @param  array<int, array{date: string, start_time: string, end_time: string, quantity?: int, slot_count?: int}>  $slots
      */
     public function quoteSlots(Listing $listing, array $slots, array $addOnIds = []): array
     {
@@ -281,23 +291,27 @@ class CustomerBookingQuoteService
             }
 
             $weekday = strtolower(Carbon::parse($date)->format('l'));
-            $chains  = $this->groupContiguousSlots($daySlots);
+            $previous = [];
+            foreach ($daySlots as $slot) {
+                $startTime = substr($slot['start_time'], 0, 5);
+                $endTime   = substr($slot['end_time'], 0, 5);
+                $quantity  = max(1, (int) ($slot['quantity'] ?? 1));
+                $count     = (int) ($slot['slot_count'] ?? 1);
+                $fullPrice = (float) determineSlotPrice(
+                    $listing,
+                    $weekday,
+                    $startTime,
+                    $endTime,
+                    $specialDays[$date]->at($startTime)
+                );
+                $offer = \App\Support\ListingLastMinuteOffer::quote($listing, $date, $startTime, $fullPrice);
 
-            foreach ($chains as $chain) {
-                foreach ($chain as $index => $slot) {
-                    $startTime = substr($slot['start_time'], 0, 5);
-                    $endTime   = substr($slot['end_time'], 0, 5);
-                    $quantity  = max(1, (int) ($slot['quantity'] ?? 1));
-
-                    $fullPrice = (float) determineSlotPrice(
-                        $listing,
-                        $weekday,
-                        $startTime,
-                        $endTime,
-                        $specialDays[$date]->at($startTime)
-                    );
-
-                    $offer = \App\Support\ListingLastMinuteOffer::quote($listing, $date, $startTime, $fullPrice);
+                // Each simultaneous booking has its own extension chain. If two
+                // courts become three next hour, only the first two continue.
+                for ($unit = 0; $unit < $count; $unit++) {
+                    $index = ($previous[$unit]['end'] ?? null) === $startTime
+                        ? $previous[$unit]['index'] + 1 : 0;
+                    $previous[$unit] = ['end' => $endTime, 'index' => $index];
                     $slotPrice = $this->isExtensionIndex($listing, $index)
                         ? $this->extensionSlotPrice($listing, $offer['price'])
                         : $offer['price'];
@@ -344,29 +358,5 @@ class CustomerBookingQuoteService
             'savings'           => $savings,
             'booking_count'     => count($quotedSlots),
         ];
-    }
-
-    /**
-     * Group sorted same-day slots into contiguous chains (prev.end === next.start).
-     *
-     * @param  array<int, array{start_time: string, end_time: string}>  $sortedSlots
-     * @return array<int, array<int, array{start_time: string, end_time: string, quantity?: int, date?: string}>>
-     */
-    private function groupContiguousSlots(array $sortedSlots): array
-    {
-        $chains = [];
-
-        foreach ($sortedSlots as $slot) {
-            $lastChain = $chains[count($chains) - 1] ?? null;
-            $lastSlot  = $lastChain ? $lastChain[count($lastChain) - 1] : null;
-
-            if ($lastSlot && substr($lastSlot['end_time'], 0, 5) === substr($slot['start_time'], 0, 5)) {
-                $chains[count($chains) - 1][] = $slot;
-            } else {
-                $chains[] = [$slot];
-            }
-        }
-
-        return $chains;
     }
 }

@@ -287,6 +287,17 @@ class Listing extends Model
         return max(1, (int) round($n));
     }
 
+    /** The per-order limit is separate from player capacity and the number already reserved. */
+    public function slotCountLimit(): int
+    {
+        $limit = max(1, min(100, (int) $this->max_bookings_per_slot));
+        if ($this->allow_multiple_bookings && (int) $this->max_multiple_bookings > 0) {
+            $limit = min($limit, (int) $this->max_multiple_bookings);
+        }
+
+        return $limit;
+    }
+
     /**
      * Which slots this listing sells.
      *

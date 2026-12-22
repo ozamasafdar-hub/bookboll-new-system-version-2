@@ -8,6 +8,7 @@ import { trackBookingConversion } from '../lib/bookingConversions.js'
 import { redemptionFields } from '../lib/checkoutRewards.js'
 import { createdBookingCurrency } from '../lib/bookingCurrency.js'
 import { mapCustomerBooking } from '../lib/customerBookingPresentation.js'
+import { checkoutSlots, checkoutAddonIds, slotCount } from '../lib/slotSelection.js'
 export { mapCustomerBooking } from '../lib/customerBookingPresentation.js'
 
 /** UI payment method → the API's payment_method enum. */
@@ -38,6 +39,7 @@ function mapSlot(s) {
     past: false,
     spacesLeft: Number(s.available_count ?? (available ? 1 : 0)),
     capacity: Number(s.max_bookings_per_slot || s.capacity || 1),
+    slotCountLimit: Number(s.slot_count_limit ?? s.max_bookings_per_slot ?? 1),
   }
 }
 
@@ -108,13 +110,13 @@ export function cheapestAvailableForDay(_listing, date, month) {
 }
 
 export async function holdSlots(listing, date, slots, { purpose = 'booking' } = {}) {
-  const list = (slots || []).map(s => ({ start_time: hm(s.start_time), end_time: hm(s.end_time) }))
-  if (!list.length) return { ok: true }
+  if (!slots?.length) return { ok: true }
   let earliest = null
-  for (const s of list) {
+  for (const s of slots) {
     const res = await apiFetch('/lock-slot', {
       method: 'POST',
-      body: { listing_id: listing.id, date, start_time: s.start_time, end_time: s.end_time, hold_purpose: purpose },
+      body: { listing_id: listing.id, date, start_time: hm(s.start_time), end_time: hm(s.end_time),
+        hold_purpose: purpose, slot_count: purpose === 'booking' ? slotCount(s) : 1 },
     })
     if (!res.success) return { ok: false, start_time: s.start_time, reason: res.message }
     const until = res.data?.locked_until
@@ -124,6 +126,13 @@ export async function holdSlots(listing, date, slots, { purpose = 'booking' } = 
     }
   }
   return { ok: true, expiresAt: earliest ? new Date(earliest).toISOString() : null }
+}
+
+export async function releaseSlot(listing, date, slot) {
+  await apiFetch('/unlock-slot', {
+    method: 'POST',
+    body: { listing_id: listing.id, date, start_time: hm(slot.start_time), end_time: hm(slot.end_time) },
+  })
 }
 
 export async function releaseHolds(listing, date = null) {
@@ -176,22 +185,9 @@ async function ensureLaravelCustomer(customer) {
 }
 
 function bookingPayload({ listing, location, selectionByDate, addons, players, customer, payment, surface = 'marketplace' }) {
-  const dates = Object.keys(selectionByDate || {}).filter(d => (selectionByDate[d] || []).length).sort()
-  if (!dates.length) return { error: 'Please pick at least one time slot.' }
-
-  const slots = []
-  for (const d of dates) {
-    const sorted = [...selectionByDate[d]].sort((a, b) => String(a.start_time).localeCompare(String(b.start_time)))
-    for (const s of sorted) {
-      slots.push({
-        date: d,
-        start_time: hm(s.start_time),
-        end_time: hm(s.end_time),
-        quantity: Math.max(1, players || 1),
-      })
-    }
-  }
-  const addonIds = (addons || []).filter(a => a.qty > 0).flatMap(a => Array(a.qty).fill(a.id))
+  const slots = checkoutSlots(selectionByDate, players)
+  if (!slots.length) return { error: 'Please pick at least one time slot.' }
+  const addonIds = checkoutAddonIds(addons)
 
   return {
     venue_id: location?.id || listing.venue_id || listing.location_id,

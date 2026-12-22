@@ -95,6 +95,7 @@ class PromocodeController extends Controller
             'slots.*.start_time' => 'required_with:slots|date_format:H:i',
             'slots.*.end_time' => 'required_with:slots|date_format:H:i',
             'slots.*.quantity' => 'nullable|integer|min:1|max:100',
+            'slots.*.slot_count' => 'sometimes|required|integer|between:1,100',
             'add_ons' => 'nullable|array',
             'add_ons.*' => 'integer|exists:add_ons,id',
         ]);

@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import { ref, nextTick } from 'vue'
+import * as slots from '../src/lib/slots.js'
+import { setupComponent } from './helpers/componentSetup.mjs'
 const dataUrl = source => 'data:text/javascript;base64,'+Buffer.from(source).toString('base64')
 const slotsUrl = new URL('../src/lib/slots.js',import.meta.url).href
 const specialSource = readFileSync(new URL('../src/lib/specialDays.js',import.meta.url),'utf8')
@@ -9,7 +12,8 @@ const specialSource = readFileSync(new URL('../src/lib/specialDays.js',import.me
 const source = readFileSync(new URL('../src/lib/bookingSelection.js',import.meta.url),'utf8')
   .replace("'./specialDays.js'",JSON.stringify(dataUrl(specialSource)))
   .replace("'./slots.js'",JSON.stringify(slotsUrl))
-const {weeklyDates,scheduledSlots,slotKey}=await import(dataUrl(source))
+const bookingSelection = await import(dataUrl(source))
+const {weeklyDates,scheduledSlots,slotKey} = bookingSelection
 
 test('four Mondays cross month boundaries without losing a day',()=>{
   assert.deepEqual(weeklyDates('2027-01-25',[1],4),['2027-01-25','2027-02-01','2027-02-08','2027-02-15'])
@@ -71,4 +75,171 @@ test('an offset slot may cross midnight once and the next grid resumes in step u
   assert.deepEqual(scheduledSlots(listing,'2027-01-01',data).map(s=>s.start_time),['00:30'])
   data.special_days.push({...night,id:'2-5',date:'2027-01-01',is_closed:true})
   assert.deepEqual(scheduledSlots(listing,night.date,data).map(s=>s.start_time),['21:30','22:30'])
+})
+
+const day = '2027-01-25'
+const time = { booking_date:day, start_time:'18:00', end_time:'19:00' }
+const court = { ...listing, max_bookings_per_slot:4, slot_count_limit:3 }
+
+test('holds, order caps and shared resources limit each time independently of players', () => {
+  const { slotAvailability } = slots
+  const held = { ...time, id:null }
+  const used = { ...time, id:'7', units:2 }
+  const scarce = { ...court, resource_limits:[{total:5, per_booking:2, used:[used, { ...held, units:1 }]}] }
+  assert.equal(slotAvailability(time, {capacity:40}), 1)
+  assert.equal(slotAvailability(time, court), 3)
+  assert.equal(slotAvailability(time, court, [held, held]), 2)
+  assert.equal(slotAvailability(time, scarce, [held, used]), 1)
+  assert.equal(slotAvailability(time, scarce, [held, used], [], 7), 2)
+  assert.equal(slotAvailability(time, scarce, [held, used], [{...time,start_time:'18:30',quantity:1}]), 0)
+  assert.equal(slotAvailability(time, court, [held, held, held, held]), 0)
+})
+
+test('flexible starts use the peak count, retaining the selected time’s own allowance', () => {
+  const listing = { ...court, start_time_mode:'flexible' }
+  const earlier = { ...time, end_time:'18:30' }
+  const later = { ...time, start_time:'18:30' }
+  const picks = [{ ...time, quantity:2 }, { ...later, quantity:1 }]
+  assert.equal(slots.slotAvailability(time, listing, [earlier, later], picks), 2)
+  assert.equal(slots.slotAvailability(later, listing, [earlier, later], picks), 1)
+  assert.equal(slots.slotAvailability(time, court, [earlier, later], picks), 1)
+})
+
+test('overnight bookings, adjacent dates in a draft and buffers use the same boundaries', () => {
+  const late = { ...time, start_time:'23:30', end_time:'00:30' }
+  const early = { booking_date:'2027-01-26', start_time:'00:00', end_time:'01:00' }
+  assert.equal(slots.slotAvailability(early, court, [{ ...late, day_offset:-1 }, { ...late, day_offset:0 }]), 3)
+  assert.equal(slots.slotAvailability(early, listing, [{ ...late, day_offset:-1 }]), 0)
+  assert.equal(slots.slotAvailability(late, listing, [{ ...early, day_offset:1 }]), 0)
+  assert.equal(slots.slotAvailability(early, court, [], [{ ...late, quantity:2 }]), 2)
+  const next = { ...time, start_time:'19:00', end_time:'20:00' }
+  assert.equal(slots.slotAvailability(next, listing, [time]), 1)
+  assert.equal(slots.slotAvailability(next, { ...listing, buffer_time:15 }, [time]), 0)
+})
+
+async function drawer(t, listing, occupancy = () => ({}), create = () => ({success:true,data:{}})) {
+  const writes = []
+  const { state:s, stop, props } = setupComponent('NewBookingDrawer', {
+    open:false, presetDate:day, presetVenueId:'2', presetListingId:'1', presetStartTime:'18:00',
+  }, {
+    '../lib/slots.js':slots,
+    '../lib/bookingSelection.js':bookingSelection,
+    '../lib/currentUser.js':{useCurrentUser:()=>({isProviderScoped:ref(false),role:ref('super_admin'),isSuperAdmin:ref(true),isCountryAdmin:ref(false),currentOwnerUserId:ref(null),can:()=>true})},
+    '../lib/jurisdiction.js':{useJurisdiction:()=>({inJurisdictionLoc:()=>true})},
+    '../lib/calendarDate.js':{localCalendarDate:()=>day},
+    '../lib/bookings.js':{
+      fetchBookingLookups:async () => ({success:true,data:{
+        locations:[{id:2,status:'active',currency:'QAR'}],
+        listings:[{...listing,status:'active',add_ons:[{id:'ball',price:5}]}],
+      }}),
+      fetchBookingOccupancy:async (_,date) => ({success:true,data:occupancy(date)}),
+      createDashboardBooking:async body => { writes.push(body); return create() },
+      firstError:res => res.errors.capacity[0],
+    },
+  })
+  t.after(stop)
+  props.open = true
+  await new Promise(resolve => setImmediate(resolve))
+  s.step.value = 1
+  return { s, writes }
+}
+
+test('calendar preset selects one slot, stepper caps quantity and payment rows align with create rows', async t => {
+  const {s,writes} = await drawer(t, { ...court, listing_type:'per_person' }, () => ({existing_bookings:[time,time]}))
+  assert.equal(s.bookingCount.value, 1)
+  const chosen = s.picks.value[0]
+  assert.equal(chosen.remaining, 2)
+  s.changeQuantity(chosen, -1)
+  assert.equal(chosen.quantity, 1)
+  s.changeQuantity(chosen, 1)
+  s.changeQuantity(chosen, 1)
+  assert.equal(chosen.quantity, 2)
+  assert.equal(chosen.end_time, '19:00')
+  s.toggleSlot(s.slots.value.find(slot => slot.start_time === '19:00'))
+  assert.equal(s.bookingCount.value, 3)
+  assert.equal(s.picks.value.length, 2)
+  s.players.value = 2
+  s.setAddonQty('ball', 1)
+  s.promoApplied.value = { id:5, discount_type:'percentage', discount_value:10 }
+  assert.equal(s.batchTotal.value, 445.5)
+  assert.equal(s.discountAmount.value, 49.5)
+  assert.deepEqual(s.linkRows.value.map(row => [row.index, row.label, row.amount]), [
+    [0,'Slot 1 of 2',148.5], [1,'Slot 2 of 2',148.5], [2,'',148.5],
+  ])
+  s.paymentChoice.value = 'link'
+  s.paymentMethod.value = 'cash'
+  s.linkPlan.value = {valid:true,mode:'separate',slot_indices:[0,2],amounts:{0:148.5,2:148.5}}
+  s.step.value = 3
+  await s.save()
+  assert.equal(writes.length, 1)
+  assert.deepEqual(writes[0].slots, [time,time,{...time,start_time:'19:00',end_time:'20:00'}].map(row => ({...row,total:148.5,discount:16.5})))
+  assert.equal(writes[0].players, 2)
+  assert.deepEqual(writes[0].addons, [{id:'ball',quantity:1,unit_price:5}])
+  assert.deepEqual(writes[0].payment_link_plan.slot_indices, [0,2])
+})
+
+test('weekly repeats preserve quantity and local price, skipping times with insufficient inventory', async t => {
+  const {s} = await drawer(t, court, date => date === '2027-02-01'
+    ? {existing_bookings:[time,time,time].map(row => ({...row,booking_date:date}))}
+    : date === '2027-02-08' ? {pricing_cells:[{day_of_week:1,slot_time:'18:00',direct_price:90}]} : {})
+  s.changeQuantity(s.picks.value[0], 1)
+  s.repeatDays.value = [1]
+  s.repeatWeeks.value = 3
+  await s.addRecurring()
+  assert.deepEqual(s.picks.value.map(p => [p.booking_date,p.quantity,p.price]), [[day,2,80],['2027-02-08',2,90]])
+  assert.match(s.repeatNotice.value, /2027-02-01/)
+  assert.equal(s.batchTotal.value, 340)
+  s.toggleSlot(s.picks.value[0])
+  assert.equal(s.bookingCount.value, 2)
+  s.listingId.value = ''
+  await nextTick()
+  assert.equal(s.bookingCount.value, 0)
+})
+
+test('a newly full time cannot proceed and no quantity is silently reduced', async t => {
+  let rows = []
+  const {s} = await drawer(t, court, () => ({existing_bookings:rows}))
+  const chosen = s.picks.value[0]
+  s.changeQuantity(chosen, 1)
+  rows = [time,time,time]
+  await s.loadSlots()
+  assert.equal(chosen.quantity, 2)
+  assert.equal(s.validateStep(), false)
+  s.changeQuantity(chosen, -1)
+  assert.equal(s.validateStep(), true)
+  rows = [time,time,time,time]
+  await s.loadSlots()
+  assert.equal(s.validateStep(), false)
+  s.toggleSlot(chosen)
+  assert.equal(s.bookingCount.value, 0)
+})
+
+test('the batch limit counts bookings, including every slot repeated at a single time', async t => {
+  const {s} = await drawer(t, {...court,max_bookings_per_slot:100,slot_count_limit:100})
+  const chosen = s.picks.value[0]
+  for (let i = 0; i < 100; i++) s.changeQuantity(chosen, 1)
+  assert.equal(s.bookingCount.value, 100)
+  s.repeatDays.value = [1]
+  s.repeatWeeks.value = 2
+  await s.addRecurring()
+  assert.match(s.repeatNotice.value, /Maximum 100/)
+  assert.equal(s.bookingRows.value.length, 100)
+})
+
+test('a capacity race reloads the affected day and keeps the requested count for review', async t => {
+  let rows = []
+  const {s,writes} = await drawer(t, court, () => ({existing_bookings:rows}), () => {
+    rows = [time,time,time]
+    return {success:false, errors:{capacity:['Only one slot left on ' + day]}}
+  })
+  s.changeQuantity(s.picks.value[0], 1)
+  s.paymentChoice.value = 'arrival'
+  s.paymentMethod.value = 'cash'
+  s.step.value = 3
+  await s.save()
+  assert.equal(writes.length, 1)
+  assert.equal(s.step.value, 1)
+  assert.equal(s.invalidPick.value.quantity, 2)
+  assert.equal(s.invalidPick.value.remaining, 1)
+  assert.match(s.saveError.value, /Only one slot/)
 })

@@ -72,13 +72,13 @@ const source = readFileSync(new URL('../src/customer/pages/ListingDetail.vue', i
 const fragment = source
   .split('<!-- SUCCESS — full width, replaces the flow -->')[1]
   .split('<AppDownloadCard')[0]
-  .replace('v-if="success"', '')
+  .replace('v-if="success"', '') + '</div>'
 
 async function renderSuccess(success) {
   const render = compile(fragment)
   return renderToString(createSSRApp({
     render,
-    components: { ...icons },
+    components: { ...icons, RouterLink: { render: () => null } },
     setup: () => ({
       success,
       fmtDate: () => 'Sat, Oct 24',
@@ -108,4 +108,13 @@ test('an unknown currency leaves the amount bare, not mislabelled', async () => 
 
   assert.ok(html.includes('100'), 'the amount still shows')
   assert.ok(!html.includes('AED'), 'no currency is better than the wrong one')
+})
+
+test('cash confirmation ties simultaneous slots to the same time range', async () => {
+  const html = await renderSuccess({
+    method: 'cash', total: 300, currency: 'QAR',
+    perDay: [{ date: '2026-10-24', blocks: [{ start: '08:00', end: '09:00', count: 3 }] }],
+  })
+  assert.match(html, /8:00 AM – 9:00 AM[^]*× 3/)
+  assert.match(html, /QAR 300/)
 })

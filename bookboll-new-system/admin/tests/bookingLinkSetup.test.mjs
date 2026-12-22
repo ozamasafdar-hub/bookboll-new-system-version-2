@@ -21,6 +21,15 @@ test('link setup keeps exact totals, scopes selection and emits the chosen deadl
 })
 
 
+test('combining three slots at the same time keeps the editable total in currency units', t => {
+  const rows = [0,1,2].map(index => ({index,date:'2027-04-20',start_time:'18:00',end_time:'19:00',amount:33.3}))
+  const {state:s, events, stop} = setupComponent('BookingLinkSetup',{rows,currency:'QAR',rate:5})
+  t.after(stop)
+  assert.equal(s.total.value, 99.9)
+  assert.equal(events.at(-1)[1].amount, 99.9)
+  assert.deepEqual(s.allocation.value.map(row => row.collect), [33.3,33.3,33.3])
+})
+
 test('missing currency cannot crash link settings or silently create a payment',async t=>{
   const {state:s,events,props,stop}=setupComponent('BookingLinkSetup',{rows:[{index:0,date:'2027-04-20',start_time:'18:00',end_time:'19:00',amount:100}],currency:'',rate:5})
   t.after(stop)

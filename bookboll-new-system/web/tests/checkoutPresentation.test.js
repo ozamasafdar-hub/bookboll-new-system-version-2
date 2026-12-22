@@ -13,3 +13,10 @@ test('deposit selection retains the upfront amount, remaining balance and non-re
   for(const value of ['QAR 17','QAR 68','Remaining on arrival','non-refundable']) assert.ok(html.includes(value),value)
   assert.equal((html.match(/ checked/g)||[]).length,1)
 })
+test('review shows the count beside the booked time without implying a longer session', async () => {
+  const date = '2031-01-01'
+  const blocks = [{ start: '16:00', end: '17:00', count: 3, total: 255, slots: [{}] }]
+  const fullQuote = { dates: [date], perDay: [{ date, blocks }], totalSlots: 3, slotsTotal: 255, pricedAddons: [] }
+  const html = await renderCheckout({ fullQuote })
+  for (const value of ['4:00 PM', '5:00 PM', '× 3', 'QAR 255', '3 slots', '1 hr']) assert.ok(html.includes(value), value)
+})

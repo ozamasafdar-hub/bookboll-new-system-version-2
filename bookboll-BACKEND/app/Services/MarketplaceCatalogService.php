@@ -1032,6 +1032,7 @@ class MarketplaceCatalogService
             'payment_options'         => $listing->payment_options,
             'online_payment'          => (bool) $listing->online_payment,
             'max_bookings_per_slot'   => (int) ($listing->max_bookings_per_slot ?? 1),
+            'slot_count_limit'        => $listing->slotCountLimit(),
             'max_multiple_bookings'   => $listing->max_multiple_bookings,
             'allow_multiple_bookings' => (bool) $listing->allow_multiple_bookings,
             'extension_pricing'       => $listing->extension_pricing,
