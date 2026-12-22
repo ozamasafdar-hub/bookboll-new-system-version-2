@@ -7,7 +7,7 @@ import BusinessPhoneInput from './BusinessPhoneInput.vue'
 import RecordLinks from './RecordLinks.vue'
 import ReceiptDocumentActions from './ReceiptDocumentActions.vue'
 import { fetchBookingCrm, fetchBookingOccupancy, fetchBookingLookups, updateDashboardBooking, cancelDashboardBooking, registerCustomer, collectDashboardPayment, generateDashboardPaymentLink, closeOnlineCollection, firstError } from '../lib/bookings.js'
-import { TicketCheck, CalendarClock, CircleCheck, CircleX, History, Printer, X, MapPin, Calendar, Clock, Star, CreditCard, Send, Tag, Check, CircleAlert as AlertCircle, Loader, Pencil, StickyNote, ChevronRight, ChevronDown, Plus, User, Banknote } from 'lucide-vue-next'
+import { ArrowLeft, ChevronLeft, Search, LockKeyhole, Moon, Sun, Sunrise, Sunset, UserPlus, Users, TicketCheck, CalendarClock, CircleCheck, CircleX, History, Printer, X, MapPin, Calendar, Clock, Star, CreditCard, Send, Tag, Check, CircleAlert as AlertCircle, Loader, Pencil, StickyNote, ChevronRight, ChevronDown, Plus, User, Banknote } from 'lucide-vue-next'
 import TransactionCustomer from './TransactionCustomer.vue'
 import { slotConflicts, fmt12 } from '../lib/slots.js'
 import { bookingRefLabel } from '../lib/bookingRef.js'
@@ -142,37 +142,123 @@ const editSavingCustomer   = ref(false)
 // Edit customer search
 const editCustomerSearch   = ref('')
 const editShowCustDropdown = ref(false)
+const editCustomerInput = ref(null)
 
 const editVenueListings = computed(() =>
   editVenueId.value ? editListings.value.filter(l => l.location_id === editVenueId.value) : []
 )
 const editSelectedListing = computed(() => editListings.value.find(l => l.id === editListingId.value) || null)
-const editSelectedCustomer = computed(() => editCustomers.value.find(c => c.id === editCustomerId.value))
+const editSelectedCustomer = computed(() => {
+  if (!editCustomerId.value) return null
+  const found = editCustomers.value.find(c => c.id === editCustomerId.value)
+  if (found) return found
+  if (editCustomerId.value === booking.value?.customer_id && customer.value) {
+    const c = customer.value
+    return { ...c, full_name:c.full_name || c.name || 'Walk-in customer' }
+  }
+  return null
+})
+function editCustomerName(c) { return c.email === 'walkin@bookboll.local' ? 'Walk-in customer' : (c.full_name || 'Customer') }
+function editCustomerContact(c) { return c.email === 'walkin@bookboll.local' ? 'No customer linked' : (c.phone || c.email || '') }
+async function chooseEditCustomer() {
+  editCustomerId.value = ''
+  editShowCustDropdown.value = true
+  await nextTick()
+  editCustomerInput.value?.focus()
+}
 const editFilteredCustomers = computed(() => {
-  const q = editCustomerSearch.value.toLowerCase()
-  return q ? editCustomers.value.filter(c =>
-    c.full_name.toLowerCase().includes(q) || c.phone?.includes(q) || c.email?.toLowerCase().includes(q)
-  ) : editCustomers.value
+  const q = editCustomerSearch.value.trim().toLowerCase()
+  return editCustomers.value.filter(c => c.email !== 'walkin@bookboll.local' &&
+    (!q || c.full_name?.toLowerCase().includes(q) || c.phone?.includes(q) || c.email?.toLowerCase().includes(q)))
 })
 
+
+const editSlotsError = ref('')
+const editLookupError = ref('')
+const editLoading = ref(false)
+const editWindow = ref('')
+const editBand = ref('')
+const editRetry = ref(0)
+const editBands = [
+  { name:'Night', start:0, end:6, icon:Moon },
+  { name:'Morning', start:6, end:12, icon:Sunrise },
+  { name:'Afternoon', start:12, end:17, icon:Sun },
+  { name:'Evening', start:17, end:24, icon:Sunset },
+]
+const slotBand = slot => {
+  const hour = Number(slot.start_time.slice(0,2))
+  return editBands.find(b => hour >= b.start && hour < b.end)?.name
+}
+const editTimes = computed(() => editBands.map(band => ({
+  ...band,
+  slots:editSlots.value.filter(slot => slotBand(slot) === band.name),
+})).filter(band => band.slots.length))
+const activeBand = computed(() => editTimes.value.find(b => b.name === editBand.value) || editTimes.value[0])
+const slotSelected = slot => editSelectedSlot.value?.start_time?.slice(0,5) === slot.start_time.slice(0,5)
+  && editSelectedSlot.value?.end_time?.slice(0,5) === slot.end_time.slice(0,5)
+
+function shiftDay(iso, delta) {
+  const date = new Date(iso + 'T12:00:00Z')
+  date.setUTCDate(date.getUTCDate() + delta)
+  return date.toISOString().slice(0,10)
+}
+const editWeek = computed(() => {
+  if (!editWindow.value) return []
+  const offset = (new Date(editWindow.value + 'T12:00:00Z').getUTCDay()+6)%7
+  return Array.from({length:7},(_,idx)=>{
+    const iso = shiftDay(editWindow.value,idx-offset)
+    return { iso, name:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][idx], day:Number(iso.slice(-2)) }
+  })
+})
+const weekCaption = computed(() => {
+  const week = editWeek.value
+  if (!week.length) return ''
+  const month = iso => new Date(iso+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',timeZone:'UTC'})
+  const first = week[0].iso, last = week[6].iso
+  if (first.slice(0,7) === last.slice(0,7)) return month(first)+' '+first.slice(0,4)
+  return month(first)+(first.slice(0,4) !== last.slice(0,4) ? ' '+first.slice(0,4) : '')+' – '+month(last)+' '+last.slice(0,4)
+})
+function pickEditDay(iso) {
+  if (editDate.value === iso) return
+  editDate.value = iso
+  editSelectedSlot.value = null
+}
+function changeEditWeek(days) {
+  editWindow.value = shiftDay(editWindow.value,days)
+}
 watch(editVenueId, () => { if(!editPrefilling.value){editListingId.value = ''; editSelectedSlot.value = null} })
-watch(editListingId, () => { if(!editPrefilling.value)editSelectedSlot.value = null })
-watch([editListingId, editDate], async ([lid, date]) => {
+watch([editListingId,editDate], () => {
+  if(!editPrefilling.value) editSelectedSlot.value = null
+  if(editDate.value) editWindow.value = editDate.value
+  editError.value = ''
+})
+watch([editListingId, editDate, editing, editScope, editRetry], async ([lid, date, open, scope], _, onCleanup) => {
+  let stale = false
+  onCleanup(() => { stale = true })
   editExistingBookings.value = []
   editPricingCells.value = []
   editPricingGroups.value = []
   editListingHours.value = []
   editSpecialRows.value = []
-  if (!lid || !date) return
-  editSlotsLoading.value = true
-  const occ = await fetchBookingOccupancy(lid, date)
-  const occData = occ.success ? (occ.data || {}) : {}
-  editExistingBookings.value = (occData.existing_bookings || []).filter(b => String(b.id) !== String(booking.value?.id))
-  editPricingCells.value     = occData.pricing_cells || []
-  editPricingGroups.value    = occData.pricing_groups || []
-  editListingHours.value     = occData.listing_hours || []
-  editSpecialRows.value      = occData.special_days || []
+  editSlotsError.value = ''
   editSlotsLoading.value = false
+  if (!open || scope === 'customer' || !lid || !date) return
+  editSlotsLoading.value = true
+  try {
+    const occ = await fetchBookingOccupancy(lid, date)
+    if (stale) return
+    if (!occ.success || !occ.data) throw new Error()
+    const data = occ.data
+    editExistingBookings.value = (data.existing_bookings || []).filter(b => String(b.id) !== String(booking.value?.id))
+    editPricingCells.value = data.pricing_cells || []
+    editPricingGroups.value = data.pricing_groups || []
+    editListingHours.value = data.listing_hours || []
+    editSpecialRows.value = data.special_days || []
+  } catch {
+    if (!stale) editSlotsError.value = 'Could not load availability for this date.'
+  } finally {
+    if (!stale) editSlotsLoading.value = false
+  }
 })
 
 function editResolvePrice(startTime) {
@@ -213,11 +299,49 @@ function editIsBooked(slot) {
   return slotConflicts(slot, editExistingBookings.value, buffer)
 }
 
-const editTotal = computed(() => inBusinessSupport || editScope.value==='reservation' || (editListingId.value===booking.value?.listing_id && editDate.value===booking.value?.booking_date && editSelectedSlot.value?.start_time===booking.value?.start_time && editSelectedSlot.value?.end_time===booking.value?.end_time) ? Number(booking.value?.total || 0) : (editSelectedSlot.value ? editResolvePrice(editSelectedSlot.value.start_time) : 0))
 
-// No invented currency anywhere on this screen: an amount whose currency cannot
-// be resolved prints bare rather than claiming to be dirhams.
-const editCurrency = computed(() => editLocations.value.find(l => l.id === editVenueId.value)?.currency_override || '')
+const editLockedPrice = computed(() => inBusinessSupport || editScope.value === 'reservation' || editListingId.value === booking.value?.listing_id)
+const editTotal = computed(() => editLockedPrice.value
+  ? Number(booking.value?.total || 0)
+  : (editSelectedSlot.value ? editResolvePrice(editSelectedSlot.value.start_time) : 0))
+const editCurrency = computed(() => editLockedPrice.value ? currency.value
+  : editLocations.value.find(l => l.id === editVenueId.value)?.currency_override || '')
+const editSaveLabel = computed(() => ({customer:'Save customer',reservation:'Save reservation',all:'Save changes'})[editScope.value])
+const editCustomerValid = computed(() => editCustomerId.value && editCustomerId.value !== booking.value?.customer_id
+  && editSelectedCustomer.value && editSelectedCustomer.value.email !== 'walkin@bookboll.local')
+const editBusy = computed(() => editSaving.value || editSavingCustomer.value)
+const missingEditCustomer = computed(() => editScope.value === 'all' && booking.value?.customer_id && !editCustomerId.value)
+const editReady = computed(() => !missingEditCustomer.value && !editBusy.value && !editLoading.value && !editLookupError.value && !editShowAddCustomer.value
+  && (editScope.value === 'customer' ? editCustomerValid.value :
+      editSelectedSlot.value && editDate.value && editSelectedListing.value && !editSlotsLoading.value && !editSlotsError.value))
+const paymentOptions = [
+  ['payment_skipped','Skip payment'],['cash','Pay on arrival'],['paid_cash','Paid in cash'],
+  ['paid_cheque','Paid by cheque'],['paid_card','Paid by card'],['paid_wire','Paid by bank transfer'],
+]
+let lookupRequest = 0
+async function loadEditOptions() {
+  const request = ++lookupRequest
+  editLoading.value = true
+  editLookupError.value = ''
+  try {
+    const dash = await fetchBookingLookups({withCustomers:editScope.value !== 'reservation'})
+    if(request !== lookupRequest || !editing.value) return
+    if(!dash.success || !dash.data) throw new Error()
+    const d = dash.data
+    // Keep the current selection visible when an older venue or listing is inactive.
+    editLocations.value = (d.locations || []).filter(l => l.status === 'active' || l.id === booking.value.location_id)
+    editListings.value = (d.listings || []).filter(l => l.status === 'active' || l.id === booking.value.listing_id)
+    editCustomers.value = d.customers || []
+  } catch {
+    if(request === lookupRequest) editLookupError.value = 'Could not load booking details.'
+  } finally {
+    if(request === lookupRequest) editLoading.value = false
+  }
+}
+function closeEdit() {
+  if (editBusy.value) return
+  editing.value = false
+}
 
 async function openEdit(scope='all') {
   if (booking.value?.history_readonly || booking.value?.fulfillment_only) return
@@ -232,6 +356,14 @@ async function openEdit(scope='all') {
   editNotes.value         = booking.value.notes || ''
   editShowAddCustomer.value = false
   editCustomerSearch.value  = ''
+  editNewCustomerName.value = editNewCustomerPhone.value = editNewCustomerEmail.value = ''
+  editWindow.value = editDate.value
+  editBand.value = slotBand({start_time:booking.value.start_time || '09:00'})
+  editShowCustDropdown.value = false
+  editLocations.value = []
+  editListings.value = []
+  editCustomers.value = []
+  if (scope === 'customer') editCustomerId.value = ''
 
   // Pre-select the current slot
   editSelectedSlot.value = {
@@ -242,16 +374,12 @@ async function openEdit(scope='all') {
   editing.value = true
   await nextTick();editPrefilling.value=false
 
-  // Load master data
-  const dash = await fetchBookingLookups({ withCustomers: true })
-  const d = dash.success ? (dash.data || {}) : {}
-  editLocations.value = (d.locations || []).filter(l => l.status === 'active')
-  editListings.value  = (d.listings || []).filter(l => l.status === 'active')
-  editCustomers.value = d.customers || []
+  await loadEditOptions()
 }
 
 async function createEditCustomer() {
-  if (!editNewCustomerName.value.trim()) return
+  if (!editNewCustomerName.value.trim() || editBusy.value) return
+  editError.value = ''
   editSavingCustomer.value = true
   const res = await registerCustomer({
     name: editNewCustomerName.value.trim(),
@@ -276,9 +404,10 @@ function selectEditCustomer(c) {
 }
 
 async function saveEdit() {
+  if (editBusy.value || editLoading.value || editLookupError.value || editShowAddCustomer.value) return
   editError.value = ''
   if(editScope.value==='customer') {
-    if(!editCustomerId.value || editSelectedCustomer.value?.email==='walkin@bookboll.local'){editError.value='Choose or add a customer.';return}
+    if(!editCustomerValid.value){editError.value='Choose or add a customer.';return}
     editSaving.value=true
     const result=await updateDashboardBooking(booking.value.id,{customer_id:editCustomerId.value})
     if(!result.success){editError.value=firstError(result,'Could not update the customer.');editSaving.value=false;return}
@@ -286,6 +415,9 @@ async function saveEdit() {
     if(crm.success){booking.value=crm.data.booking;customer.value=crm.data.customer;contact.value=crm.data.customer_contact;payments.value=crm.data.payments;auditLogs.value=crm.data.audit_logs;onlineCollection.value=crm.data.online_collection || null}
     emit('updated',booking.value);editSaving.value=false;editing.value=false;return
   }
+  if (missingEditCustomer.value) { editError.value = 'Choose a customer or keep the current customer.'; return }
+  if (editSlotsLoading.value || editSlotsError.value) return
+  if (!editDate.value) { editError.value = 'Choose a booking date.'; return }
   if (!editVenueId.value)        { editError.value = 'Please select a venue.'; return }
   if (!editListingId.value)      { editError.value = 'Please select a listing.'; return }
   if (!editSelectedSlot.value)   { editError.value = 'Please select a time slot.'; return }
@@ -301,7 +433,8 @@ async function saveEdit() {
       editError.value = 'The selected time is outside that date’s schedule. Please pick a slot from the list.'; return
     }
   }
-  if (!editPaymentMethod.value)  { editError.value = 'Please select a payment method.'; return }
+  if (editIsBooked(editSelectedSlot.value)) { editError.value = 'That time is unavailable. Choose another slot.'; return }
+  if (editScope.value === 'all' && !editPaymentMethod.value)  { editError.value = 'Please select a payment method.'; return }
   editSaving.value = true
   // Field-level change summary for the activity trail (compare BEFORE the write).
   const before = booking.value
@@ -324,7 +457,8 @@ async function saveEdit() {
     booking_date:   editDate.value,
     start_time:     editSelectedSlot.value.start_time,
     end_time:       editSelectedSlot.value.end_time,
-    ...(inBusinessSupport ? {} : { total:editTotal.value, payment_method:editPaymentMethod.value }),
+    ...(!editLockedPrice.value ? {total:editTotal.value} : {}),
+    ...(!inBusinessSupport && before.payment_method !== editPaymentMethod.value ? {payment_method:editPaymentMethod.value} : {}),
     booking_status: editBookingStatus.value,
     notes:          editNotes.value.trim() || '',
   })
@@ -965,11 +1099,11 @@ function paymentStatusLabel(status) {
 
 <template>
   <Teleport to="body">
-    <div v-if="bookingId" class="bdm-backdrop" @click.self="emit('close')">
+    <div v-if="bookingId" class="bdm-backdrop" @click.self="editing ? closeEdit() : emit('close')">
       <div class="bdm-panel" aria-labelledby="bdm-title" v-dialog="() => emit('close')">
 
         <!-- Header -->
-        <header class="bdm-header">
+        <header class="bdm-header" :inert="editing">
           <span class="bdm-ticket"><TicketCheck :size="23" /></span>
           <div class="bdm-header-left">
             <button v-if="returnLabel" class="bdm-view-history bdm-back-payment" @click="emit('close')">‹ {{returnLabel}}</button>
@@ -988,7 +1122,7 @@ function paymentStatusLabel(status) {
           <span>Loading booking…</span>
         </div>
 
-        <div v-else-if="booking" class="bdm-body">
+        <div v-else-if="booking" class="bdm-body" :inert="editing">
 
           <!-- ── Venue & Listing ─────────────────────────────── -->
           <p v-if="booking.fulfillment_only" class="bdm-section">Service details for your business. Historical payments remain with the original seller.</p>
@@ -1137,202 +1271,184 @@ function paymentStatusLabel(status) {
         <div v-else-if="!loading" class="bdm-loading" role="alert">{{ loadError || 'Booking not found.' }}</div>
 
         <!-- ── Edit Booking overlay ──────────────────────────────── -->
-        <div v-if="editing" class="bdm-edit-overlay">
-          <div class="bdm-edit-header">
-            <div>
-              <div class="bdm-edit-title">{{editScope==='customer'?'Edit customer':editScope==='reservation'?'Edit reservation':'Edit booking'}}</div>
-              <div class="bdm-edit-subtitle">{{editScope==='customer'?'Choose a customer or add their details.':editScope==='reservation'?'Change the venue or time. The agreed booking price stays the same.':'Update booking details'}}</div>
-            </div>
-            <button class="bdm-close" @click="editing = false" aria-label="Close"><X :size="18" /></button>
-          </div>
+        <div v-if="editing" class="bdm-edit-overlay" v-dialog="closeEdit" aria-labelledby="bdm-edit-heading">
+          <header class="bdm-edit-header">
+            <button class="bdm-close" :disabled="editBusy" @click="closeEdit" aria-label="Back to booking"><ArrowLeft :size="19"/></button>
+            <h2 id="bdm-edit-heading" class="bdm-edit-title">{{editScope==='customer'?'Edit customer':editScope==='reservation'?'Edit reservation':'Edit booking'}}</h2>
+            <span class="bdm-ref">{{bookingRef}}</span>
+          </header>
 
           <div class="bdm-edit-body">
+            <section class="be-current" aria-label="Current reservation">
+              <span><CalendarClock :size="16"/>Current reservation</span>
+              <strong>{{fmtDate(booking.booking_date)}} <span>·</span> {{fmtTime(booking.start_time)}} – {{fmtTime(booking.end_time)}}</strong>
+              <p>{{[listing?.name,location?.name].filter(Boolean).join(' · ')}}</p>
+              <svg aria-hidden="true" viewBox="0 0 152 105" fill="none">
+                <path d="M0 106 152 29M48 106l104-52m-35 53L90 60M85 105 65 73" stroke="#87baff" stroke-width="1.5" opacity=".65"/>
+                <g transform="rotate(-9 77 54)">
+                  <rect x="36" y="24" width="73" height="64" rx="9" fill="#1640ad"/>
+                  <rect x="39" y="19" width="73" height="64" rx="9" fill="#f1f7ff"/>
+                  <path d="M39 38V28a9 9 0 0 1 9-9h55a9 9 0 0 1 9 9v10" fill="#76c4ff"/>
+                  <path d="M56 14v11m39-11v11" stroke="#163aa0" stroke-width="5" stroke-linecap="round"/>
+                  <path d="M51 49h43M51 60h24M51 71h24" stroke="#95bcff" stroke-width="6" stroke-linecap="round" stroke-dasharray="1 12"/>
+                  <rect x="59" y="55" width="10" height="10" rx="3" fill="#225deb"/>
+                </g>
+                <circle cx="110" cy="68" r="24" fill="#133faf"/><circle cx="110" cy="66" r="21" fill="#d8fa57"/>
+                <path d="M110 52v15l10 5" stroke="#123b81" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M126 24l7-7m-3 15 11-2M24 57l-8 6m10-15h-9" stroke="#dfef9f" stroke-width="2.5" stroke-linecap="round"/>
+              </svg>
+            </section>
 
-            <template v-if="editScope!=='customer'">
-
-            <!-- Venue -->
-            <div class="bdm-edit-field">
-              <label class="bdm-edit-label">Venue <span class="bdm-req">*</span></label>
-              <div class="bdm-edit-select-wrap">
-                <MapPin :size="14" class="bdm-edit-field-icon" />
-                <select v-model="editVenueId" class="bdm-edit-select bdm-edit-select-icon">
-                  <option value="">Select Venue</option>
-                  <option v-for="loc in editLocations" :key="loc.id" :value="loc.id">{{ loc.name }}</option>
-                </select>
-              </div>
-            </div>
-
-            <!-- Listing -->
-            <div class="bdm-edit-field">
-              <label class="bdm-edit-label">Listing <span class="bdm-req">*</span></label>
-              <div class="bdm-edit-select-wrap">
-                <select v-model="editListingId" class="bdm-edit-select" :disabled="!editVenueId">
-                  <option value="">{{ editVenueId ? 'Select Listing' : 'Select a venue first' }}</option>
-                  <option v-for="l in editVenueListings" :key="l.id" :value="l.id">{{ l.name }}</option>
-                </select>
-              </div>
-            </div>
-
-            </template>
-            <!-- Customer -->
-            <div v-if="editScope!=='reservation'" class="bdm-edit-field">
-              <div class="bdm-edit-label-row">
-                <label class="bdm-edit-label">Customer</label>
-                <button class="bdm-edit-add-link" @click="editShowAddCustomer = !editShowAddCustomer">
-                  <Plus :size="12" />{{ editShowAddCustomer ? 'Cancel' : 'Add New' }}
-                </button>
-              </div>
-              <div v-if="editShowAddCustomer" class="bdm-edit-add-customer">
-                <input v-model="editNewCustomerName" placeholder="Full name *" class="bdm-edit-input" />
+            <div v-if="editLoading" class="be-notice" role="status"><Loader class="bdm-edit-spin" :size="17"/>Loading booking details…</div>
+            <div v-else-if="editLookupError" class="be-notice" role="alert"><AlertCircle :size="17"/>{{editLookupError}}<button @click="loadEditOptions">Retry</button></div>
+            <template v-else>
+              <section v-if="editScope!=='customer'" class="be-card">
+                <h3><MapPin :size="17"/>Venue and listing</h3>
                 <div class="bdm-edit-row">
+                  <label>Venue
+                    <select v-model="editVenueId" class="bdm-edit-select" required>
+                      <option value="">Select venue</option>
+                      <option v-for="loc in editLocations" :key="loc.id" :value="loc.id">{{loc.name}}</option>
+                    </select>
+                  </label>
+                  <label>Listing
+                    <select v-model="editListingId" class="bdm-edit-select" :disabled="!editVenueId" required>
+                      <option value="">{{editVenueId ? 'Select listing' : 'Select a venue first'}}</option>
+                      <option v-for="l in editVenueListings" :key="l.id" :value="l.id">{{l.name}}</option>
+                    </select>
+                  </label>
+                </div>
+              </section>
+
+              <section v-if="editScope!=='customer'" class="be-card be-schedule">
+                <div class="be-row">
+                  <h3><Calendar :size="17"/>Booking date</h3>
+                  <input type="date" v-model="editDate" aria-label="Booking date" class="bdm-edit-input be-date" required />
+                </div>
+                <div class="be-week-head">
+                  <button aria-label="Previous week" @click="changeEditWeek(-7)"><ChevronLeft :size="18"/></button>
+                  <strong aria-live="polite">{{weekCaption}}</strong>
+                  <button aria-label="Next week" @click="changeEditWeek(7)"><ChevronRight :size="18"/></button>
+                </div>
+                <div class="be-week" role="group" aria-label="Choose a booking day">
+                  <button v-for="d in editWeek" :key="d.iso" :aria-label="d.name+', '+fmtDate(d.iso)" :aria-pressed="editDate===d.iso" @click="pickEditDay(d.iso)">
+                    {{d.name}}<strong>{{d.day}}</strong>
+                  </button>
+                </div>
+
+                <div class="be-row be-time-head">
+                  <h3><Clock :size="17"/>Time slot</h3>
+                  <span v-if="editDate">{{fmtDate(editDate)}}</span>
+                </div>
+                <div v-if="!editListingId || !editDate" class="be-notice">Select a listing and date to see available times.</div>
+                <div v-else-if="editSlotsLoading" role="status" class="be-notice"><Loader :size="17" class="bdm-edit-spin"/>Checking availability…</div>
+                <div v-else-if="editSlotsError" class="be-notice" role="alert">{{editSlotsError}} <button @click="editRetry++">Retry</button></div>
+                <div v-else-if="editDaySched?.closed || !editSlots.length" class="be-notice">
+                  <AlertCircle :size="17"/>No times available on this date. Choose another day.
+                </div>
+                <template v-else>
+                  <div class="be-bands" role="group" aria-label="Time of day">
+                    <button v-for="band in editTimes" :key="band.name" :aria-pressed="activeBand.name===band.name" @click="editBand=band.name">
+                      <component :is="band.icon" :size="15"/>{{band.name}}
+                    </button>
+                  </div>
+                  <div class="bdm-edit-slots-grid" role="group" aria-label="Time slots">
+                    <button v-for="slot in activeBand.slots" :key="slot.start_time" class="bdm-edit-slot" :aria-pressed="slotSelected(slot)"
+                      :disabled="editIsBooked(slot)" @click="editSelectedSlot=slot;editError=''">
+                      <span>{{fmtTime(slot.start_time)}}</span>
+                      <small v-if="editIsBooked(slot)">Unavailable</small>
+                      <small v-else>to {{fmtTime(slot.end_time)}}</small>
+                      <small v-if="!editLockedPrice && !editIsBooked(slot)">{{editCurrency}} {{editResolvePrice(slot.start_time).toLocaleString(undefined,{minimumFractionDigits:2})}}</small>
+                    </button>
+                  </div>
+                </template>
+              </section>
+
+              <section v-if="editScope!=='reservation'" class="be-card be-customer">
+                <div class="be-row">
+                  <h3><Users :size="17"/>Customer</h3>
+                  <button class="bdm-edit-add-link" :disabled="editBusy" @click="editShowAddCustomer=!editShowAddCustomer;editError=''">
+                    <ArrowLeft v-if="editShowAddCustomer" :size="16"/><UserPlus v-else :size="16"/>
+                    {{editShowAddCustomer ? 'Back to customers' : 'Add customer'}}
+                  </button>
+                </div>
+                <form v-if="editShowAddCustomer" class="be-new" @submit.prevent="createEditCustomer">
+                  <label>Full name<input v-model="editNewCustomerName" autocomplete="off" placeholder="Customer name" class="bdm-edit-input" required /></label>
+                  <label for="edit-customer-phone">Phone</label>
                   <BusinessPhoneInput v-model="editNewCustomerPhone" input-id="edit-customer-phone" :default-iso="editPhoneIso" />
-                  <input v-model="editNewCustomerEmail" placeholder="Email" class="bdm-edit-input" type="email" />
+                  <label>Email<input v-model="editNewCustomerEmail" placeholder="name@example.com" class="bdm-edit-input" type="email" /></label>
+                  <small>Creating a customer adds them to your directory. Save the booking to link them.</small>
+                  <button class="bdm-edit-save-customer-btn" :disabled="!editNewCustomerName.trim() || editSavingCustomer">
+                    <UserPlus :size="16"/>{{editSavingCustomer ? 'Creating…' : 'Create customer'}}
+                  </button>
+                </form>
+                <div v-else-if="editSelectedCustomer" class="bdm-edit-cust-selected">
+                  <span class="be-avatar"><User :size="18"/></span>
+                  <div><strong>{{editCustomerName(editSelectedCustomer)}}</strong><small>{{editCustomerContact(editSelectedCustomer)}}</small></div>
+                  <button class="bdm-edit-add-link" @click="chooseEditCustomer">Change</button>
                 </div>
-                <button class="bdm-edit-save-customer-btn" :disabled="!editNewCustomerName.trim() || editSavingCustomer" @click="createEditCustomer">
-                  <Check :size="12" />{{ editSavingCustomer ? 'Saving...' : 'Save Customer' }}
-                </button>
-              </div>
-              <div v-else class="bdm-edit-cust-picker">
-                <div v-if="editSelectedCustomer" class="bdm-edit-cust-selected" @click="editCustomerId = ''; editShowCustDropdown = true">
-                  <div class="bdm-edit-cust-avatar">{{ editSelectedCustomer.full_name.split(' ').map(n=>n[0]).slice(0,2).join('') }}</div>
-                  <div class="bdm-edit-cust-info">
-                    <div class="bdm-edit-cust-name">{{ editSelectedCustomer.full_name }}</div>
-                    <div class="bdm-edit-cust-sub">{{ editSelectedCustomer.phone || editSelectedCustomer.email || '' }}</div>
+                <div v-else>
+                  <label class="be-search">
+                    <Search :size="16"/>
+                    <input ref="editCustomerInput" v-model="editCustomerSearch" class="bdm-edit-input" type="search" aria-label="Search customers"
+                      placeholder="Search name, phone or email" @focus="editShowCustDropdown=true" @keydown.esc.stop="editShowCustDropdown=false"/>
+                  </label>
+                  <div v-if="editShowCustDropdown || editScope==='customer'" class="be-results">
+                    <button v-for="c in editFilteredCustomers.slice(0,12)" :key="c.id" class="bdm-edit-cust-option" @click="selectEditCustomer(c); editError=''">
+                      <span class="be-avatar">{{editCustomerName(c).split(' ').map(n=>n[0]).slice(0,2).join('')}}</span>
+                      <span><strong>{{editCustomerName(c)}}</strong><small>{{editCustomerContact(c)}}</small></span>
+                      <ChevronRight :size="16"/>
+                    </button>
+                    <p v-if="!editFilteredCustomers.length" class="be-notice">No customers found. Try a different search or add a customer.</p>
+                    <small v-else-if="editFilteredCustomers.length>12">Showing 12 results. Type more to narrow the list.</small>
                   </div>
-                  <button class="bdm-edit-cust-clear" @click.stop="editCustomerId = ''" aria-label="Close"><X :size="12" /></button>
+                  <button v-if="editScope==='all' && booking.customer_id" class="bdm-edit-add-link" @click="editCustomerId=booking.customer_id;editCustomerSearch=''">Keep current customer</button>
                 </div>
-                <div v-else style="position:relative;">
-                  <input
-                    v-model="editCustomerSearch"
-                    placeholder="Search by name, phone or email..."
-                    class="bdm-edit-input"
-                    @focus="editShowCustDropdown = true"
-                    @blur="setTimeout(() => editShowCustDropdown = false, 180)"
-                  />
-                  <div v-if="editShowCustDropdown && editFilteredCustomers.length" class="bdm-edit-cust-dropdown">
-                    <div
-                      v-for="c in editFilteredCustomers.slice(0,12)"
-                      :key="c.id"
-                      class="bdm-edit-cust-option"
-                      @mousedown.prevent="selectEditCustomer(c)"
-                    >
-                      <div class="bdm-edit-cust-avatar sm">{{ c.full_name.split(' ').map(n=>n[0]).slice(0,2).join('') }}</div>
-                      <div>
-                        <div class="bdm-edit-cust-name">{{ c.full_name }}</div>
-                        <div class="bdm-edit-cust-sub">{{ c.phone || c.email || '' }}</div>
-                      </div>
-                    </div>
-                  </div>
+              </section>
+
+              <section v-if="editScope==='all'" class="be-card be-details">
+                <h3><CreditCard :size="17"/>Status and payment</h3>
+                <div class="bdm-edit-row">
+                  <label>Booking status
+                    <select v-model="editBookingStatus" class="bdm-edit-select">
+                      <option value="confirmed">Confirmed</option>
+                      <option value="completed">Completed</option>
+                      <option v-if="!inBusinessSupport || booking.booking_status==='cancelled'" value="cancelled">Cancelled</option>
+                      <option value="no_show">No-show</option>
+                      <option value="pending">Pending</option>
+                    </select>
+                  </label>
+                  <label>Payment method
+                    <select v-model="editPaymentMethod" :disabled="inBusinessSupport" class="bdm-edit-select" required>
+                      <option value="" disabled>Select payment method</option>
+                      <option v-if="booking.payment_method && !paymentOptions.some(o=>o[0]===booking.payment_method)" :value="booking.payment_method">{{methodLabel(booking.payment_method)}}</option>
+                      <option v-for="[value,name] in paymentOptions" :key="value" :value="value">{{name}}</option>
+                    </select>
+                  </label>
                 </div>
-              </div>
-            </div>
-
-            <template v-if="editScope!=='customer'">
-            <!-- Date -->
-            <div class="bdm-edit-field">
-              <label class="bdm-edit-label">Date <span class="bdm-req">*</span></label>
-              <div class="bdm-edit-input-wrap">
-                <!-- No overlay icon: the native date input draws its own picker icon,
-                     and the decorative one sat on top of the day digits.
-                     A user-driven date change invalidates the carried-over slot: the new
-                     date's schedule (special days / weekly hours) may not include it.
-                     (openEdit's programmatic prefill is unaffected — no change event.) -->
-                <input type="date" v-model="editDate" class="bdm-edit-input" @change="editSelectedSlot = null" />
-              </div>
-            </div>
-
-            <!-- Time Slots -->
-            <div class="bdm-edit-field">
-              <label class="bdm-edit-label">Available Time Slots</label>
-              <div v-if="!editListingId || !editDate" class="bdm-edit-slots-placeholder">
-                <Clock :size="14" />Please select a listing and date to view available time slots.
-              </div>
-              <div v-else-if="editSlotsLoading" class="bdm-edit-slots-placeholder">
-                <Loader :size="14" class="bdm-edit-spin" />Loading slots...
-              </div>
-              <div v-else-if="editDaySched?.closed" class="bdm-edit-slots-placeholder bdm-closed-note">
-                Closed on this date<template v-if="editDaySched.name && editDaySched.name !== 'Closed'"> — {{ editDaySched.name }}</template> (special day). Pick another date.
-              </div>
-              <div v-else-if="!editSlots.length" class="bdm-edit-slots-placeholder">
-                <Clock :size="14" />No bookable times on this date.
-              </div>
-              <div v-else class="bdm-edit-slots-grid">
-                <button
-                  v-for="slot in editSlots"
-                  :key="slot.start_time"
-                  class="bdm-edit-slot"
-                  :class="{
-                    'bdm-edit-slot-taken':    editIsBooked(slot),
-                    'bdm-edit-slot-selected': editSelectedSlot?.start_time === slot.start_time,
-                  }"
-                  :disabled="editIsBooked(slot)"
-                  @click="editSelectedSlot = slot"
-                >
-                  <span class="bdm-edit-slot-time">{{ fmtTime(slot.start_time) }}</span>
-                  <span class="bdm-edit-slot-end">– {{ fmtTime(slot.end_time) }}</span>
-                  <span class="bdm-edit-slot-price">{{ editCurrency }} {{ editResolvePrice(slot.start_time).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 }) }}</span>
-                </button>
-              </div>
-              <div v-if="editSelectedSlot" class="bdm-edit-slot-summary">
-                <Clock :size="12" />
-                <strong>{{ fmtTime(editSelectedSlot.start_time) }} – {{ fmtTime(editSelectedSlot.end_time) }}</strong>
-                <span v-if="editTotal > 0">&nbsp;·&nbsp; {{ editCurrency }} {{ editTotal.toLocaleString(undefined, { minimumFractionDigits: 2 }) }}</span>
-              </div>
-            </div>
-
+                <label class="be-notes">Notes <small>Optional</small>
+                  <textarea v-model="editNotes" placeholder="Add booking notes" class="bdm-edit-textarea" maxlength="1000" rows="3"></textarea>
+                </label>
+              </section>
             </template>
-            <template v-if="editScope==='all'">
-            <!-- Booking Status -->
-            <div class="bdm-edit-field">
-              <label class="bdm-edit-label">Booking Status</label>
-              <div class="bdm-edit-select-wrap">
-                <select v-model="editBookingStatus" class="bdm-edit-select">
-                  <option value="confirmed">Confirmed</option>
-                  <option value="completed">Completed</option>
-                  <option v-if="!inBusinessSupport" value="cancelled">Cancelled</option>
-                  <option value="no_show">No Show</option>
-                  <option value="pending">Pending</option>
-                </select>
-              </div>
-            </div>
-
-            <!-- Payment Method -->
-            <div class="bdm-edit-field">
-              <label class="bdm-edit-label">Payment Method <span class="bdm-req">*</span></label>
-              <div class="bdm-edit-select-wrap">
-                <select v-model="editPaymentMethod" :disabled="inBusinessSupport" class="bdm-edit-select">
-                  <option value="" disabled>Select payment method</option>
-                  <option value="payment_skipped">Skip payment</option>
-                  <option value="cash">Pay on Arrival</option>
-                  <option value="paid_cash">Paid Cash (Pre-paid)</option>
-                  <option value="paid_cheque">Paid Cheque (Pre-paid)</option>
-                  <option value="paid_card">Paid Credit Card (Pre-paid)</option>
-                  <option value="paid_wire">Paid Wire Transfer</option>
-                </select>
-              </div>
-            </div>
-
-            <!-- Notes -->
-            <div class="bdm-edit-field">
-              <label class="bdm-edit-label">Notes (Optional)</label>
-              <textarea v-model="editNotes" placeholder="Add any notes..." class="bdm-edit-textarea" rows="3"></textarea>
-            </div>
-
-            </template>
-            <!-- Error -->
-            <div v-if="editError" class="bdm-edit-error">
-              <AlertCircle :size="13" />{{ editError }}
-            </div>
-
           </div>
-
-          <div class="bdm-edit-footer">
-            <button class="bdm-edit-btn-cancel" @click="editing = false">Cancel</button>
-            <button class="bdm-edit-btn-save" :disabled="editSaving" @click="saveEdit">
-              <Loader v-if="editSaving" :size="14" class="bdm-edit-spin" />
-              {{ editSaving ? 'Saving…' : 'Save Changes' }}
-            </button>
-          </div>
+          <footer class="bdm-edit-footer">
+            <div v-if="editError" class="bdm-edit-error" role="alert"><AlertCircle :size="16"/>{{editError}}</div>
+            <div v-if="editScope!=='customer'" class="be-summary" aria-live="polite">
+              <span><CalendarClock :size="17"/>{{fmtDate(editDate)}}<strong>{{editSelectedSlot ? fmtTime(editSelectedSlot.start_time)+' – '+fmtTime(editSelectedSlot.end_time) : 'Choose a time'}}</strong></span>
+              <span v-if="showBookingTotal && (editLockedPrice || editSelectedSlot)" class="be-amount">
+                <LockKeyhole v-if="editLockedPrice" :size="14"/>{{editLockedPrice ? 'Price unchanged' : 'New total'}}
+                <strong>{{editCurrency}} {{editTotal.toLocaleString(undefined,{minimumFractionDigits:2})}}</strong>
+              </span>
+            </div>
+            <div class="be-buttons">
+              <button class="bdm-edit-btn-cancel" :disabled="editBusy" @click="closeEdit">Cancel</button>
+              <button class="bdm-edit-btn-save" :disabled="!editReady" @click="saveEdit">
+                <Loader v-if="editSaving" :size="16" class="bdm-edit-spin"/><Check v-else :size="16"/>
+                {{editSaving ? 'Saving…' : editSaveLabel}}
+              </button>
+            </div>
+          </footer>
         </div>
 
       </div>
@@ -1779,154 +1895,141 @@ function paymentStatusLabel(status) {
 /* ── Notes ────────────────────────────────────────────────────────────────── */
 .bdm-notes-box { white-space:pre-wrap; line-height:1.6; font-size:13px; color:var(--text-secondary); margin-top:10px }
 
-/* ── Edit overlay ─────────────────────────────────────────────────────────── */
+/* Booking editor */
 .bdm-edit-overlay {
-  position: absolute; inset: 0; background: var(--surface, #ffffff);
-  display: flex; flex-direction: column;
-  animation: slideInRight .18s cubic-bezier(.22,1,.36,1); z-index: 2; overflow: hidden;
+  position:absolute; inset:0; z-index:2; display:flex; flex-direction:column;
+  background:var(--bg); color:var(--text); font-size:14px; line-height:1.45;
+  overflow:hidden; overflow-wrap:anywhere; isolation:isolate;
 }
-.bdm-edit-header {
-  display: flex; align-items: flex-start; justify-content: space-between;
-  padding: 18px 20px 14px; border-bottom: 1px solid var(--border, #e2e8f0); flex-shrink: 0;
+.bdm-edit-overlay * { box-sizing:border-box; min-width:0 }
+.bdm-edit-overlay svg { flex:none }
+.bdm-edit-overlay button {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px;
+  font:inherit; font-weight:600; font-size:13px; cursor:pointer; color:var(--text);
+  border:1px solid var(--border); background:var(--surface); border-radius:9px;
+  padding:8px 12px; min-height:38px;
 }
-.bdm-edit-title    { font-size: 16px; font-weight: 700; color: var(--text, #0f172a); }
-.bdm-edit-subtitle { font-size: 12px; color: var(--text-light, #94a3b8); margin-top: 2px; }
-.bdm-edit-body     { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
-.bdm-edit-footer   { display: flex; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--border, #e2e8f0); flex-shrink: 0; }
-.bdm-edit-section-label {
-  font-size: 11px; font-weight: 700; color: var(--text-light, #94a3b8);
-  text-transform: uppercase; letter-spacing: .07em;
-  border-bottom: 1px solid var(--border, #f1f5f9); padding-bottom: 4px;
+.bdm-edit-overlay button:hover:not(:disabled) { background:var(--primary-soft); color:var(--primary-ink) }
+.bdm-edit-overlay button:disabled { cursor:not-allowed; opacity:.55 }
+.bdm-edit-overlay :focus-visible { outline:3px solid var(--primary); outline-offset:2px }
+.bdm-edit-header,.bdm-edit-footer { background:var(--surface); padding:16px 20px; flex:none }
+.bdm-edit-header { display:flex; align-items:center; gap:13px; border-bottom:1px solid var(--border) }
+.bdm-edit-header .bdm-close { background:var(--bg); padding:6px; width:40px; height:40px }
+.bdm-edit-title { font-size:20px; font-weight:700; letter-spacing:-.035em; margin:0; line-height:1.25 }
+.bdm-edit-header .bdm-ref { margin-inline-start:auto }
+.bdm-edit-body { overflow:auto; flex:1; min-height:0; overscroll-behavior:contain; padding:16px 18px 22px }
+.bdm-edit-body > * + * { margin-top:14px }
+.be-current {
+  isolation:isolate; position:relative; overflow:hidden;
+  color:white; background:linear-gradient(116deg,#1038ad,#225ddd 70%,#3985fa);
+  padding:17px 26% 17px 18px; border-radius:16px;
 }
-.bdm-edit-field     { display: flex; flex-direction: column; gap: 6px; }
-.bdm-edit-label     { font-size: 13px; font-weight: 600; color: var(--text-secondary, #374151); }
-.bdm-edit-label-row { display: flex; align-items: center; justify-content: space-between; }
-.bdm-req            { color: var(--danger-ink, #ef4444); }
-.bdm-edit-row       { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.bdm-edit-add-link {
-  display: flex; align-items: center; gap: 3px;
-  font-size: 12px; font-weight: 500; color: var(--info-ink, #3b82f6);
-  background: none; border: none; cursor: pointer; padding: 0;
+.be-current > span { display:flex; align-items:center; gap:7px; color:#e6f1ff; font-size:12px; font-weight:600 }
+.be-current strong { display:block; margin-top:6px; font-size:17px; line-height:1.4; letter-spacing:-.02em }
+.be-current p { margin:4px 0 0; font-size:13px; color:#e6f1ff }
+.be-current>svg { position:absolute; z-index:-1; bottom:0; right:0; width:26%; max-width:150px }
+.be-card {
+  border:1px solid var(--border); border-radius:16px;
+  padding:17px; background:var(--surface); box-shadow:0 2px 4px rgb(14 44 83 / 3%);
 }
-.bdm-edit-add-link:hover { text-decoration: underline; }
-/* inputs */
-.bdm-edit-input {
-  width: 100%; padding: 8px 11px; border: 1px solid var(--border, #e2e8f0); border-radius: 8px;
-  font-size: 13px; color: var(--text, #0f172a); background: var(--surface, #ffffff); box-sizing: border-box;
-  transition: border-color .15s, box-shadow .15s;
+.be-card h3 { margin:0; display:flex; align-items:center; gap:9px; font-size:15px; letter-spacing:-.015em; color:var(--text) }
+.be-card h3>svg { box-sizing:content-box; padding:8px; border-radius:10px; background:var(--primary-soft); color:var(--primary-ink) }
+.be-customer h3>svg,.be-avatar { background:var(--purple-bg); color:var(--purple-ink) }
+.be-details h3>svg { background:var(--positive-bg); color:var(--positive-ink) }
+.be-row { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap }
+.bdm-edit-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:14px }
+.bdm-edit-overlay label { display:block; font-size:13px; font-weight:600; color:var(--text-secondary) }
+.bdm-edit-overlay :is(.bdm-edit-input,.bdm-edit-textarea,.bdm-edit-select) {
+  display:block; width:100%; min-height:42px; padding:9px 10px; margin-top:6px;
+  border:1px solid var(--border-strong,var(--border)); border-radius:9px;
+  background-color:var(--surface); color:var(--text); font:inherit; font-weight:500;
+  text-overflow:ellipsis; resize:vertical;
 }
-.bdm-edit-input:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59,130,246,.1); }
-.bdm-edit-input-wrap { position: relative; }
-.bdm-edit-input-icon { padding-left: 34px; }
-.bdm-edit-field-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-light, #94a3b8); pointer-events: none; }
-.bdm-edit-textarea {
-  width: 100%; padding: 8px 11px; border: 1px solid var(--border, #e2e8f0); border-radius: 8px;
-  font-size: 13px; color: var(--text, #0f172a); background: var(--surface, #ffffff); resize: vertical;
-  font-family: inherit; min-height: 68px; box-sizing: border-box;
-  transition: border-color .15s, box-shadow .15s;
+.bdm-edit-overlay select:disabled { background-color:var(--bg); color:var(--text-secondary) }
+.bdm-edit-overlay input.be-date { margin:0; width:158px; min-height:38px; padding:6px 9px; font-size:13px; font-weight:600 }
+.be-week-head { display:flex; justify-content:space-between; align-items:center; margin:10px 0 6px; font-size:13px }
+.be-week-head button { border:0; color:var(--primary-ink); background:var(--primary-soft); padding:7px; min-height:34px; width:36px }
+.be-week { display:grid; grid-template-columns:repeat(7,1fr); gap:6px }
+.be-week button { flex-direction:column; gap:1px; font-weight:500; font-size:12px; padding:7px 2px; color:var(--text-secondary) }
+.be-week strong { font-size:16px; font-variant-numeric:tabular-nums }
+.be-time-head { border-top:1px solid var(--border); margin:16px 0 12px; padding-top:16px }
+.be-time-head span,.be-card small,.be-notice { font-size:12px; color:var(--text-secondary) }
+.be-notice,.bdm-edit-error { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:8px; padding:14px; background:var(--bg); border-radius:9px }
+.be-bands { display:flex; gap:3px; padding:4px; margin-bottom:12px; background:var(--bg); border-radius:12px }
+.be-bands button { flex:1; border:0; background:none; gap:5px; padding:5px 2px; color:var(--text-secondary); font-size:12px; min-height:34px }
+.be-bands button[aria-pressed=true] { background:var(--surface); color:var(--primary-ink); box-shadow:0 1px 4px rgb(14 44 83 / 14%) }
+.bdm-edit-slots-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px }
+.bdm-edit-slots-grid .bdm-edit-slot { flex-direction:column; gap:1px; font-size:13px; padding:8px 2px; font-variant-numeric:tabular-nums }
+.bdm-edit-slot small { font-weight:500 }
+.bdm-edit-slots-grid .bdm-edit-slot:disabled { background:var(--bg); color:var(--text-secondary); opacity:.8; border-style:dashed }
+.bdm-edit-slot:disabled span { text-decoration:line-through }
+.bdm-edit-overlay :is(.be-week,.bdm-edit-slots-grid) button[aria-pressed=true]:enabled,
+.bdm-edit-overlay :is(.bdm-edit-btn-save,.bdm-edit-save-customer-btn) {
+  background:#2159d8; border-color:#2159d8; color:white;
 }
-.bdm-edit-textarea:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59,130,246,.1); }
-/* select */
-.bdm-edit-select-wrap { position: relative; }
-.bdm-edit-select {
-  width: 100%; padding: 8px 32px 8px 11px; border: 1px solid var(--border, #e2e8f0); border-radius: 8px;
-  font-size: 13px; color: var(--text, #0f172a); background: var(--surface, #ffffff); appearance: none; cursor: pointer;
-  transition: border-color .15s; box-sizing: border-box;
+.bdm-edit-overlay .bdm-edit-slot[aria-pressed=true]:enabled small { color:#eef6ff }
+.bdm-edit-overlay :is(.bdm-edit-btn-save,.bdm-edit-save-customer-btn):hover:enabled {
+  background:#1643af; color:white;
 }
-.bdm-edit-select-icon { padding-left: 34px; }
-.bdm-edit-select:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59,130,246,.1); }
-.bdm-edit-select:disabled { opacity: .5; cursor: not-allowed; }
-.bdm-edit-select-wrap::after {
-  content: ''; position: absolute; right: 11px; top: 50%; transform: translateY(-50%);
-  width: 0; height: 0;
-  border-left: 4px solid transparent; border-right: 4px solid transparent;
-  border-top: 5px solid #94a3b8; pointer-events: none;
+.be-customer .bdm-edit-add-link { border:0; font-size:13px; padding:7px 9px; background:var(--primary-soft); color:var(--primary-ink) }
+.be-customer .bdm-edit-cust-selected,.be-results .bdm-edit-cust-option {
+  display:flex; align-items:center; justify-content:flex-start; text-align:start; gap:10px;
+  width:100%; padding:10px; border-radius:10px; background:var(--bg); font-size:14px;
 }
-/* add customer */
-.bdm-edit-add-customer {
-  background: var(--surface-hover, #f8fafc); border: 1px solid var(--border, #e2e8f0); border-radius: 9px;
-  padding: 12px; display: flex; flex-direction: column; gap: 8px;
+.be-customer .bdm-edit-cust-selected,.be-customer .be-search,.be-new,.be-notes { margin-top:13px }
+.be-customer :is(.bdm-edit-cust-selected,.bdm-edit-cust-option)>:last-child { margin-inline-start:auto; flex:none }
+.be-avatar { display:grid; place-items:center; flex:none; width:34px; height:34px; border-radius:50%; font-size:12px; font-weight:700 }
+.be-customer small { display:block; font-weight:500; line-height:1.45 }
+.be-search { position:relative }
+.be-search>svg { position:absolute; top:50%; inset-inline-start:13px; transform:translateY(-50%) }
+.bdm-edit-overlay .be-search .bdm-edit-input { padding-inline-start:38px }
+.be-results { display:grid; gap:5px; padding:6px 3px; margin-top:6px; max-height:325px; overflow:auto; overscroll-behavior:contain }
+.be-results .bdm-edit-cust-option { background:var(--surface); border:0; border-radius:8px }
+.be-new { display:grid; gap:10px }
+.be-new label[for=edit-customer-phone] { margin-bottom:-5px }
+.be-notes small { font-weight:400; margin-inline-start:5px }
+.bdm-edit-footer { border-top:1px solid var(--border); padding:13px 20px max(16px,env(safe-area-inset-bottom)); box-shadow:0 -4px 14px rgb(0 0 0 / 4%) }
+.be-summary,.be-buttons { display:flex; align-items:center; justify-content:space-between; gap:10px }
+.be-summary { padding-bottom:11px; font-size:12px; color:var(--text-secondary); font-variant-numeric:tabular-nums }
+.be-summary svg { vertical-align:-3px; margin-inline-end:6px; color:var(--primary-ink) }
+.be-summary strong { display:block; color:var(--text); font-size:14px; padding-top:2px }
+.be-amount { text-align:end }
+.be-amount svg { color:var(--positive-ink) }
+.be-buttons button { min-height:44px; padding:10px 18px }
+.bdm-edit-error { justify-content:flex-start; margin-bottom:10px; color:var(--danger-ink); background:var(--danger-bg); font-size:13px; max-height:18dvh; overflow:auto }
+@media(max-width:540px) {
+  .bdm-edit-body { padding:12px 10px 18px }
+  .bdm-edit-header { flex-wrap:wrap; padding:12px; gap:9px }
+  .bdm-edit-header .bdm-ref { font-size:11px }
+  .bdm-edit-title { font-size:17px }
+  .bdm-edit-footer { padding:10px 14px max(12px,env(safe-area-inset-bottom)) }
+  .be-current { padding:15px 24% 15px 14px }
+  .be-current strong { font-size:15px }
+  .be-card { padding:14px }
+  .bdm-edit-body > * + * { margin-top:11px }
+  .bdm-edit-overlay .bdm-edit-row { grid-template-columns:1fr }
+  .bdm-edit-overlay :is(.bdm-edit-input,.bdm-edit-textarea,.bdm-edit-select) { font-size:16px }
+  .bdm-edit-overlay input.be-date { width:151px; font-size:14px; min-height:42px }
+  .be-week { gap:3px }
+  .be-week button { font-size:11px }
+  .be-bands button { flex-direction:column; gap:3px; min-height:46px }
+  .bdm-edit-overlay .bdm-edit-slots-grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px }
+  .be-buttons button { flex:1 0 auto }
+  .be-customer .bdm-edit-add-link { min-height:42px }
+  .be-week-head button { height:40px; width:40px }
 }
-.bdm-edit-save-customer-btn {
-  display: flex; align-items: center; gap: 5px;
-  padding: 7px 12px; border-radius: 7px; background: #0f172a; color: #fff;
-  font-size: 12px; font-weight: 600; border: none; cursor: pointer; align-self: flex-start;
+@media(max-width:360px) {
+  .bdm-edit-overlay .bdm-edit-slots-grid { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .bdm-edit-overlay input.be-date { width:100% }
+  .be-bands { flex-wrap:wrap }
+  .be-bands button { flex:1 0 43%; flex-direction:row }
+  .bdm-edit-header .bdm-ref { display:none }
+  .be-summary strong { font-size:13px }
 }
-.bdm-edit-save-customer-btn:disabled { opacity: .6; cursor: not-allowed; }
-/* customer picker */
-.bdm-edit-cust-picker { position: relative; }
-.bdm-edit-cust-selected {
-  display: flex; align-items: center; gap: 9px;
-  padding: 9px 11px; border: 1px solid var(--border, #e2e8f0); border-radius: 8px;
-  background: var(--surface-hover, #f8fafc); cursor: pointer;
+@media(max-height:520px) {
+  .bdm-edit-header,.bdm-edit-footer { padding-block:6px }
+  .be-summary { display:none }
 }
-.bdm-edit-cust-avatar {
-  width: 32px; height: 32px; border-radius: 50%;
-  background: #0f172a; color: #fff;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 11px; font-weight: 700; flex-shrink: 0;
-}
-.bdm-edit-cust-avatar.sm { width: 28px; height: 28px; font-size: 10px; }
-.bdm-edit-cust-info { flex: 1; }
-.bdm-edit-cust-name { font-size: 13px; font-weight: 600; color: var(--text, #0f172a); }
-.bdm-edit-cust-sub  { font-size: 11.5px; color: var(--text-muted, #64748b); }
-.bdm-edit-cust-clear { background: none; border: none; cursor: pointer; color: var(--text-light, #94a3b8); padding: 3px; display: flex; align-items: center; }
-.bdm-edit-cust-clear:hover { color: var(--danger-ink, #ef4444); }
-.bdm-edit-cust-dropdown {
-  position: absolute; z-index: 100; background: var(--surface, #ffffff); border: 1px solid var(--border, #e2e8f0);
-  border-radius: 9px; box-shadow: 0 8px 24px rgba(0,0,0,.1);
-  max-height: 220px; overflow-y: auto; margin-top: 3px; width: 100%;
-}
-.bdm-edit-cust-option {
-  display: flex; align-items: center; gap: 9px;
-  padding: 9px 12px; cursor: pointer; transition: background .1s;
-}
-.bdm-edit-cust-option:hover { background: var(--surface-hover, #f8fafc); }
-/* slots */
-.bdm-edit-slots-placeholder {
-  display: flex; align-items: center; gap: 7px;
-  padding: 12px 14px; background: var(--surface-hover, #f8fafc); border: 1px dashed var(--border, #e2e8f0);
-  border-radius: 9px; font-size: 13px; color: var(--text-light, #94a3b8);
-}
-.bdm-closed-note { background: var(--danger-bg, #fef2f2); border: 1px solid var(--danger-border, #fecaca); color: var(--danger-ink, #b91c1c); font-weight: 600; }
-.bdm-edit-slots-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
-.bdm-edit-slot {
-  display: flex; flex-direction: column; align-items: center;
-  padding: 8px 5px; border: 1.5px solid var(--border, #e2e8f0); border-radius: 8px;
-  background: var(--surface, #ffffff); cursor: pointer; transition: all .15s;
-}
-.bdm-edit-slot:hover:not(:disabled) { border-color: #3b82f6; background: var(--info-bg, #eff6ff); }
-.bdm-edit-slot-selected  { border-color: #3b82f6 !important; background: var(--info-bg, #eff6ff) !important; box-shadow: 0 0 0 3px rgba(59,130,246,.12); }
-.bdm-edit-slot-taken     { background: var(--surface-hover, #f8fafc); border-color: var(--border, #f1f5f9); cursor: not-allowed; opacity: .45; }
-.bdm-edit-slot-time  { font-size: 12px; font-weight: 700; color: var(--text, #0f172a); }
-.bdm-edit-slot-end   { font-size: 10.5px; color: var(--text-light, #94a3b8); margin-top: 1px; }
-.bdm-edit-slot-price { font-size: 10.5px; font-weight: 600; color: var(--positive-ink, #16a34a); margin-top: 2px; }
-.bdm-edit-slot-summary {
-  display: flex; align-items: center; gap: 5px;
-  padding: 7px 11px; background: var(--info-bg, #eff6ff); border-radius: 7px;
-  font-size: 12.5px; color: var(--info-ink, #1e40af); margin-top: 3px;
-}
-/* error */
-.bdm-edit-error {
-  display: flex; align-items: center; gap: 7px;
-  padding: 9px 12px; background: var(--danger-bg, #fef2f2); border: 1px solid var(--danger-border, #fecaca);
-  border-radius: 8px; font-size: 12.5px; color: var(--danger-ink, #dc2626);
-}
-/* footer buttons */
-.bdm-edit-btn-cancel {
-  flex: 1; padding: 10px; border-radius: 8px; border: 1px solid var(--border, #e2e8f0);
-  background: var(--surface-hover, #f8fafc); color: var(--text-secondary, #475569); font-size: 13.5px; font-weight: 500; cursor: pointer;
-  transition: all .15s;
-}
-.bdm-edit-btn-cancel:hover { background: var(--bg, #f1f5f9); }
-.bdm-edit-btn-save {
-  flex: 2; display: flex; align-items: center; justify-content: center; gap: 7px;
-  padding: 10px; border-radius: 8px; border: none;
-  background: #0f172a; color: #fff; font-size: 13.5px; font-weight: 600; cursor: pointer;
-  transition: background .15s;
-}
-.bdm-edit-btn-save:hover:not(:disabled) { background: #1e293b; }
-.bdm-edit-btn-save:disabled { opacity: .6; cursor: not-allowed; }
 .bdm-edit-spin { animation: bdmSpin 1s linear infinite; }
 @keyframes bdmSpin { to { transform: rotate(360deg); } }
 
@@ -1942,7 +2045,7 @@ function paymentStatusLabel(status) {
  .bdm-body > * + *{margin-top:11px}
  .bdm-body .record-links a,.bdm-body .bdm-action-btn,.bdm-body .bdm-customer-edit{min-height:44px}
  .bdm-walkin-title{flex-wrap:wrap}
- .bdm-cancel-confirm>div{flex-wrap:wrap}.bdm-edit-row{grid-template-columns:minmax(0,1fr)}.bdm-edit-slots-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .bdm-cancel-confirm>div{flex-wrap:wrap}
 }
 /* Phone-first collection: fixed header, one scroll region and no horizontal overflow. */
 .bdm-collect-backdrop{padding:20px;box-sizing:border-box}.bdm-collect{display:flex;flex-direction:column;width:min(100%,480px);max-height:calc(100dvh - 40px);overflow:hidden;box-sizing:border-box}.bdm-collect *{box-sizing:border-box}.bdm-collect-head{flex:none}.bdm-collect-body{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:20px}.bdm-collect input{min-width:0;max-width:100%}.bdm-collect-x{min-height:44px;min-width:44px}.bdm-collect-amt{padding:18px}.bdm-collect-methods{grid-template-columns:repeat(2,minmax(0,1fr));display:grid;gap:8px}.bdm-collect-method{display:flex;align-items:center;justify-content:center;gap:7px;min-height:48px}.collection-choices{grid-template-columns:repeat(2,minmax(0,1fr))}.collection-choices button{min-width:0;padding:14px 12px}.collection-fee-tag{display:inline-block!important;width:fit-content;padding:4px 7px;border-radius:6px;font-size:11px!important;line-height:1.45!important;font-weight:600}.collection-fee-tag.free{color:#087443;background:#dcf7e7}.collection-fee-tag.online{color:#855007;background:#fff0cc}.collection-label{display:block;font-size:13px;font-weight:600;margin:18px 0 8px}.collection-preview b{white-space:nowrap}.bdm-collect-link{margin-top:20px;padding:14px;background:#f3f7fc;border:1px solid #dbe5ef;border-radius:12px;min-width:0}.bdm-collect-link label{display:block;font-size:12px;font-weight:700;color:#40546b;margin-bottom:8px}.bdm-collect-link input{display:block;width:100%;font-size:14px;white-space:nowrap;text-overflow:ellipsis;padding:12px;border:1px solid #c7d8eb;border-radius:8px}.bdm-collect-link-btns>*{min-height:44px;min-width:0;flex:1;display:flex;align-items:center;justify-content:center}.bdm-collect-confirm{min-height:48px;margin-top:16px;white-space:normal}.collection-close{min-height:44px;line-height:1.5}.bdm-collect :focus-visible{outline:2px solid #2463eb;outline-offset:2px}.bdm-walkin-card{border:1px solid var(--border,#dbe4ec);border-radius:14px;padding:18px;background:var(--surface,#fff)}.bdm-walkin-title{display:flex;gap:12px;align-items:center}.bdm-walkin-title>svg{color:#2463eb;flex:none}.bdm-walkin-title strong,.bdm-walkin-title span{display:block}.bdm-walkin-title span{font-size:13px;color:var(--text-secondary);margin-top:5px;overflow-wrap:anywhere}.bdm-invite-tag{display:inline-block;background:#edf4ff;color:#325d96;font-size:12px;border-radius:6px;padding:6px 9px;margin:16px 0}.bdm-invite-tag.failed{background:#fff0ee;color:#b42318}.bdm-invite-actions{display:flex;gap:8px;flex-wrap:wrap}.bdm-invite-actions>*{min-height:44px;padding:10px 14px;border:1px solid #c8d9eb;border-radius:8px;color:#1554be;background:#f2f7ff;cursor:pointer;font-size:13px;text-decoration:none}
