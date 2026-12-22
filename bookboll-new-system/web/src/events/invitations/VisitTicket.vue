@@ -42,7 +42,7 @@ const directions=computed(()=>{
   </section>
 </template>
 <style>
-.ev-root .player-ticket{--gutter:clamp(16px,4vw,28px);overflow:hidden;text-align:start;background:var(--ev-paper);border-radius:22px;border:1px solid var(--ev-border);box-shadow:0 16px 48px #0c354212;overflow-wrap:anywhere}
+.ev-root .player-ticket{--gutter:clamp(16px,4vw,28px);overflow:hidden;text-align:start;background:var(--ev-paper);container-type:inline-size;border-radius:22px;border:1px solid var(--ev-border);box-shadow:0 16px 48px #0c354212;overflow-wrap:anywhere}
 .ev-root .player-ticket header{position:relative;isolation:isolate;background:linear-gradient(115deg,#072d47 10%,#075465 90%);color:#fff;display:grid;grid-template-columns:1fr 42%;align-items:center;min-height:145px}
 .ev-root .player-ticket header>div{padding:22px 0;padding-inline-start:var(--gutter);min-width:0}
 .ev-root .player-ticket .guest-art{align-self:end;width:100%;height:auto}
@@ -58,8 +58,8 @@ const directions=computed(()=>{
 .ev-root .player-window svg,.ev-root .player-host svg{color:var(--ev-accent);flex:none;align-self:start;margin-top:3px}
 .ev-root .player-ticket .player-host{display:flex;color:var(--ev-secondary);gap:11px;align-items:start}
 .ev-root .player-stub{position:relative;border-top:2px dashed var(--ev-border);background:color-mix(in srgb,var(--ev-accent) 3%,var(--ev-paper));gap:10px}
-.ev-root .player-stub:before,.ev-root .player-stub:after{content:'';position:absolute;top:-11px;width:20px;height:20px;border-radius:50%;background:var(--ev-cloud);border:1px solid var(--ev-border)}
-.ev-root .player-stub:before{left:-11px}.ev-root .player-stub:after{right:-11px}
+.ev-root .player-stub:before,.ev-root .player-stub:after{content:'';position:absolute;top:-11px;width:11px;height:22px;background:var(--ev-cloud);border:1px solid var(--ev-border)}
+.ev-root .player-stub:before{left:0;border-radius:0 11px 11px 0;border-left:0}.ev-root .player-stub:after{right:0;border-radius:11px 0 0 11px;border-right:0}
 .ev-root .player-action{font:inherit;min-height:46px;min-width:0;font-weight:650;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:8px;padding:9px 12px;border-radius:12px;border:1px solid var(--ev-border);background:var(--ev-paper);color:var(--ev-blue);cursor:pointer;text-align:center;white-space:normal}
 .ev-root .player-action.solid{background:#1e53d0;color:#fff;border-color:#1e53d0}
 .ev-root .player-action.soft{background:var(--ev-tint);color:var(--ev-accent)}
@@ -68,5 +68,15 @@ const directions=computed(()=>{
 .ev-root .player-action:hover:not(:disabled){box-shadow:inset 0 0 0 1px currentColor}
 .ev-root .player-ticket :is(button,a,input):focus-visible{outline:3px solid var(--ev-blue);outline-offset:2px}
 .ev-root .player-ticket svg:not(.guest-art){flex:none}
-@media(max-width:460px){.ev-root .player-ticket header{grid-template-columns:60% 40%;min-height:118px}.ev-root .player-ticket .guest-art{width:125%;margin-inline-start:-18%}.ev-root .player-schedule,.ev-root .player-stub{padding-block:16px}}
+@media(max-width:460px){.ev-root .player-ticket header{grid-template-columns:60% 40%;min-height:118px}.ev-root .player-ticket .guest-art{width:115%;margin-inline-start:-15%}.ev-root .player-schedule,.ev-root .player-stub{padding-block:16px}}
+@container (max-width:15rem){
+  .ev-root .player-ticket header{display:flex;flex-direction:column;align-items:stretch}
+  .ev-root .player-ticket header>div{padding:16px var(--gutter) 2px}
+  .ev-root .player-ticket .guest-art{width:115px;margin-inline-start:auto}
+  .ev-root .player-ticket h1{font-size:1.15rem}
+  .ev-root .player-ticket .ticket-label{font-size:.75rem}
+  .ev-root .player-window strong{display:block}
+  .ev-root .player-window strong svg{display:none}
+  .ev-root .player-window small{padding-inline-start:0}
+}
 </style>

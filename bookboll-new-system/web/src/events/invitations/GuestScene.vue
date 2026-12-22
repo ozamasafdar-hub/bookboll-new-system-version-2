@@ -27,6 +27,15 @@ defineProps({scene:String})
         </g>
       </g>
       <g v-else-if="scene==='closed'"><circle cx="131" cy="81" r="29" fill="#fcab49"/><path d="M131 63v19l11 6" stroke="#173556" stroke-width="7" stroke-linecap="round"/></g>
+      <g v-else-if="scene==='payment'">
+        <rect x="81" y="69" width="91" height="45" rx="7" fill="#255fd7"/>
+        <path d="M81 81h91" stroke="#113885" stroke-width="8"/>
+        <rect x="90" y="92" width="15" height="11" rx="2" fill="#ffdf7d"/>
+        <circle cx="161" cy="74" r="27" fill="#cf730e"/>
+        <circle cx="161" cy="70" r="26" fill="#ffce49"/>
+        <circle cx="161" cy="70" r="20" stroke="#fff0a6" stroke-width="2"/>
+        <path d="m150 70 7 7 15-16" stroke="#94500c" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
       <g v-else>
         <circle cx="132" cy="79" r="30" fill="#008565"/>
         <path d="m117 79 10 10 20-21" stroke="#dcff66" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>

@@ -7,7 +7,7 @@ import { customer, customerSignOut, customerTheme } from '../../lib/customerSess
 import { isPreviewEnvironment, isWhiteLabel } from '../../lib/brand.js'
 import { isEmbedded } from '../../lib/embed.js'
 import { useSeo } from '../../lib/seo.js'
-import { t, arabic, local } from '../account/labels.js'
+import { t, arabic, local, money } from '../account/labels.js'
 import VisitTicket from './VisitTicket.vue'
 import '../components/events.css'
 
@@ -19,7 +19,7 @@ const signedIn=computed(()=>!!customer.value?.id && !!getCustomerToken())
 const joined=computed(()=>status.value==='joined')
 const paid=computed(()=>!!trial || ticket.value?.admission==='paid')
 const scene=computed(()=>joined.value?'joined':status.value==='login'?'key':
-  ['loading','open','owner'].includes(status.value)?'invite':'closed')
+  status.value==='open' && trial?'payment':['loading','open','owner'].includes(status.value)?'invite':'closed')
 const title=computed(()=>{
   if(joined.value) return t('You’re on the team','أنت ضمن الفريق')
   if(status.value==='login') return t('Sign in to join','سجّل الدخول للانضمام')
@@ -131,19 +131,19 @@ onBeforeUnmount(()=>{
       </div>
       <template v-if="joined">
         <p role="status" class="player-success"><ShieldCheck :size="19"/>{{t('Saved in My bookings. Show your visit at the venue.','تم الحفظ في حجوزاتي. أبرز تفاصيل زيارتك عند الدخول.')}}</p>
-        <p v-if="trial && ticket.receipt">{{t('Paid QAR 50.00 from test funds','تم دفع ٥٠ ر.ق من الرصيد التجريبي')}}</p>
+        <p v-if="trial && ticket.receipt">{{t('Paid from test funds','دُفع من الرصيد التجريبي')}} · <bdi dir="ltr">{{money(ticket.price_minor/100,ticket.currency)}}</bdi></p>
         <router-link :to="booking" class="player-action solid">{{t('View booking','عرض الحجز')}}<ArrowRight class="flip" :size="18"/></router-link>
       </template>
       <button v-else-if="status==='login'" class="player-action solid" :disabled="busy" @click="signIn()"><LogIn :size="18"/>{{t('Continue','متابعة')}}</button>
       <template v-else-if="status==='open'">
         <template v-if="trial">
-          <div class="test-payment"><Wallet :size="18"/>{{t('Preview balance','الرصيد التجريبي')}} <strong dir="ltr">QAR 50.00</strong></div>
+          <div class="test-payment"><Wallet :size="18"/>{{t('Preview balance','الرصيد التجريبي')}} <strong dir="ltr">{{money(ticket.balance_minor/100,ticket.currency)}}</strong></div>
           <p>{{t('One place for the whole booking. Only test funds will be used.','مكان واحد للحجز بأكمله. سيُستخدم الرصيد التجريبي فقط.')}}</p>
           <label class="consent"><input type="checkbox" v-model="accepted" :disabled="busy"/>
             <span><b><AlertTriangle :size="16"/>{{t('Non-refundable if you cancel','لا يُرد المبلغ إذا ألغيت')}}</b>{{t('I understand. If the organiser or venue cancels, I’m eligible for a refund.','أفهم ذلك. يحق لي استرداد المبلغ إذا ألغى المنظّم أو الملعب.')}}</span>
           </label>
         </template>
-        <button class="player-action solid" :disabled="busy || (!!trial&&!accepted)" @click="join"><Check :size="18"/>{{busy?t('Confirming…','جارٍ التأكيد…'):trial?t('Pay & join for QAR 50','ادفع ٥٠ ر.ق وانضم'):t('Join free','انضم مجاناً')}}</button>
+        <button class="player-action solid" :disabled="busy || (!!trial&&!accepted)" @click="join"><Check :size="18"/>{{busy?t('Confirming…','جارٍ التأكيد…'):trial?t('Pay & join for ','ادفع وانضم مقابل ')+money(ticket.price_minor/100,ticket.currency):t('Join free','انضم مجاناً')}}</button>
       </template>
       <button v-else-if="status==='error'" class="player-action" @click="check"><RefreshCw :size="17"/>{{t('Try again','أعد المحاولة')}}</button>
       <router-link v-else-if="status!=='loading'" class="player-action" :to="booking">{{t('My bookings','حجوزاتي')}}</router-link>
