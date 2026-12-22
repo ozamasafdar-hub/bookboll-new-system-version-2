@@ -37,7 +37,7 @@
 .account-stage .periods button[aria-pressed=true] b {background:#ffffff26}
 .account-stage .search {display:flex;align-items:center;gap:8px;padding:0 14px;border-radius:13px;border:1px solid var(--ev-border);background:var(--ev-paper);color:var(--ev-secondary);width:min(100%,340px)}
 .account-stage .search:focus-within {outline:2px solid var(--ev-blue)}
-.account-stage .search input {flex:1;min-height:48px;color:var(--ev-ink);outline:none;width:100%}
+.account-stage .search input[type=search] {border:0;box-shadow:none;padding:0;background:transparent;flex:1;min-height:48px;color:var(--ev-ink);outline:none;width:100%}
 .account-stage .search input::placeholder {color:var(--ev-secondary)}
 .account-stage .filter-line {margin:14px 0}
 .account-stage .roles {gap:6px}
@@ -67,7 +67,7 @@
 .account-stage .fixture-info p,.account-stage .panel p {display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:14px}
 .account-stage .fixture-info p svg {color:var(--ev-blue)}
 .account-stage .fixture-times {margin-top:4px}
-.account-stage .fixture-times bdi {font-weight:550;color:var(--ev-ink)}
+.account-stage .fixture-times bdi {font-weight:550;color:var(--ev-ink);background:var(--ev-cloud);padding:2px 7px;border-radius:6px}
 .account-stage .fixture-end {position:relative;display:grid;justify-items:end;gap:2px;text-align:end}
 .account-stage .fixture-end .action {margin-top:8px}
 .account-stage .fixture-end strong {font-size:1.08rem}
@@ -115,6 +115,8 @@
   .account-stage .fixture-end {grid-column:1/-1;display:flex;align-items:center;gap:7px;flex-wrap:wrap;border-top:1px solid var(--ev-border);padding-top:12px}
   .account-stage .fixture-end .action {margin:0;margin-inline-start:auto}
   .account-stage .date-stub {font-size:12px}
+  .account-stage:dir(rtl) .date-stub {padding-inline:2px;font-size:11px}
+  .account-stage:dir(rtl) .date-stub span:first-child {display:none}
   .account-stage .date-stub strong {font-size:1.5rem}
   .account-stage .periods {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
   .account-stage .periods button {padding:6px 2px;gap:4px;flex-wrap:wrap;font-size:13px}
@@ -135,6 +137,7 @@
   .account-stage .fixture-head .action {flex:1 1 115px;font-size:13px;padding:9px 6px}
   .account-stage .fixture-head .controls {width:100%;gap:6px}
   .account-stage .fixture-end .action {flex-grow:1}
+  .account-stage .fixture-end .action + .action {flex-basis:100%}
   .account-stage .visit-row {font-size:13px;padding:9px 8px}
   .account-stage .visit-row span {width:100%}
   .account-stage .activity-card {padding:13px;grid-template-columns:50px minmax(0,1fr);gap:10px}

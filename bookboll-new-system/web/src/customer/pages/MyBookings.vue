@@ -5,7 +5,7 @@ import { ArrowLeft, CalendarDays, RefreshCw, CircleAlert, LogIn } from 'lucide-v
 import { customer, isCustomer, customerTheme } from '../../lib/customerSession.js'
 import { isWhiteLabel, activeBrand } from '../../lib/brand.js'
 import { isEmbedded } from '../../lib/embed.js'
-import { apiFetch, getCustomerToken } from '../../lib/api.js'
+import { apiFetch, getCustomerToken, CUSTOMER_TOKEN_KEY } from '../../lib/api.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
 import { useSeo } from '../../lib/seo.js'
 import PersonalPage from '../components/PersonalPage.vue'
@@ -22,13 +22,32 @@ const route=useRoute(), router=useRouter()
 const scopedSite=computed(()=> isWhiteLabel.value || isEmbedded())
 const title=computed(()=>scopedSite.value ? t('My bookings','حجوزاتي') : t('My bookings & events','حجوزاتي وفعالياتي'))
 useSeo({title:title.value, noindex:true, path:'/my-bookings'})
-const signedIn=computed(()=> isCustomer.value && !!getCustomerToken())
+const accountChanged=ref(false)
+const signedIn=computed(()=> !accountChanged.value && isCustomer.value && !!getCustomerToken())
 const loading=ref(false), error=ref(false), source=ref(null), cancel=ref(null), stage=ref(null)
 const now=ref(Date.now()), retry=ref(0)
 const identity=computed(()=>JSON.stringify([customer.value?.id,activeBrand.value?.ownerUserId,signedIn.value,scopedSite.value]))
 let timer
-onMounted(()=>{timer=setInterval(()=>{now.value=Date.now()},30000)})
-onBeforeUnmount(()=>clearInterval(timer))
+// Signing out in another tab must also clear this tab's loaded receipts and dialogs.
+function resetSession(e) {
+  if (e.type==='pageshow' ? !e.persisted : e.key && ![CUSTOMER_TOKEN_KEY,'bb_customer_identity'].includes(e.key)) return
+  if(e.key==='bb_customer_identity' && e.newValue){
+    try { if(JSON.parse(e.newValue)?.id===customer.value?.id) return }
+    catch { /* A malformed session must clear the last view too. */ }
+  }
+  accountChanged.value=true
+  window.location.reload()
+}
+onMounted(()=>{
+  timer=setInterval(()=>{now.value=Date.now()},30000)
+  window.addEventListener('storage',resetSession)
+  window.addEventListener('pageshow',resetSession)
+})
+onBeforeUnmount(()=>{
+  clearInterval(timer)
+  window.removeEventListener('storage',resetSession)
+  window.removeEventListener('pageshow',resetSession)
+})
 const account=computed(()=>buildAccount(source.value?.bookings || [],source.value?.hosted || [],source.value?.joined || [],now.value))
 watch([identity,retry], async (_,previous,invalidate)=>{
   let expired=false

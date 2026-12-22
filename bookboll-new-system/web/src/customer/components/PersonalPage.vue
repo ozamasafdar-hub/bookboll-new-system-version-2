@@ -25,13 +25,14 @@ const current = computed(() => {
   const path = route.path.replace(/^\/ar(?=\/)/, '')
   return path === '/my-credit-wallet' ? '/my-wallet' : path
 })
+const navLabel = (en,ar) => appLang.value === 'ar' ? ar : en
 const links = computed(() => [
   { to: '/my-bookings', label: appLang.value === 'ar' ? (isWhiteLabel.value ? 'حجوزاتي' : 'حجوزاتي وفعالياتي') : (isWhiteLabel.value ? 'Bookings' : 'Bookings & events') },
-  { to: '/my-memberships', label: 'Memberships' },
-  ...(!isWhiteLabel.value ? [{ to: '/my-wallet', label: 'Wallet' }] : []),
-  ...(!isWhiteLabel.value ? [{ to: '/my-communities', label: 'Communities' }, { to: `/u/${customer.value?.id}`, label: 'My profile' }] : []),
-  ...(!isWhiteLabel.value ? [{ to:'/my-documents', label:'Documents' }] : []),
-  { to: '/account', label: 'Account settings' },
+  { to: '/my-memberships', label: navLabel('Memberships','العضويات') },
+  ...(!isWhiteLabel.value ? [{ to: '/my-wallet', label: navLabel('Wallet','المحفظة') }] : []),
+  ...(!isWhiteLabel.value ? [{ to: '/my-communities', label: navLabel('Communities','المجتمعات') }, { to: `/u/${customer.value?.id}`, label: navLabel('My profile','ملفي الشخصي') }] : []),
+  ...(!isWhiteLabel.value ? [{ to:'/my-documents', label: navLabel('Documents','المستندات') }] : []),
+  { to: '/account', label: navLabel('Account settings','إعدادات الحساب') },
 ])
 </script>
 <template>
@@ -40,7 +41,7 @@ const links = computed(() => [
       <div><h1>{{ title }}</h1><p v-if="description">{{ description }}</p></div>
       <div class="personal-actions"><button v-if="download?.available.value" type="button" class="personal-button" @click="download.open()"><Smartphone :size="17" />Get the app</button><slot name="actions" /></div>
     </header>
-    <nav v-if="navigation && isCustomer" ref="navigationBar" class="personal-nav" aria-label="My account pages">
+    <nav v-if="navigation && isCustomer" ref="navigationBar" class="personal-nav" data-no-translate :aria-label="navLabel('My account pages','صفحات حسابي')">
       <router-link v-for="link in links" :key="link.to" :to="appLang === 'ar' ? '/ar' + link.to : link.to" :class="{ selected: current === link.to }" :aria-current="current === link.to ? 'page' : undefined">{{ link.label }}</router-link>
     </nav>
     <slot />

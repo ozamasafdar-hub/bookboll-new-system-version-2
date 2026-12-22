@@ -5,14 +5,14 @@ import CheckoutArt from '../checkout/CheckoutArt.vue'
 import ServiceTerms from '../../customer/components/ServiceTerms.vue'
 import { venueDay,venueTime } from '../../lib/bookingOrder.js'
 import { arabic, t, label, local, money, statusTone } from './labels.js'
-import { gameUrl,eventClosed } from './activities.js'
+import { gameUrl,eventClosed,hasPass } from './activities.js'
 const props=defineProps({event:Object,showPass:Boolean})
 defineEmits(['open'])
 const game=computed(()=>props.event.game)
 const request=computed(()=>props.event.request)
 const closed=computed(()=>eventClosed(game.value))
 const available=computed(()=>!closed.value && props.event.period==='upcoming')
-const valid=computed(()=>available.value && props.event.playing && (!props.event.rows.length || props.event.rows.some(r=>r.period==='upcoming' && r.booking_status==='confirmed')))
+const valid=computed(()=>hasPass(props.event))
 const url=computed(()=>local(gameUrl(game.value)))
 const venue=computed(()=>game.value.hide_location && !props.event.host && !props.event.playing ? '' :
   [game.value.locationName || game.value.custom_location_name,game.value.locationAddress || game.value.custom_location_address].filter(Boolean).join(', '))

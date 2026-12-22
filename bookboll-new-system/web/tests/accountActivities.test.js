@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildAccount,filterActivities,participation } from '../src/events/account/activities.js'
+import { buildAccount,filterActivities,participation,hasPass } from '../src/events/account/activities.js'
 
 const day='2027-02-05', tomorrow='2027-02-06', timezone='Asia/Qatar'
 const now=Date.parse(day+'T09:00:00+03:00')
@@ -23,6 +23,7 @@ test('a playing host has one activity with all actions and the latest attempt',(
   const data=buildAccount([unit(1),unit(2)],[game],requests,now)
   assert.equal(data.items.length,1)
   assert.equal(data.items[0].event.playing,true)
+  assert.equal(hasPass(data.items[0].event),true)
   assert.deepEqual(data.events.get('game').history.map(x=>x.id),['old'])
   for(const role of ['hosting','joined','booked']) assert.equal(filterActivities(data.items,{role}).visible.length,1)
   const asGuest=buildAccount([],[],requests,now)
@@ -55,4 +56,15 @@ test('a cancelled event does not cancel the owned venue booking and unpaid holds
   assert.equal(participation({status:'accepted',checkout_required:true},now),'payment_pending')
   assert.equal(participation({status:'accepted',payment_status:'refunded'},now),'refunded')
   assert.equal(buildAccount([],[],[],now).items.length,0)
+})
+
+test('only an active accepted place exposes confirmation and old requests never restore entry',()=>{
+  const eligible=(current,hosted=[],rows=[])=>hasPass(buildAccount(rows,hosted,[
+    {id:'new',game,...current},{id:'old',status:'accepted',game}
+  ],now).events.get(game.id))
+  assert.equal(eligible({status:'accepted'}),true)
+  for(const status of ['pending','rejected','waitlisted','cancelled','payment_pending']) assert.equal(eligible({status}),false)
+  assert.equal(eligible({status:'accepted',game:{...game,moderation_status:'removed'}}),false)
+  assert.equal(eligible({status:'accepted'},[game],[unit(1,day,{status:'pending'})]),false)
+  assert.equal(eligible({status:'accepted'},[game],[unit(1,day,{status:'cancelled'})]),false)
 })

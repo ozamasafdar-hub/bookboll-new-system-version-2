@@ -24,6 +24,11 @@ function localClock(now, zone) {
   } catch { return localClock(now) }
 }
 
+export function hasPass(event) {
+  return event.period === 'upcoming' && !eventClosed(event.game) && event.playing &&
+    (!event.rows.length || event.rows.some(r => r.period === 'upcoming' && r.booking_status === 'confirmed'))
+}
+
 export function participation(request, now) {
   if (!request) return ''
   if (ended.includes(request.status)) return request.status

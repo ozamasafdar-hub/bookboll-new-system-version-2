@@ -3,8 +3,9 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { CalendarRange, Shirt, CheckCircle2, CircleAlert, CalendarCheck, ChevronRight, ChevronLeft, Clock3,
   MapPin, ArrowRight, Search, X, Plus, RefreshCw, CalendarDays, Wallet, Users, Layers3, ListFilter, TicketCheck } from 'lucide-vue-next'
+import { walletMoney } from '../../lib/myWallet.js'
 import { groupBookingTimes, venueDay, venueTime } from '../../lib/bookingOrder.js'
-import { filterActivities, gameUrl, eventClosed } from './activities.js'
+import { filterActivities, gameUrl, eventClosed, hasPass } from './activities.js'
 import { arabic, t, local, label, sum, paymentLabel, statusTone } from './labels.js'
 import CheckoutArt from '../checkout/CheckoutArt.vue'
 
@@ -22,7 +23,7 @@ const actions=computed(()=>{
     if(state==='payment_pending') list.unshift({title:game.title,icon:Clock3,
       text:t('Finish payment','إكمال الدفع')+(request.seat_reserved_until?' · '+new Date(request.seat_reserved_until).toLocaleString(arabic.value?'ar':'en-GB',{dateStyle:'short',timeStyle:'short'}):''),to:local(gameUrl(game))})
   }
-  for(const refund of props.refunds) if(!refund.deadline_passed) list.push({title:refund.currency,icon:Wallet,
+  for(const refund of props.refunds) if(!refund.deadline_passed) list.push({title:walletMoney(refund.amount_minor,refund.currency),icon:Wallet,
     text:t('Choose refund method','اختيار طريقة الاسترداد'),to:local('/my-wallet?refund='+refund.id)})
   return list
 })
@@ -114,8 +115,8 @@ function go(item){
       <div class="date-stub" aria-hidden="true"><span>{{when(item.date,'weekday')}}</span><strong>{{when(item.date,'day')}}</strong><span>{{when(item.date,'month')}}</span></div>
       <div class="fixture-info">
         <div class="tags">
-          <span v-for="role in item.roles" :key="role" :class="['tag',role==='hosting'?'purple':role==='joined'?'green':'blue']"><component :is="roles[role]" :size="14"/>{{label(role)}}</span>
-          <span :class="['tag',statusTone(status(item))]"><component :is="['confirmed','accepted'].includes(status(item))?CheckCircle2:statusTone(status(item))==='red'?CircleAlert:Clock3" :size="14"/>{{label(status(item))}}</span>
+          <span v-for="role in item.roles.filter(r=>r!=='joined')" :key="role" :class="['tag',role==='hosting'?'purple':role==='joined'?'green':'blue']"><component :is="roles[role]" :size="14"/>{{label(role)}}</span>
+          <span :class="['tag',statusTone(status(item))]"><component :is="['confirmed','accepted'].includes(status(item))?CheckCircle2:statusTone(status(item))==='red'?CircleAlert:Clock3" :size="14"/>{{item.event?.state==='pending'&&!eventClosed(item.event.game)?t('Request pending','الطلب قيد المراجعة'):label(status(item))}}</span>
         </div>
         <h2><button class="visit-link" :data-focus="item.key" @click="go(item)"><bdi>{{item.title || t('Event','فعالية')}}</bdi></button></h2>
         <p v-if="item.venue"><MapPin :size="15"/><bdi>{{item.venue}}</bdi></p>
@@ -133,8 +134,8 @@ function go(item){
           <small>{{item.rows.length===1?paymentLabel(item.rows[0]):item.rows.length+' '+t('bookings','حجوزات')}}</small>
         </template>
         <router-link v-if="item.event?.host && !eventClosed(item.event.game)" class="action solid" :to="local(gameUrl(item.event.game)+'/requests')"><Users :size="16"/>{{t('Manage players','إدارة اللاعبين')}}</router-link>
-        <button v-else-if="item.event?.playing && item.period==='upcoming'" class="action solid" :data-focus="'pass'+item.key" @click="emit('open',{pass:item.event.game.id})"><TicketCheck :size="17"/>{{t('Show pass','عرض البطاقة')}}</button>
-        <button v-else class="action soft" :data-focus="'view'+item.key" @click="go(item)">{{item.event?t('View activity','عرض النشاط'):account.orders.get(item.rows[0].orderKey).length>1?t('View order','عرض الطلب'):t('View booking','عرض الحجز')}}<ChevronRight class="flip" :size="16"/></button>
+        <button v-if="item.event && item.period==='upcoming' && hasPass(item.event)" class="action solid" :data-focus="'pass'+item.key" @click="emit('open',{pass:item.event.game.id})"><TicketCheck :size="17"/>{{t('Show pass','عرض البطاقة')}}</button>
+        <button v-else-if="!item.event?.host || eventClosed(item.event.game)" class="action soft" :data-focus="'view'+item.key" @click="go(item)">{{item.event?t('View activity','عرض النشاط'):account.orders.get(item.rows[0].orderKey).length>1?t('View order','عرض الطلب'):t('View booking','عرض الحجز')}}<ChevronRight class="flip" :size="16"/></button>
       </div>
     </article>
     <div class="pager" v-if="result.pages>1">
