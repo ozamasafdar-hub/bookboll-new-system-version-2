@@ -5495,8 +5495,11 @@ class BookingService
                 \App\Models\BookingOnlineCollection::whereIn('booking_payment_link_id',$links)->where('status','offered')->update(['status'=>'closed']);
                 $b->history()->create(['user_id'=>auth()->id(),'action'=>'customer_updated','description'=>'Walk-in booking assigned to customer #'.$customer->id.'. Previous invitation links closed.']);
             });
-            $booking->refresh();regenerateBookingInvoice($booking);
-            return sendSuccess('Customer updated',['booking'=>$this->mapDashboardBooking($booking->load(['user','listing','venue','payments','promocode']))]);
+            $before = ['user_id' => $booking->getRawOriginal('user_id')];
+            $booking->refresh();
+            app(AuditLogService::class)->recordBookingEdit($booking, $before);
+            regenerateBookingInvoice($booking);
+            return sendSuccess('Customer updated',['booking'=>$this->mapDashboardBooking($booking->load(['user','listing','venue','payments','promocode']))], 200, false);
         }
         if ($request->input('booking_status') === 'cancelled') {
             return $this->cancel(new Request(['booking_id'=>$id,'cancel_reason'=>$request->input('notes') ?: 'Cancelled in booking details']));
@@ -5559,7 +5562,8 @@ class BookingService
         if (($booking->promocode_id || $booking->loyalty_quote_id) && array_intersect(array_keys($payload), ['total_price','subtotal','venue_id','listing_id','date','start_time','end_time','payment_method','players','user_id'])) {
             return sendError('This booking has a saved promo or rewards allocation. Cancel and rebook to change its price or session; collected payments must use payment review or refund.', [], 422);
         }
-        $blocked = DB::transaction(function () use ($booking,$payload) {
+        $before = [];
+        $blocked = DB::transaction(function () use ($booking, $payload, &$before) {
             if(array_intersect(array_keys($payload),['venue_id','listing_id','date','start_time','end_time'])) {
                 $conflict=$this->capacityGuard($payload['listing_id']??$booking->listing_id,$payload['date']??$booking->date,$payload['start_time']??$booking->start_time,$payload['end_time']??$booking->end_time,1,$booking->id);
                 if($conflict)throw \Illuminate\Validation\ValidationException::withMessages(['start_time'=>$conflict]);
@@ -5569,16 +5573,18 @@ class BookingService
             abort_if(array_diff(array_keys($payload),['notes']) && app(BookingOnlineCollections::class)->active($locked->id),409,'Close the active online payment link before changing the booking.');
             if (array_diff(array_keys($payload),['notes']) && $locked->payments()->where('type','deposit')->where('method','online')
                 ->whereHas('paymentRefund',fn($q)=>$q->whereNotIn('status',['failed','canceled']))->exists()) return true;
+            $before = array_intersect_key($locked->getRawOriginal(), $payload);
             $booking->update($payload);
             return false;
         });
         if ($blocked) return sendError('The deposit is being refunded or has been refunded. Cancel this reservation and create a new booking to take a new payment.', [], 409);
+        app(AuditLogService::class)->recordBookingEdit($booking, $before);
         if(array_intersect(array_keys($payload),['venue_id','listing_id','date','start_time','end_time']))regenerateBookingInvoice($booking->fresh());
         $booking->load(['user', 'listing', 'venue', 'payments', 'promocode']);
 
         return sendSuccess('Booking updated', [
             'booking' => $this->mapDashboardBooking($booking),
-        ]);
+        ], 200, false);
     }
 
     private function assertCancellationRefundPermission($actor, $booking): void

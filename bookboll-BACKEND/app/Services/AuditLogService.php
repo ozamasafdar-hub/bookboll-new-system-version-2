@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\AuditLog;
+use App\Models\Booking;
 use App\Models\ClassProgram;
 use App\Models\Listing;
 use App\Models\User;
@@ -51,6 +52,44 @@ class AuditLogService
             $this->logActivity($action, $resource, (string) $item->id, $details, $actor);
         } catch (\Exception $e) {
             // Keep the same best-effort behaviour as sendSuccess.
+            report($e);
+        }
+    }
+
+    /** Record a dashboard edit using persisted fields. Never include customer details or note text. */
+    public function recordBookingEdit(Booking $booking, array $before): void
+    {
+        $after = $booking->getRawOriginal();
+        $changes = [];
+        foreach (['date', 'start_time', 'end_time', 'venue_id', 'listing_id', 'user_id', 'status',
+                  'payment_method', 'total_price', 'notes', 'players'] as $key) {
+            if (!array_key_exists($key, $before)) {
+                continue;
+            }
+            $from = (string) ($before[$key] ?? '');
+            $to = (string) ($after[$key] ?? '');
+            if ($key === 'start_time' || $key === 'end_time') {
+                $from = substr($from, 0, 5);
+                $to = substr($to, 0, 5);
+            }
+            if ($from === $to || ($key === 'total_price' && (float) $from === (float) $to)) {
+                continue;
+            }
+            $field = match ($key) {
+                'venue_id' => 'venue', 'listing_id' => 'listing', 'user_id' => 'customer',
+                'total_price' => 'total', default => str_replace('_', ' ', $key),
+            };
+            $changes[] = in_array($key, ['date', 'start_time', 'end_time', 'status', 'payment_method', 'total_price'], true)
+                ? "$field from $from to $to" : "$field changed";
+        }
+        if (!$changes) {
+            return;
+        }
+        try {
+            $actor = BusinessSupport::session() ? User::find(BusinessSupport::actorId()) : auth()->user();
+            $this->logActivity('updated', 'booking', (string) $booking->id,
+                'Booking edited in the admin dashboard — '.implode(', ', $changes), $actor);
+        } catch (\Exception $e) {
             report($e);
         }
     }

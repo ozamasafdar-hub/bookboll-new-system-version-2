@@ -16,7 +16,7 @@ import { bookingStatusDescription } from '../lib/bookingStatusDescription.js'
 import { dayWindows, slotsForWindows, slotInWindows, applySpecialDayPrice } from '../lib/specialDays.js'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { bookingChannel, bookingCreatorLabel } from '../lib/bookingMeta.js'
-import { logAudit, AUDIT } from '../lib/audit.js'
+import { logAudit } from '../lib/audit.js'
 import { CAP } from '../lib/permissions.js'
 import { recordRedemption, validatePromo } from '../lib/promocodes.js'
 import { hasActivePayoutMethodFor, isAutomaticPayout, isWalletReady } from '../lib/walletSetup.js'
@@ -461,18 +461,6 @@ async function saveEdit() {
     return
   }
   editSaving.value = true
-  // Field-level change summary for the activity trail (compare BEFORE the write).
-  const changes = []
-  if (before.booking_date !== editDate.value) changes.push(`date ${fmtDate(before.booking_date)} → ${fmtDate(editDate.value)}`)
-  if (before.start_time !== editSelectedSlot.value.start_time || before.end_time !== editSelectedSlot.value.end_time)
-    changes.push(`time ${fmt12(before.start_time)}–${fmt12(before.end_time)} → ${fmt12(editSelectedSlot.value.start_time)}–${fmt12(editSelectedSlot.value.end_time)}`)
-  if (before.location_id !== editVenueId.value) changes.push('venue changed')
-  if (before.listing_id !== editListingId.value) changes.push('listing changed')
-  if (customerChanged) changes.push('customer changed')
-  if (statusChanged) changes.push(`status ${before.booking_status} → ${editBookingStatus.value}`)
-  if (methodChanged) changes.push(`payment method → ${editPaymentMethod.value}`)
-  if (Number(before.total) !== Number(editTotal.value)) changes.push(`total ${Number(before.total).toLocaleString()} → ${Number(editTotal.value).toLocaleString()}`)
-  if (notesChanged) changes.push('notes updated')
   const fields = {}
   if (moved || customerChanged) {
     Object.assign(fields, {
@@ -504,14 +492,6 @@ async function saveEdit() {
   location.value = d.location || location.value
   payments.value = d.payments || payments.value
   auditLogs.value = d.audit_logs || auditLogs.value
-
-  // Activity trail: what changed, who did it, exactly when (best-effort, never blocks).
-  await logAudit({
-    action: AUDIT.UPDATED, entity_type: 'booking', entity_id: before.id,
-    details: `Booking edited in the admin dashboard${changes.length ? ' — ' + changes.join(', ') : ''}`,
-  })
-  const crmLogs = await fetchBookingCrm(before.id)
-  if (crmLogs.success) auditLogs.value = crmLogs.data?.audit_logs || auditLogs.value
 
   editSaving.value = false
   editing.value    = false
