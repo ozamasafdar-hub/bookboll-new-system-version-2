@@ -3,8 +3,8 @@ namespace App\Http\Controllers;
 
 use App\Exports\BookingsExport;
 use App\Http\Controllers\Controller;
-use App\Models\Booking;
 use App\Services\BookingService;
+use App\Services\CustomerBookingOrder;
 use Illuminate\Http\Request;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -192,20 +192,24 @@ class BookingController extends Controller
         return $this->bookingService->getPaymentMethods();
     }
 
+    public function order(Request $request, CustomerBookingOrder $orders)
+    {
+        $data = $request->validate(['booking_id' => 'required|integer|min:1', 'brand_owner' => 'nullable|string|max:100']);
+
+        return sendSuccess('Booking order', $orders->receipt(
+            (int) auth()->id(), (int) $data['booking_id'], $data['brand_owner'] ?? null
+        ))->header('Cache-Control', 'private, no-store');
+    }
+
     public function getBookingsByIds(Request $request)
     {
         $request->validate([
-            'booking_ids' => 'required|string',
+            'booking_ids' => ['required', 'string', 'max:2100', 'regex:/^[1-9]\d*(?:,[1-9]\d*){0,99}$/D'],
+            'brand_owner' => 'nullable|string|max:100',
         ]);
 
         $bookingIds = explode(',', $request->booking_ids);
-        $bookingIds = array_filter(array_map('intval', $bookingIds));
-
-        if (empty($bookingIds)) {
-            return sendError('No valid booking IDs provided', [], 400);
-        }
-
-        $bookings = Booking::with([
+        $bookings = CustomerBookingOrder::owned((int) auth()->id(), $request->brand_owner)->with([
             'venue:id,name',
             'listing:id,name',
             'user:id,name,email',
@@ -213,7 +217,6 @@ class BookingController extends Controller
             'addOns',
         ])
             ->whereIn('id', $bookingIds)
-            ->where('user_id', auth()->id())
             ->get();
 
         return sendSuccess('Bookings fetched successfully', [

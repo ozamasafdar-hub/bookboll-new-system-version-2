@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use App\Models\PaymentMethod as PaymentMethodModel;
 use App\Services\BookingService;
+use App\Services\CustomerBookingOrder;
 use App\Services\PaymentService;
 use App\Services\StripeService;
 use App\Support\Capabilities;
@@ -247,7 +248,7 @@ class PaymentController extends Controller
         }
 
         if ($state['status'] === 'processing') {
-            return view('payment-processing', ['session_id' => $session_id]);
+            return $this->renderPaymentProcessing($state, $session_id);
         }
 
         return $this->renderPaymentReturnCancelled($state);
@@ -326,12 +327,19 @@ class PaymentController extends Controller
                 }
 
                 if ($state['status'] === 'processing') {
-                    return view('payment-processing', ['session_id' => $sessionId]);
+                    return $this->renderPaymentProcessing($state, $sessionId);
                 }
 
                 // Customer left Stripe checkout — expire session and cancel unpaid bookings
                 // so browser "back" cannot complete payment on a dead session.
                 $state = $this->stripeService->abandonCheckoutSession($sessionId);
+                // The original tab may have paid while a second tab was closing.
+                if ($state['status'] === 'completed') {
+                    return $this->renderPaymentReturnSuccess($state);
+                }
+                if ($state['status'] === 'processing') {
+                    return $this->renderPaymentProcessing($state, $sessionId);
+                }
 
                 $source = $state['source'] ?? 'customer';
 
@@ -358,7 +366,7 @@ class PaymentController extends Controller
 
         if ($source === \App\Services\EventJoinPaymentService::CHECKOUT_SOURCE) return redirect($this->eventJoinReturnUrl($state, 'cancelled'));
 
-        return redirect($this->storefrontUrl($state, '/payment/cancel'));
+        return redirect($this->bookingCancelledUrl($state));
     }
 
     /**
@@ -429,6 +437,27 @@ class PaymentController extends Controller
         ])));
     }
 
+    protected function renderPaymentProcessing(array $state, string $sessionId)
+    {
+        if (($state['source'] ?? '') === 'customer' && ! MobileAppReturn::wantsApp($state['session'] ?? null)) {
+            return redirect($this->bookingThankYouUrl($state));
+        }
+        return view('payment-processing', ['session_id' => $sessionId]);
+    }
+
+    protected function bookingCancelledUrl(?array $state): string
+    {
+        $url = $this->storefrontUrl($state, '/payment/cancel');
+        if (($state['source'] ?? '') !== 'customer' || empty($state['session']->id)) {
+            return $url;
+        }
+        $meta = $state['session']->metadata ?? null;
+        return $url.'?'.http_build_query(array_filter([
+            'checkout_session' => $state['session']->id,
+            'b' => ($meta['conversion_surface'] ?? '') === 'site' ? ($meta['conversion_site_slug'] ?? null) : null,
+        ]));
+    }
+
     protected function renderPaymentReturnCancelled(array $state)
     {
         $source  = $state['source'] ?? 'customer';
@@ -450,7 +479,7 @@ class PaymentController extends Controller
             return view('payment-cancel', ['error' => $message, 'isAdminPayment'=>true]);
         }
 
-        return redirect($this->storefrontUrl($state, '/payment/cancel'));
+        return redirect($this->bookingCancelledUrl($state));
     }
 
     /** Where a host lands after Stripe, on the hosting page of the storefront. */
@@ -652,16 +681,20 @@ class PaymentController extends Controller
         $meta   = $state['session']->metadata ?? null;
         $userId = (int) ($meta['user_id'] ?? 0);
 
-        if ($userId > 0) {
-            return $userId === (int) $user->id;
+        if ($userId > 0 && $userId !== (int) $user->id) {
+            return false;
         }
-
-        $bookingIds = array_filter(array_map('intval', $state['booking_ids'] ?? []));
+        // A host or joiner pays for an event, not their own venue order.
+        if (($state['source'] ?? 'customer') !== 'customer' && $userId > 0) {
+            return true;
+        }
+        $bookingIds = array_unique(array_filter(array_map('intval', $state['booking_ids'] ?? [])));
         if (empty($bookingIds)) {
             return false;
         }
 
-        return Booking::whereIn('id', $bookingIds)->where('user_id', $user->id)->exists();
+        return CustomerBookingOrder::owned((int) $user->id, request()->input('brand_owner'))
+            ->whereIn('id', $bookingIds)->count() === count($bookingIds);
     }
 
     /** @return array<string, mixed> */

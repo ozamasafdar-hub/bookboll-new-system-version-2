@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Models\{Booking, Business, User};
-use App\Support\{BookingEventPolicy, BookingPurpose, BusinessSupport};
+use App\Support\{BookingEventPolicy, BookingPurpose, BusinessSupport, CheckoutReference};
 use Carbon\CarbonImmutable;
 use DateTimeZone;
 use Illuminate\Support\Facades\DB;
@@ -80,38 +80,15 @@ final class BookingEventSchedules
     private function resolve(int $bookingId, ?Business $site, bool $lock): array
     {
         $ownerId = (int) auth()->id();
-        $owned = Booking::query()->where('user_id', $ownerId);
         if ($site !== null) {
             abort_unless($site->exists && $site->getKey() && $site->status === Business::STATUS_ACTIVE, 403);
-            // A new venue operator does not inherit another provider's orders.
-            $owned->where('financial_context->operator', 'provider')
-                ->where('financial_context->business_id', $site->getKey())
-                ->whereIn('venue_id', DB::table('venues')->select('id')->where('business_id', $site->getKey()));
         }
-
-        // Only a reference stamped by CheckoutReference can expand a booking.
-        // A missing or noncanonical reference is never a group, even if shared.
-        $anchor = (clone $owned)->findOrFail($bookingId, ['id', 'checkout_reference']);
-        $reference = $anchor->checkout_reference;
-        if (! is_string($reference) || ! preg_match('/^CHK-[0-7][0-9A-HJKMNP-TV-Z]{25}$/D', $reference)) {
-            $reference = null;
-        }
-        if ($reference !== null) {
-            $owned->where('checkout_reference', $reference);
-        } else {
-            $owned->whereKey($bookingId);
-        }
-        if ($lock) {
-            $owned->lockForUpdate();
-        }
-        $rows = $owned->orderBy('id')->limit(101)->get([
+        $owned = CheckoutReference::owned($ownerId, $site?->getKey());
+        [$reference, $rows] = CheckoutReference::resolve($owned, $bookingId, $lock, [
             'id', 'checkout_reference', 'record_purpose', 'program_id', 'status', 'cancelled_at', 'payment_status',
             'date', 'start_time', 'end_time', 'venue_id', 'listing_id', 'currency', 'players',
             'financial_context', 'creation_context',
         ]);
-        abort_if($rows->count() > 100 || ! $rows->contains('id', $bookingId)
-            || $rows->contains(fn (Booking $booking) => $booking->checkout_reference !== $anchor->checkout_reference),
-            409, 'Refresh the booking to review this order.');
 
         $windows = $excluded = [];
         foreach ($rows as $booking) {

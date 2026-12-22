@@ -1666,6 +1666,12 @@ class PaymentService
             // made elsewhere cannot land between that count and the insert below.
             $bookingService->lockListingForBooking($validated['listing_id'] ?? null);
 
+            $attempt = CustomerBookingAttempt::forRequest($user->id, $validated, 'checkout');
+            if ($replay = $attempt?->claim()) {
+                DB::rollBack();
+                return $replay;
+            }
+
             $prepared = $bookingService->prepareCustomerCheckout($validated, $user);
             if (! empty($prepared['errors'])) {
                 DB::rollBack();
@@ -1725,6 +1731,9 @@ class PaymentService
 
             $creditUsed = !empty($validated['use_booking_credit']) ? app(CustomerBookingCredit::class)->reserve($user,$allBookingIds,$validated['booking_credit_quote_id']??null) : 0;
             $paymentAmount = (float) Payment::whereIn('booking_id', $allBookingIds)->where('method','online')->where('status','pending')->where('type', $paymentType === 'deposit' ? PaymentType::DEPOSIT : PaymentType::FULL)->sum('amount');
+            if ($paymentAmount <= 0) {
+                $attempt?->record($allBookingIds);
+            }
             if ($creditUsed > 0 && $paymentAmount <= 0) {
                 app(CustomerBookingCredit::class)->consumeBookings($allBookingIds);
                 DB::commit();
@@ -1902,6 +1911,7 @@ class PaymentService
                 'processed'   => false,
             ]);
 
+            $attempt?->record($allBookingIds, $session->id);
             DB::commit();
             $committed = true;
 

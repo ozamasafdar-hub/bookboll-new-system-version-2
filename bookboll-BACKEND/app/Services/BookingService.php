@@ -2138,6 +2138,7 @@ class BookingService
         ];
 
         return [
+            'request_id'             => 'nullable|uuid',
             'venue_id'               => 'required|exists:venues,id',
             'listing_id'             => 'required|exists:listings,id',
             'promocode'              => 'nullable|string',
@@ -2521,6 +2522,14 @@ class BookingService
             // invalidated by a booking landing between the count and the insert.
             $this->lockListingForBooking($formData['listing_id'] ?? null);
 
+            // Online checkout owns the outer transaction and its own request key.
+            $attempt = $preparedCheckout === null && $actor->id === $user->id
+                ? CustomerBookingAttempt::forRequest($user->id, $formData, 'direct') : null;
+            if ($replay = $attempt?->claim()) {
+                DB::rollBack();
+                return $replay;
+            }
+
             if ($request->filled('phone') && $user->phone !== $request->phone) {
                 $user->phone = $request->phone;
                 $user->save();
@@ -2620,6 +2629,7 @@ class BookingService
                 app(ProviderRewards::class)->record($provider, $items, !empty($formData['provider_reward']));
             }
             $checkoutReference = \App\Support\CheckoutReference::stamp($createdBookings);
+            $attempt?->record($createdBookings->pluck('id')->all());
             if ($promocode && $totalDiscount > 0) {
                 foreach ($createdBookings as $booking) $booking->update(['promotion_snapshot' => array_merge($booking->promotion_snapshot ?? [],
                     ['usage_reference'=>$checkoutReference, 'usage_state'=>'reserved'])]);

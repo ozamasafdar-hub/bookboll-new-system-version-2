@@ -353,7 +353,9 @@ class StripeService
 
         if ($dbRow?->processed || ($session->payment_status ?? null) === 'paid') {
             return [
-                'status'      => 'completed',
+                // The payment can arrive between the return check and the
+                // expiry request. Wait for local fulfilment before confirming.
+                'status'      => $source === 'customer' && ! $dbRow?->processed ? 'processing' : 'completed',
                 'source'      => $source,
                 'booking_ids' => $this->resolveBookingIdsFromSession($session),
                 'session'     => $session,
@@ -363,10 +365,16 @@ class StripeService
 
         $bookingIds = $this->resolveBookingIdsFromSession($session);
 
+        // A completed checkout may still be settling asynchronously. Only an
+        // authoritative failure webhook may release its reservations.
+        if ($source === 'customer' && $expireStripeSession && ! in_array($session->status, ['open', 'expired'], true)) {
+            return ['status' => 'processing', 'source' => $source, 'booking_ids' => $bookingIds,
+                'session' => $session, 'message' => null];
+        }
         try {
-            DB::transaction(function () use (
+            $processed = DB::transaction(function () use (
                 $sessionId,
-                $session,
+                &$session,
                 $source,
                 $bookingIds,
                 $cancelPendingBookings,
@@ -374,10 +382,15 @@ class StripeService
                 $stripeClient
             ) {
                 app(FinancialHandoverAccounting::class)->lockPayoutOwner();
-                StripeSession::where('session_id', $sessionId)->lockForUpdate()->first();
+                if (StripeSession::where('session_id', $sessionId)->lockForUpdate()->first()?->processed) {
+                    return true;
+                }
 
                 if ($expireStripeSession && ($session->status ?? null) === 'open') {
                     $session = $stripeClient->checkout->sessions->expire($sessionId);
+                    if (($session->status ?? null) !== 'expired' || ($session->payment_status ?? null) === 'paid') {
+                        throw new Exception('Payment cancellation could not be confirmed.');
+                    }
                     Log::info('Expired Stripe checkout session on abandonment', [
                         'session_id' => $sessionId,
                         'source'     => $source,
@@ -405,6 +418,7 @@ class StripeService
                         app(CustomerGameService::class)->discardUnpaidGame((string) $uuid);
                     }
                 }
+                return false;
             });
         } catch (Exception $e) {
             Log::error('Failed to abandon Stripe checkout session', [
@@ -416,11 +430,11 @@ class StripeService
         }
 
         return [
-            'status'      => 'cancelled',
+            'status'      => $processed ? 'completed' : 'cancelled',
             'source'      => $source,
             'booking_ids' => $bookingIds,
             'session'     => $session,
-            'message'     => 'Payment was not completed.',
+            'message'     => $processed ? null : 'Payment was not completed.',
         ];
     }
 
@@ -847,11 +861,11 @@ class StripeService
         }
 
         return [
-            'status'      => 'cancelled',
+            'status'      => $source === 'customer' ? 'processing' : 'cancelled',
             'source'      => $source,
-            'booking_ids' => [],
+            'booking_ids' => $source === 'customer' ? $this->resolveBookingIdsFromSession($session) : [],
             'session'     => $session,
-            'message'     => 'Payment was not completed.',
+            'message'     => $source === 'customer' ? null : 'Payment was not completed.',
         ];
     }
 
