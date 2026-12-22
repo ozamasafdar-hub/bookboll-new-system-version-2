@@ -393,7 +393,7 @@ const activeChips = computed(() => {
   const chips = []
   function range(name, start, end, preset) {
     if (!start.value && !end.value) return
-    const label = start.value && end.value ? [start.value,end.value].join(' – ') : start.value ? 'From ' + start.value : 'Until ' + end.value
+    const label = start.value === end.value ? start.value : start.value && end.value ? [start.value,end.value].join(' – ') : start.value ? 'From ' + start.value : 'Until ' + end.value
     chips.push({name,label,clear:() => { start.value = end.value = ''; preset.value = 'all' }})
   }
   range(dateBasis.value === 'created' ? 'Date booked' : 'Booking date', filterDateFrom, filterDateTo, period)
@@ -574,7 +574,7 @@ function openExport() {
       <div class="booking-focus"><h2>Venue booking customers</h2><p>Dates, locations and businesses apply to all services. Search and booking filters only affect venue bookings.</p></div>
     </template>
     <FilterBar v-model:search="search" :extra-count="activeFilterCount"
-      search-placeholder="Search bookings, people or venues…" @clear="resetFilters">
+      search-placeholder="Search bookings or customers…" @clear="resetFilters">
       <template v-if="!analytics" #actions>
         <button class="btn btn-secondary bk-refresh" aria-label="Refresh bookings" :disabled="loading" @click="load">
           <RotateCcw :size="15" /><span>Refresh</span>
@@ -582,7 +582,7 @@ function openExport() {
       </template>
       <template #active>
         <button v-for="(chip,index) in activeChips" :key="index" type="button" class="lf-active-chip bk-chip"
-          :aria-label="'Remove '+chip.name+' '+chip.label" :title="chip.label" @click="chip.clear()">
+          :aria-label="'Remove '+chip.name+' '+chip.label" :title="chip.name + ' · ' + chip.label" @click="chip.clear()">
           <span class="lf-active-group">{{ chip.name }}</span><span>{{ chip.label }}</span><X :size="13" aria-hidden="true" />
         </button>
       </template>
@@ -612,7 +612,7 @@ function openExport() {
     </template>
 
     <div v-else-if="!invalidDates && !loadError" class="card bk-records" style="padding: 0;">
-      <div class="bk-records-head"><div><h2>Booking records</h2><p>{{ loading ? 'Loading…' : `${total.toLocaleString()} matching records` }} · Classes and attendance are in the membership calendar.</p>
+      <div class="bk-records-head"><div><h2>Booking records</h2><p>{{ loading ? 'Loading…' : `${total.toLocaleString()} matching ${total === 1 ? 'record' : 'records'}` }} · Classes and attendance are in the membership calendar.</p>
         <div class="bk-record-view" role="group" aria-label="Booking view">
           <button :aria-pressed="recordView==='latest'" @click="selectRecordView('latest')"><History :size="15"/>Latest added</button>
           <button :aria-pressed="recordView==='upcoming'" @click="selectRecordView('upcoming')"><CalendarDays :size="15"/>Upcoming</button>
@@ -884,14 +884,12 @@ function openExport() {
 }
 
 .bk-table{table-layout:auto;min-width:780px}.bk-table th,.bk-table td{padding:16px 12px}.bk-table .bk-listing{margin-top:0;max-width:250px}.bk-customer-name{font-size:13px;margin-top:8px;font-weight:550}.bk-view-details,.bk-edit-link{border:0;background:none;color:var(--primary);font-size:12px;cursor:pointer;padding:5px 0;white-space:nowrap}.bk-view-details{font-weight:600}.bk-edit-link{display:block;color:var(--text-muted);margin-top:6px}.bk-table .bk-ref{text-decoration:none;font-size:12px}.bk-statement-row:hover{background:var(--bg)}.bk-records .table-wrap table{min-width:780px}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
-@media(max-width:700px){.bk-records .table-wrap table{display:block;min-width:0}.bk-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}.bk-table tbody{display:block}.bk-table tr.bk-statement-row{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'booking amount' 'listing status' 'created date' 'details details';gap:14px;padding:18px 14px;border-bottom:1px solid var(--border)}.bk-table .bk-statement-row td{padding:0;border:0;min-width:0}.bs-booking{grid-area:booking}.bs-amount{grid-area:amount;text-align:right}.bs-listing{grid-area:listing}.bs-status{grid-area:status;text-align:right}.bs-date{grid-area:date}.bs-details{grid-area:details;text-align:right}.bk-table .bs-details .bk-edit-link{margin-left:auto}.bk-table .bk-listing{font-size:11px}}
-@media(max-width:480px){.bk-table tr.bk-statement-row{grid-template-areas:'booking booking' 'listing listing' 'created date' 'amount status' 'details details';gap:12px}.bk-table .bs-amount{text-align:start}.bk-table .bk-view-details,.bs-more summary{min-height:44px;display:inline-flex;align-items:center;justify-content:center}.bk-table .bk-listing{font-size:12px}}
 .bs-more{font-size:11px;margin-top:8px}.bs-more summary{display:flex;gap:4px;align-items:center;cursor:pointer;color:var(--text-muted);list-style:none}.bs-more summary::-webkit-details-marker{display:none}.bs-more>div{display:flex;flex-direction:column;gap:7px;margin-top:10px}.bs-more button{border:0;padding:0;background:none;text-align:left;color:var(--primary);font:inherit;cursor:pointer}.bs-more button:last-child{color:var(--danger-ink)}
 .bk-customer-filter{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:12px 16px;border:1px solid var(--border);border-radius:8px;background:var(--primary-soft);font-size:13px}.bk-customer-filter button{border:0;background:none;color:var(--primary);cursor:pointer;text-decoration:underline}
 
 .bk-chip { max-width:100%; min-width:0; }
 .bk-chip span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
-.bk-chip .lf-active-group { flex-shrink:0; max-width:52%; }
+.bk-chip .lf-active-group { flex-shrink:0; max-width:min(195px,42vw); opacity:0.86; }
 .bk-date-label { display:none; }
 .bk-sort { white-space:nowrap; }
 .bk-table th:is([aria-sort=descending],[aria-sort=ascending]) { color:var(--primary-ink); }
@@ -908,14 +906,62 @@ function openExport() {
 .bk-state:is([data-tone=cancelled],[data-tone=no_show]) { color:var(--danger-ink); background:var(--danger-bg); }
 .bk-state:is([data-tone=pending],[data-tone=partial]) { color:var(--warning-ink); background:var(--warning-bg); }
 .bk-state[data-tone=refund] { color:var(--purple-ink); background:var(--purple-bg); }
-@media (max-width:700px) {
+.bk-records { container:records / inline-size; }
+.bk-table .bs-booking { min-width:146px; }
+.bk-table .bs-listing { min-width:140px; }
+@container records (max-width:960px) {
   .bk-records-head { flex-wrap:wrap; padding:16px; }
+  .bk-records .table-wrap table { display:block; min-width:0; }
+  .bk-table :is(thead,tbody) { display:block; }
+  .bk-table thead tr { display:flex; flex-wrap:wrap; padding:0 8px; gap:2px; background:var(--bg); border-bottom:1px solid var(--border); }
+  #app .app .bk-table thead th { border:0; padding:0; background:transparent; }
+  .bk-table th:not([aria-sort]) { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); }
+  .bk-sort { min-height:44px; padding:0 8px; }
   .bk-date-label { display:flex; align-items:center; gap:5px; font-size:11px; color:var(--text-muted); margin-bottom:5px; }
-  .bk-table tr.bk-statement-row { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .bk-table .bs-created { grid-area:created; }
-  .bk-table .bs-date .cell-sub,.bk-state { white-space:normal; overflow-wrap:normal; }
-  .bk-table .bs-details { display:flex; align-items:baseline; justify-content:space-between; text-align:start; border-top:1px solid var(--border); }
+  .bk-table tr.bk-statement-row {
+    display:grid; gap:15px; padding:18px 16px; border-bottom:1px solid var(--border);
+    grid-template-columns:minmax(0,1.5fr) minmax(120px,1fr) minmax(0,1fr) 158px;
+    grid-template-areas:'booking created date amount' 'listing listing status details';
+  }
+  #app .app .bk-table .bk-statement-row td { padding:0; border:0; min-width:0; }
+  .bk-table .bs-listing,.bk-table .bs-status { align-self:center; }
+  .bs-booking { grid-area:booking; }
+  .bs-created { grid-area:created; }
+  .bs-date { grid-area:date; }
+  .bs-listing { grid-area:listing; }
+  .bk-table .bs-listing :is(.bk-listing,small.cell-sub) { max-width:none; }
+  .bs-amount { grid-area:amount; text-align:end; }
+  .bs-status { grid-area:status; text-align:end; }
+  .bs-details { grid-area:details; display:flex; gap:12px; align-items:baseline; justify-content:flex-end; }
   .bk-table .bs-more { margin-top:0; }
+  .bk-table .bk-view-details,.bs-more summary { min-height:44px; display:inline-flex; align-items:center; justify-content:center; }
+  .bk-table .bs-date .cell-sub,.bk-state { white-space:normal; overflow-wrap:normal; }
+}
+@container records (max-width:635px) {
+  .bk-table tr.bk-statement-row {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    grid-template-areas:'booking amount' 'listing status' 'created date' 'details details';
+  }
+  .bk-table .bs-details { justify-content:space-between; border-top:1px solid var(--border); }
+}
+@container records (max-width:465px) {
+  .bk-table tr.bk-statement-row {
+    grid-template-areas:'booking booking' 'listing listing' 'created date' 'amount status' 'details details';
+    gap:12px; padding:16px 14px 8px;
+  }
+  .bk-table .bs-amount { text-align:start; }
+  .bk-table .bs-status { align-self:start; }
+  .bk-table .bk-amount { white-space:normal; }
+  .bk-table thead tr { justify-content:space-between; }
+  .bk-sort { padding:0 3px; gap:2px; }
+}
+@container records (max-width:315px) {
+  .bk-table thead tr { padding:0 3px; gap:0; }
+  .bk-sort { padding:0 1px; font-size:10px; gap:1px; }
+  .bk-sort svg { width:11px; }
+}
+@media (max-width:700px) {
   .bk-refresh span { display:none; }
+  .bk-quick button { min-height:40px; }
 }
 </style>

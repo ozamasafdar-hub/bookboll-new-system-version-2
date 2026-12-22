@@ -89,7 +89,7 @@ function label(value) { return value.charAt(0).toUpperCase() + value.slice(1).re
     </div>
     <div v-else class="bf-advanced">
       <div class="bf-pick">
-        <label>Filter by any report field
+        <label>Filter by export field
           <select v-model="selected" aria-label="Report field" :disabled="!Object.keys(groups).length || rules.length >= 48">
             <option value="">Choose a field</option>
             <optgroup v-for="(fields,group) in groups" :key="group" :label="group">
@@ -111,7 +111,7 @@ function label(value) { return value.charAt(0).toUpperCase() + value.slice(1).re
         </select>
         <input v-else :type="filterKind(rule.field)==='id'?'text':filterKind(rule.field)"
           :inputmode="filterKind(rule.field)==='id'?'numeric':undefined" :aria-label="fieldNames[rule.field]"
-          :step="filterKind(rule.field)==='number'?'any':undefined" maxlength="200"
+          :step="filterKind(rule.field)==='number'?'any':rule.field==='created_time'?1:undefined" maxlength="200"
           :placeholder="rule.field === 'zone' ? 'e.g. Asia/Qatar' : 'Enter value'" :value="rule.value"
           @input="change(index,{value:$event.target.value})" />
         <button class="bf-remove" type="button" :aria-label="'Remove '+fieldNames[rule.field]+' filter'" @click="rules = rules.filter((_,i)=>i!==index)"><Trash2 :size="16" /></button>
@@ -161,7 +161,9 @@ function label(value) { return value.charAt(0).toUpperCase() + value.slice(1).re
   .bf-tabs button { padding:6px 9px; }
 }
 @container (max-width:535px) {
-  .bf-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .bf-tabs { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); }
+  .bf-tabs button { grid-column:span 2; }
+  .bf-tabs button:nth-last-child(-n+2) { grid-column:span 3; }
   .bf-tabs button { font-size:12px; padding:6px 0; justify-content:center; flex-direction:column; gap:4px; position:relative; }
   .bf-tabs button span { position:absolute; top:2px; inset-inline-end:2px; }
   .bf-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
