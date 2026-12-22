@@ -162,6 +162,8 @@ test('an unconfirmed cash request is never labelled confirmed or offered sharing
     perDay: [{ date: '2026-10-24', blocks: [{ start: '08:00', end: '09:00' }] }],
   })
   assert.match(html, /Waiting for the venue/)
+  assert.match(html, /Payment summary/)
+  assert.match(html, /QAR 300/)
   assert.match(html, /Check status/)
   assert.doesNotMatch(html, /Share link|Book another|Confirmed|Pay again/)
 })

@@ -62,6 +62,8 @@ function close() { endCheckoutSession() }
 </template>
 
 <style scoped>
+/* Review and payment display their timer next to the order total. */
+:global(body:has(.review-layout, .payment-timer) .crc-compact) { display: none; }
 .crc { position: fixed; right: 18px; bottom: 18px; z-index: 250; width: 290px; max-width: calc(100vw - 36px);
   background: var(--surface, #ffffff); border: 1px solid var(--border, #e2e8f0); border-radius: 16px; padding: 14px 16px 13px;
   box-shadow: 0 16px 40px rgba(15,23,42,.18); border-top: 3px solid var(--brand, #0f766e); }

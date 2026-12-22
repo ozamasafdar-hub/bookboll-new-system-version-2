@@ -34,6 +34,8 @@ const choosing = ref(false)
 const rows = computed(() => order.value.rows || [])
 const groups = computed(() => groupBookingTimes(rows.value))
 const ready = computed(() => order.value.status === 'confirmed')
+const awaitingVenue = computed(() => order.value.status === 'pending' && rows.value.length > 0 &&
+  rows.value.every(row => row.paymentMethod === 'cash_on_arrival'))
 const shareable = computed(() => (ready.value || order.value.status === 'changed') && rows.value.some(canShareBooking))
 const rewardLabel = useBookingRewards(() => rows.value.length > 0)
 const appContext = computed(() => ready.value ? appPromptContext({
@@ -80,7 +82,7 @@ const status = computed(() => {
       title: t('Checking your booking…', 'جارٍ التحقق من حجزك…'),
       note: t('Please wait before trying another payment.', 'يُرجى الانتظار قبل محاولة الدفع مرة أخرى.'),
     }
-    case 'pending': return rows.value.some(row => row.paymentMethod === 'cash_on_arrival') ? {
+    case 'pending': return awaitingVenue.value ? {
       icon: Clock3, tone: 'warn', label: t('Booking requested', 'تم طلب الحجز'),
       title: t('Waiting for the venue', 'بانتظار موافقة الموقع'),
       note: t('The venue still needs to confirm your request. You’ll pay on arrival.', 'ما زال طلبك بانتظار التأكيد. يمكنك الدفع عند الوصول.'),
@@ -172,7 +174,7 @@ function money(amount, currency) {
           </router-link>
         </div>
       </div>
-      <CheckoutArt v-if="ready" class="ticket-art" scene="02D" aria-hidden="true" />
+      <CheckoutArt v-if="ready || awaitingVenue" class="ticket-art" :scene="ready ? '02D' : '02A'" aria-hidden="true" />
     </header>
 
     <div v-if="rows.length" class="order-grid">
@@ -204,7 +206,7 @@ function money(amount, currency) {
         </article>
       </section>
       <aside>
-        <section v-if="ready" class="panel">
+        <section v-if="ready || awaitingVenue" class="panel">
           <h2><span class="icon"><CreditCard :size="19" /></span>{{ t('Payment summary', 'ملخص الدفع') }}</h2>
           <dl v-for="sum in totals" :key="sum.currency">
             <div><dt>{{ t('Booking total', 'إجمالي الحجز') }}</dt><dd>{{ money(sum.total, sum.currency) }}</dd></div>
@@ -215,9 +217,10 @@ function money(amount, currency) {
             </div>
           </dl>
         </section>
-        <section v-if="entryRules.length && ready" class="panel entry">
+        <section v-if="ready" class="panel entry">
           <h2><span class="icon"><KeyRound :size="18" /></span>{{ t('Venue entry', 'دخول الموقع') }}</h2>
           <p v-for="rule in entryRules" :key="rule">{{ rule }}</p>
+          <p v-if="!entryRules.length">{{ t('Show your booking reference to staff if asked. Sharing the schedule does not give a player an entry pass.', 'أظهر رقم الحجز للموظفين عند الطلب. مشاركة المواعيد لا تمنح اللاعب تصريح دخول.') }}</p>
         </section>
         <div class="actions">
           <button v-if="ready" type="button" class="action" @click="$emit('book-more')">
@@ -301,7 +304,8 @@ dl > .balance { background: var(--wash); color: var(--tone); margin: 14px -6px -
 }
 @container (max-width: 510px) {
   .ticket-art { position: absolute; top: 4px; inset-inline-end: 15px; width: min(30%, 98px); }
-  .receipt-hero.good h1 { margin-top: 22px; }
+  .receipt-hero:has(.ticket-art) h1 { margin-top: 22px; }
+  .receipt-hero:has(.ticket-art) .tag { max-width:66%; }
   .action { flex: 1 1 auto; padding-inline: 9px; font-size: 13px; }
   .receipt-hero { padding: 18px 16px; }
   .unit { grid-template-columns: 1fr; }

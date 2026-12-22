@@ -300,7 +300,7 @@ const visibleSlots = computed(() => {
     const rates = new Map()
     for (const price of line?.slotTotals || []) rates.set(price, (rates.get(price) || 0) + 1)
     const playersPerSlot = !selectMode.value && perPerson.value && count && players.value > 1 ? players.value : 0
-    const limitReason = fullQuote.value.totalSlots >= MAX_ORDER_SLOTS ? '100 per order'
+    const limitReason = fullQuote.value.totalSlots >= MAX_ORDER_SLOTS ? `${MAX_ORDER_SLOTS} per order`
       : count > limit ? 'Choose fewer slots' : available <= count ? 'No more left' : 'Maximum per time'
     const overnight = toMinutes(s.end_time) <= toMinutes(s.start_time) || toMinutes(s.end_time) >= 1440
     return { ...s, count, limit, adjustable, limitReason, overnight, total: line?.total, rates, playersPerSlot, remaining: Math.max(0, available - count) }
@@ -1096,6 +1096,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
             </div>
             <div v-if="selectMode" class="ld-select-hint"><Info :size="13" /> Pick one or more times on this day — your {{ selectKind }}'s length is set by what you book (same day only).</div>
             <p v-if="!loadingSlots && hasMultipleSlots" class="ld-count-hint">Select a time, then use + to book more slots at that same time.</p>
+            <p v-if="err" class="ld-err" role="alert">{{ err }}</p>
             <div v-if="loadingSlots" class="ld-slots-msg"><Loader :size="16" class="ld-spin" /> Loading times…</div>
             <div v-else-if="daySched?.closed" class="ld-slots-msg ld-closed-msg">
               <!-- A calendar that is not out yet gets the server's own sentence;
@@ -1147,7 +1148,6 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
               </div>
             </div>
 
-            <p v-if="err" class="ld-err" role="alert">{{ err }}</p>
             <div v-for="gone in selected.filter(item => !loadingSlots && !visibleSlots.some(s => s.start_time === item.start_time))"
               :key="gone.start_time" class="ld-err">
               {{ fmtTime(gone.start_time) }} is no longer listed.
@@ -1239,7 +1239,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
             <div v-else-if="bookingOpen" class="empty-hint"><CalendarCheck :size="28" /><p>Select a time to start. Each slot gets its own booking reference.</p></div>
             <template v-else><p class="booking-card-help">Choose your date and time to see the total price.</p><button type="button" class="ld-book-btn booking-jump" @click="openBooking">Check availability <ArrowRight :size="17" /></button></template>
 
-            <div v-if="bookingUnavailable || err" class="ld-err">{{ bookingUnavailable ? unavailableMessage : err }}</div>
+            <div v-if="bookingUnavailable" class="ld-err">{{ unavailableMessage }}</div>
             <div v-if="fullQuote.dates.length" class="ld-side-action">
             <div class="ld-breakdown">
               <div v-if="holdActive" class="ld-bar-timer" :class="{ urgent: holdRemaining <= 180 }"><Clock :size="13" /> {{ holdMMSS }} held</div>
@@ -1319,6 +1319,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
           <!-- sidebar: order total + payment plan + confirm -->
           <aside v-if="selectMode || !bookingOpen || fullQuote.dates.length" class="ld-side checkout-total">
             <h2 class="checkout-total-title">Booking total</h2>
+            <div v-if="holdActive" class="payment-timer"><Clock :size="15"/> Held for {{ holdMMSS }}</div>
             <div class="ld-breakdown">
               <div class="ld-bk-row"><span>{{ fullQuote.totalSlots }} slot{{ fullQuote.totalSlots > 1 ? 's' : '' }}<span v-if="hoursLabel"> · {{ hoursLabel }}</span><span v-if="fullQuote.dates.length > 1"> · {{ fullQuote.dates.length }} days</span></span><span>{{ cur }} {{ Number(fullQuote.slotsTotal).toLocaleString() }}</span></div>
               <div v-if="fullQuote.savings > 0" class="ld-bk-row ld-bk-save"><span>Extension savings</span><span>− {{ cur }} {{ Number(fullQuote.savings).toLocaleString() }}</span></div>
@@ -1991,6 +1992,8 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
 .ld-checkout .checkout-section-head { flex-wrap:wrap; }
 .ld-checkout .checkout-total { min-width:0; overflow-wrap:anywhere; }
 .ld-checkout .checkout-grid .checkout-total .ld-map-btn { display:flex; }
+.ld-checkout .payment-timer { display:flex; align-items:center; gap:6px; color:var(--brand-ink); font-size:13px; font-weight:700; margin:0 0 12px; font-variant-numeric:tabular-nums; }
+.ld-booking .listing-availability .ld-err { background:var(--danger-bg); color:var(--danger-ink); margin:12px 0; border-radius:10px; padding:12px; }
 @media (min-width: 901px) {
   .ld-booking .ld-side,.ld-checkout .ld-side { top:142px; }
 }
