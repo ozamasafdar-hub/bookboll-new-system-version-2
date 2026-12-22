@@ -64,7 +64,7 @@ class BookingUpdatedUserNotification extends Notification
         }
 
         if ($line = \App\Support\CustomerServiceTerms::booking($booking)) $mail->line($line);
-        $mail->action('View Booking', rtrim(config('app.frontend_url'), '/').'/my-bookings')
+        $mail->action('View Booking', rtrim(config('app.frontend_url'), '/').'/my-bookings?booking='.$this->booking->id)
             ->line('If you have any questions about these changes, please contact us.')
             ->salutation('Best regards, ' . config('app.name') . ' Team');
 

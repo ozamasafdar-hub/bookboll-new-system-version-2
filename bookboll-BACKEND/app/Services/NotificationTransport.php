@@ -73,7 +73,7 @@ class NotificationTransport
         $b = $c['b'];
         $payment = $c['payment'];
         $title = NotificationOutbox::EVENTS[$row->event];
-        $link = $row->audience === 'client' ? rtrim(config('app.frontend_url'),'/').'/my-bookings' : '';
+        $link = $row->audience === 'client' ? rtrim(config('app.frontend_url'),'/').'/my-bookings?booking='.$b->id : '';
         $template = $c['settings']['events'][$row->event][$row->audience][$row->channel] ?? [];
         $vars = [
             'business_name'=>$c['business']?->name ?? $b->venue->name, 'venue'=>$b->venue->name,

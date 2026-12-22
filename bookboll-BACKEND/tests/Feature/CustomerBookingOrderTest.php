@@ -83,6 +83,35 @@ beforeEach(function () {
     $this->actingAs(User::findOrFail(10))->withoutMiddleware();
 });
 
+it('lists only owned reservations and documents and keeps operator accounts isolated', function () {
+    Schema::table('venues', function (Blueprint $t) {
+        foreach (['address', 'latitude', 'longitude', 'phone'] as $key) $t->string($key)->nullable();
+    });
+    Schema::create('invoices', function (Blueprint $t) {
+        $t->id();
+        foreach (['booking_id', 'user_id', 'payment_id'] as $key) $t->integer($key)->nullable();
+    });
+    Schema::create('customer_documents', function (Blueprint $t) {
+        $t->id();
+        foreach (['customer_id', 'source_id', 'generation'] as $key) $t->integer($key)->default(1);
+        $t->string('kind');
+        $t->string('reference');
+    });
+    DB::table('invoices')->insert(['id'=>20, 'user_id'=>10, 'booking_id'=>1]);
+    foreach ([10, 11] as $user) {
+        DB::table('customer_documents')->insert(['customer_id'=>$user, 'kind'=>'invoice', 'source_id'=>20, 'reference'=>'INV-'.$user]);
+    }
+    DB::table('bookings')->insert(orderUnit(6, ['program_id'=>12]));
+    $path = '/api/customer/bookings/activity';
+    $rows = $this->getJson($path)->assertOk()->assertJsonCount(4, 'data.bookings')->json('data.bookings');
+    expect(array_column($rows, 'id'))->toEqualCanonicalizing([1,2,3,5]);
+    expect($rows[0]['documents'])->toHaveCount(1)
+        ->and($rows[0]['documents'][0]['reference'])->toBe('INV-10')
+        ->and($rows[0])->not->toHaveKeys(['financial_context', 'user_id']);
+    $this->getJson($path.'?brand_owner=80')->assertOk()->assertJsonPath('data.bookings.0.documents', []);
+    $this->getJson($path.'?brand_owner=81')->assertOk()->assertJsonCount(0,'data.bookings');
+});
+
 it('reopens two simultaneous units and a second day from any owned anchor with only public receipt fields', function () {
     DB::table('bookings')->where('id', 1)->update([
         'status' => 'pending', 'payment_method' => 'deposit_remaining_on_arrival', 'payment_status' => 'deposit_paid',

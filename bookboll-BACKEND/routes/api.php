@@ -968,6 +968,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\PlatformRoleAccess::clas
         Route::get('bookings/upcoming', [BookingController::class, 'upcoming'])->name('bookings.upcoming');
         Route::get('bookings/recent', [BookingController::class, 'recent'])->name('bookings.recent');
         Route::get('bookings/by-ids', [BookingController::class, 'getBookingsByIds'])->name('bookings.byIds');
+        Route::get('bookings/activity', [BookingController::class, 'activity'])->name('bookings.activity');
         Route::get('bookings/order', [BookingController::class, 'order'])->name('bookings.order');
         Route::get('bookings/cancellation-preview', [\App\Services\CustomerBookingCancellation::class, 'preview']);
         Route::post('bookings/credit-refund-review', [\App\Services\CustomerBookingCancellation::class, 'requestCreditReview'])->middleware('throttle:10,1');

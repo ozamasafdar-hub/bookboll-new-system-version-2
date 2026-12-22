@@ -192,6 +192,14 @@ class BookingController extends Controller
         return $this->bookingService->getPaymentMethods();
     }
 
+    public function activity(Request $request, CustomerBookingOrder $orders)
+    {
+        $data = $request->validate(['brand_owner' => 'nullable|string|max:100']);
+        return sendSuccess('My reservations', $orders->activity(
+            (int) auth()->id(), $data['brand_owner'] ?? null
+        ))->header('Cache-Control', 'private, no-store');
+    }
+
     public function order(Request $request, CustomerBookingOrder $orders)
     {
         $data = $request->validate(['booking_id' => 'required|integer|min:1', 'brand_owner' => 'nullable|string|max:100']);

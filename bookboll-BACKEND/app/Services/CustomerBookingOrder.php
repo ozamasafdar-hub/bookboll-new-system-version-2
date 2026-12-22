@@ -2,8 +2,8 @@
 
 namespace App\Services;
 
-use App\Models\{Booking, Business, Payment};
-use App\Support\{BookingPurpose, BusinessMembershipSync, CheckoutReference, Money};
+use App\Models\{Booking, Business, CustomerDocument, Invoice, Payment};
+use App\Support\{BookingPurpose, BusinessMembershipSync, CheckoutReference, CustomerServiceTerms, Money};
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -26,6 +26,51 @@ final class CustomerBookingOrder
             ->where('status', Business::STATUS_ACTIVE)->exists(), 404);
 
         return CheckoutReference::owned($customerId, $businessId);
+    }
+
+    /** Group visits only after the caller combines all their roles, before paging. */
+    public function activity(int $customerId, mixed $brandOwner): array
+    {
+        $owned = self::owned($customerId, $brandOwner)->whereNull('program_id');
+        BookingPurpose::scopeSales($owned);
+        $bookings = $owned->with([
+            'venue:id,name,timezone_override,address,latitude,longitude,phone',
+            'listing:id,name',
+            'payments:id,booking_id,type,status,method,currency,amount',
+        ])->orderBy('date')->orderBy('start_time')->orderBy('id')->get();
+
+        // Match a saved invoice or receipt by its source and current owner, never its display code.
+        $docs = [];
+        if ($brandOwner === null && $bookings->isNotEmpty()) {
+            $sources = [
+                'invoice' => Invoice::whereIn('booking_id', $bookings->modelKeys())
+                    ->where('user_id', $customerId)->whereNull('payment_id')->pluck('booking_id', 'id'),
+                'payment' => $bookings->pluck('payments')->flatten()->pluck('booking_id', 'id'),
+            ];
+            foreach ($sources as $kind => $ids) {
+                if ($ids->isEmpty()) continue;
+                $saved = CustomerDocument::where('customer_id', $customerId)->where('kind', $kind)
+                    ->whereIn('source_id', $ids->keys())->latest('id')->get();
+                foreach ($saved as $doc) {
+                    $docs[$ids[$doc->source_id]][] = [
+                        'kind' => $kind, 'reference' => $doc->reference, 'url' => $doc->link(),
+                    ];
+                }
+            }
+        }
+
+        return ['bookings' => $bookings->map(function (Booking $booking) use ($docs) {
+            $unit = $this->unit($booking);
+            return $unit + [
+                'checkout_reference' => $booking->checkout_reference,
+                'address' => $booking->venue?->address,
+                'phone' => $booking->venue?->phone,
+                'map_url' => $booking->venue?->google_maps_url,
+                'customer_cancellation' => !empty($booking->creation_context['customer_cancellation']),
+                'cancellation_terms' => CustomerServiceTerms::booking($booking),
+                'documents' => $docs[$booking->id] ?? [],
+            ];
+        })];
     }
 
     public function receipt(int $customerId, int $bookingId, mixed $brandOwner): array

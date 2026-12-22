@@ -238,7 +238,7 @@ final class ServiceNotices
                 || $user->status!==User::ACTIVE || !self::valid($user->email) || !$audience->start($b)?->isFuture()
                 || (int)$audience->business($b)?->id !== (int)$row->business_id) return null;
             return self::mail($row,$user->email,['Awaiting confirmation',self::bookingSummary($b),
-                rtrim(config('app.frontend_url'),'/').'/my-bookings']);
+                rtrim(config('app.frontend_url'),'/').'/my-bookings?booking='.$b->id]);
         }
         if ($row->source==='booking_link') return self::bookingMessage($row);
         $order = $row->source==='member_link' ? MembershipCollection::find($row->source_id) : null;

@@ -526,12 +526,21 @@ class CustomerGameService
         $counts = GameJoinRequest::whereIn('game_id', $games->pluck('id'))
             ->get()->groupBy('game_id');
 
-        $idByUuid = $games->pluck('id', 'uuid');
+        $byUuid = $games->keyBy('uuid');
+        $brackets = $games->where('game_type', 'tournament')->pluck('id');
+        $matches = $brackets->isEmpty() ? collect() : TournamentMatch::whereIn('tournament_id', $brackets)
+            ->whereNotNull('booking_id')->get(['tournament_id', 'booking_id'])->groupBy('tournament_id');
+        $ids = $games->pluck('booking_id')->merge($matches->flatten()->pluck('booking_id'))->filter()->unique();
+        $owned = Booking::where('user_id', $user->id)->whereIn('id', $ids)->pluck('id');
 
-        $rows = $this->decorateGames($games)->map(function (array $g) use ($counts, $idByUuid) {
-            $mine = $counts->get($idByUuid->get($g['id']), collect());
+        $rows = $this->decorateGames($games)->map(function (array $g) use ($counts, $byUuid, $matches, $owned) {
+            $game = $byUuid[$g['id']];
+            $mine = $counts->get($game->id, collect());
+            $linked = $matches->get($game->id, collect())->pluck('booking_id')->push($game->booking_id);
 
             return $g + [
+                'booking_ids' => $owned->intersect($linked)->values()->all(),
+                'moderation_reason' => $game->moderation_reason,
                 'pendingCount'  => $mine->where('status', 'pending')->count(),
                 'acceptedCount' => $mine->where('status', 'accepted')->count(),
             ];
@@ -544,7 +553,7 @@ class CustomerGameService
     public function mineJoined(User $user)
     {
         $requests = GameJoinRequest::where('joiner_customer_id', $user->uuid)
-            ->orderByDesc('created_at')->get();
+            ->orderByDesc('created_at')->orderByDesc('id')->get();
 
         $games     = HostedGame::whereIn('id', $requests->pluck('game_id')->unique())->get();
         $decorated = $this->decorateGames($games)->keyBy('id');
@@ -2949,6 +2958,7 @@ class CustomerGameService
                 'cover'           => $variants->url($images[0] ?? ''),
                 'locationName'    => $venue?->name ?? '',
                 'locationAddress' => $venue?->address ?? '',
+                'timezone'        => $g->payment_policy['service_terms']['timezone'] ?? $venue?->timezone_override ?? config('app.timezone'),
                 'joinedCount'     => $going->count(),
                 'heldCount'       => $places->count() - $going->count(),
                 // Legacy rows point at customers that were never migrated, so the

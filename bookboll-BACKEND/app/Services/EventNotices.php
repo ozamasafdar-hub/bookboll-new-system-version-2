@@ -214,7 +214,7 @@ final class EventNotices
                     $booking=Booking::find($g->booking_id);
                     $body=$booking?->status==='cancelled'?'The venue booking was also cancelled.'
                         :($booking?'The venue booking is separate. Check its status in My bookings.':'Joining is closed.');
-                    $link=$booking?'/my-bookings':'/my-games';
+                    $link=$booking ? '/my-bookings?booking='.$booking->id : '/my-bookings?event='.$g->uuid;
                 } else {
                     $paid=in_array($r->payment_status,['paid','refunded','refund_pending'],true);
                     $body=$paid?'Online payments, including deposits, are refundable. Check My Wallet for updates.':'Your place was cancelled. No payment was taken.';

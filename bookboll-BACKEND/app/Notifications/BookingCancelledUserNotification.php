@@ -52,7 +52,7 @@ class BookingCancelledUserNotification extends Notification
         }
 
         $mail->line('If this was not intended, please contact support or try booking again.')
-            ->action('View Your Bookings', rtrim(config('app.frontend_url'), '/').'/my-bookings')
+            ->action('View Your Bookings', rtrim(config('app.frontend_url'), '/').'/my-bookings?booking='.$this->booking->id)
             ->line('We hope to serve you again soon.');
 
         return $mail;

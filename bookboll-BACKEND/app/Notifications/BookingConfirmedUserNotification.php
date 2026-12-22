@@ -63,7 +63,7 @@ class BookingConfirmedUserNotification extends Notification
         }
 
         if ($line = \App\Support\CustomerServiceTerms::booking($this->booking)) $mail->line($line);
-        $mail->action('View Booking', rtrim(config('app.frontend_url'), '/').'/my-bookings');
+        $mail->action('View Booking', rtrim(config('app.frontend_url'), '/').'/my-bookings?booking='.$this->booking->id);
 
         if ($invoice = $this->invoice()) {
             $url = $invoice->document?->link() ?? $invoice->full_path;
