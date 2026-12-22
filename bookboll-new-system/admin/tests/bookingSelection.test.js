@@ -144,6 +144,30 @@ async function drawer(t, listing, occupancy = () => ({}), create = () => ({succe
   return { s, writes }
 }
 
+test('new bookings offer only a walk-in or a selected customer and never request a claim link', async t => {
+  for (const walkIn of [false, true]) {
+    const { s, writes } = await drawer(t, court)
+    s.nextStep()
+    assert.equal(s.step.value, 2)
+    assert.deepEqual(s.customerModes.map(m => m.id), ['skip', 'existing'])
+    assert.equal(s.customerMode.value, 'skip')
+    assert.equal(s.validateStep(), true)
+    s.chooseCustomerMode('existing')
+    assert.equal(s.validateStep(), false)
+    s.selectCustomer({ id: '9', full_name: 'Test customer' })
+    if (walkIn) s.chooseCustomerMode('skip')
+    s.nextStep()
+    assert.equal(s.step.value, 3)
+    s.paymentChoice.value = 'arrival'
+    s.paymentMethod.value = 'cash'
+    await s.save()
+    assert.equal(writes.length, 1)
+    assert.equal(writes[0].customer_id, walkIn ? null : '9')
+    assert.equal('walk_in_channel' in writes[0], false)
+    assert.equal('walk_in_contact' in writes[0], false)
+  }
+})
+
 test('calendar preset selects one slot, stepper caps quantity and payment rows align with create rows', async t => {
   const {s,writes} = await drawer(t, { ...court, listing_type:'per_person' }, () => ({existing_bookings:[time,time]}))
   assert.equal(s.bookingCount.value, 1)

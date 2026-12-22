@@ -306,6 +306,10 @@ const picks = ref([]), batchId = ref(crypto.randomUUID()), recurringEnabled = re
 const repeatDays = ref([]), repeatWeeks = ref(4), recurringLoading = ref(false), repeatNotice = ref('')
 const todayIso = computed(() => { props.open; return localCalendarDate() })
 const DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']
+const customerModes = [
+  { id: 'skip', title: 'Skip for now', hint: 'Save as a walk-in booking' },
+  { id: 'existing', title: 'Choose a customer', hint: 'Find or add a customer' },
+]
 const customerMode = ref('skip')
 const defaultPhoneIso = computed(() => {
   const venue = locations.value.find(l=>l.id===venueId.value)
@@ -388,8 +392,13 @@ const linkRows = computed(() => bookingRows.value.map((p,index) => ({
 })))
 
 function chooseCustomerMode(mode) {
-  customerMode.value=mode; customerId.value=''; walkIn.value=mode==='invite'; showAddCustomer.value=false
-  fieldErrors.value.customer=''; walkInError.value=''
+  if (mode === customerMode.value) return
+  customerMode.value = mode
+  customerId.value = ''
+  showAddCustomer.value = false
+  showCustomerDropdown.value = false
+  fieldErrors.value.customer = ''
+  saveError.value = ''
 }
 async function fail(field,message,target=step.value) {
   step.value=target; fieldErrors.value={ [field]:message }; saveError.value=message
@@ -416,15 +425,8 @@ function validateStep() {
         (p.remaining ? `Choose up to ${p.remaining} or remove this time.` : 'Remove this time.'), 1), false
     }
   }
-  if(step.value===2) {
-    if(customerMode.value==='existing' && !customerId.value) return fail('customer','Select a customer, or choose Skip for now.',2),false
-    if(customerMode.value==='invite') {
-      const value=walkInContact.value.trim().replace(/[\s().-]/g,'')
-      if(walkInChannel.value==='phone' ? !/^\+[1-9]\d{7,14}$/.test(value) : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(walkInContact.value.trim())) {
-        walkInError.value=walkInChannel.value==='phone'?'Enter a valid phone number.':'Enter a valid email address.'
-        return fail('customer',walkInError.value,2),false
-      }
-    }
+  if (step.value === 2 && customerMode.value === 'existing' && !customerId.value) {
+    return fail('customer', 'Select a customer, or choose Skip for now.', 2), false
   }
   if(step.value===3) {
     if(paymentChoice.value==='link' && !linkPlan.value?.valid) { linkSetup.value?.validate(); return false }
@@ -490,7 +492,6 @@ async function save() {
   try {
     const res=await createDashboardBooking({batch_id:batchId.value,
       listing_id:listingId.value,location_id:venueId.value,customer_id:customerMode.value==='existing' ? customerId.value : null,
-      ...(customerMode.value==='invite' ? {walk_in_channel:walkInChannel.value,walk_in_contact:walkInContact.value.trim()} : {}),
       players:players.value,payment_method:paymentMethod.value,
       ...(paymentChoice.value==='link'?{payment_link_plan:linkPlan.value}:{}),
       notes:notes.value.trim(),promocode_id:promoApplied.value?.id || null,
@@ -528,7 +529,6 @@ async function requestClose() {
 function resetForm() {
   savedBookings.value=[];savedLinks.value=[];linkPlan.value=null
   step.value=0; fieldErrors.value={}; picks.value=[]; batchId.value=crypto.randomUUID(); customerMode.value='skip'; repeatDays.value=[]; repeatWeeks.value=4; repeatNotice.value=''
-  walkIn.value=false; walkInChannel.value='phone'; walkInContact.value=''; walkInError.value=''
   scheduleChoice.value=false
   clearDirty()
   venueId.value = ''; listingId.value = ''; customerId.value = ''
@@ -543,8 +543,6 @@ function resetForm() {
 }
 
 // ── Customer search ───────────────────────────────────────────────────────────
-const walkIn = ref(false), walkInChannel = ref('phone'), walkInContact = ref(''), walkInError = ref('')
-function chooseWalkIn() { walkIn.value=true; customerId.value=''; showAddCustomer.value=false; showCustomerDropdown.value=false }
 const customerSearch       = ref('')
 const showCustomerDropdown = ref(false)
 
@@ -566,8 +564,7 @@ async function searchCustomers() {
   })
   if (seq !== customerSeq) return            // a newer keystroke already answered
   const page = res.success ? (res.data?.customers || {}) : {}
-  // The shared walk-in placeholder account is never a pickable person —
-  // "Walk-in customer" is its own choice below (codex: walk-in flow).
+  // Skip for now books a walk-in. Never offer the placeholder in customer search.
   customers.value = (page.data || [])
     .filter(c => c.email !== 'walkin@bookboll.local')
     .map(c => ({
@@ -595,7 +592,6 @@ const selectedCustomer = computed(() => customerId.value ? selectedCustomerObj.v
 watch(customerId, v => { if (!v) selectedCustomerObj.value = null })
 
 function selectCustomer(c) {
-  walkIn.value = false
   selectedCustomerObj.value = c
   customerId.value = c.id
   customerSearch.value = ''
@@ -703,28 +699,24 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
           </section>
           <section v-if="step===2" data-field="customer" :class="{invalid:fieldErrors.customer}">
             <h2 class="nbm-step-title">Who is it for? <small>Optional</small></h2>
-            <div class="nbm-customer-modes"><button v-for="m in [{id:'skip',title:'Skip for now',hint:'Save as a walk-in booking'},{id:'existing',title:'Choose a customer',hint:'Find or add a customer'},{id:'invite',title:'Send a claim link',hint:'By WhatsApp or email'}]" :key="m.id" :aria-pressed="customerMode===m.id" @click="chooseCustomerMode(m.id)"><Check v-if="customerMode===m.id" :size="18"/><User v-else :size="18"/><span><strong>{{m.title}}</strong><small>{{m.hint}}</small></span></button></div>
-            <div v-if="customerMode!=='skip'" class="nbm-field">
-              <button v-if="customerMode==='existing'" class="nbm-add-link nbm-new-customer" @click="showAddCustomer=!showAddCustomer"><Plus :size="14"/>{{showAddCustomer?'Back to search':'Add new customer'}}</button>
-                          <div v-if="showAddCustomer" class="nbm-add-customer">
-              <input v-model="newCustomerName" placeholder="Full name *" class="nbm-input" />
-              <div class="nbm-grid-2">
-                <BusinessPhoneInput v-model="newCustomerPhone" input-id="new-customer-phone" :default-iso="defaultPhoneIso" />
-                <input v-model="newCustomerEmail" placeholder="Email" class="nbm-input" type="email" />
-              </div>
-              <button class="nbm-btn-save-customer" :disabled="!newCustomerName.trim() || savingCustomer" @click="createCustomer">
-                <Check :size="13" />{{ savingCustomer ? 'Saving...' : 'Save Customer' }}
+            <div class="nbm-customer-modes">
+              <button v-for="m in customerModes" :key="m.id" type="button" :aria-pressed="customerMode === m.id" @click="chooseCustomerMode(m.id)">
+                <Check v-if="customerMode === m.id" :size="18"/><User v-else :size="18"/>
+                <span><strong>{{ m.title }}</strong><small>{{ m.hint }}</small></span>
               </button>
             </div>
-
-            <div v-else-if="walkIn" class="nbm-walkin">
-              <div class="nbm-walkin-head"><User :size="18"/><strong>Walk-in customer</strong><button type="button" class="nbm-add-link" @click="chooseCustomerMode('existing'); showCustomerDropdown=true">Change</button></div>
-              <div class="nbm-contact-method" role="group" aria-label="Send claim link by"><button v-for="method in ['phone','email']" :key="method" type="button" :aria-pressed="walkInChannel===method" @click="walkInChannel=method; walkInContact=''; walkInError=''">{{ method==='phone' ? 'WhatsApp' : 'Email' }}</button></div>
-              <label class="nbm-label" for="walk-in-contact">{{walkInChannel==='phone' ? 'Customer phone number' : 'Customer email'}}</label>
-              <BusinessPhoneInput v-if="walkInChannel==='phone'" v-model="walkInContact" input-id="walk-in-contact" :default-iso="defaultPhoneIso" :invalid="!!walkInError" /><input v-else id="walk-in-contact" v-model="walkInContact" class="nbm-input" type="email" placeholder="customer@example.com" :aria-invalid="!!walkInError" />
-              <p v-if="walkInError" class="nbm-walkin-error" role="alert">{{walkInError}}</p>
-              <p id="walk-in-help">We’ll send a private claim link. Until claimed, this stays under Walk-in customer.</p>
-            </div>
+            <div v-if="customerMode === 'existing'" class="nbm-field">
+              <button class="nbm-add-link nbm-new-customer" @click="showAddCustomer=!showAddCustomer"><Plus :size="14"/>{{showAddCustomer?'Back to search':'Add new customer'}}</button>
+              <div v-if="showAddCustomer" class="nbm-add-customer">
+                <input v-model="newCustomerName" placeholder="Full name *" class="nbm-input" />
+                <div class="nbm-grid-2">
+                  <BusinessPhoneInput v-model="newCustomerPhone" input-id="new-customer-phone" :default-iso="defaultPhoneIso" />
+                  <input v-model="newCustomerEmail" placeholder="Email" class="nbm-input" type="email" />
+                </div>
+                <button class="nbm-btn-save-customer" :disabled="!newCustomerName.trim() || savingCustomer" @click="createCustomer">
+                  <Check :size="13" />{{ savingCustomer ? 'Saving...' : 'Save Customer' }}
+                </button>
+              </div>
             <div v-else class="nbm-customer-picker">
 
               <div v-if="selectedCustomer" class="nbm-customer-selected" @click="customerId = ''; showCustomerDropdown = true">
@@ -901,7 +893,6 @@ function fmt(n) { return Number(n).toLocaleString(undefined, { minimumFractionDi
 .nbm-payment-choice{flex-wrap:wrap}.nbm-payment-choice button:last-child:nth-child(3){flex-basis:100%}
 .nbm-payment-choice{display:flex;gap:10px;margin:8px 0 14px}.nbm-payment-choice button{flex:1;border:1px solid #d6e1e9;border-radius:10px;padding:13px;background:#f7f9fc;color:#294052;font-weight:600;cursor:pointer}.nbm-payment-choice button.active{color:#1455d9;border-color:#2463eb;background:#edf4ff}
 
-.nbm-walkin{padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}.nbm-walkin-head{display:flex;gap:8px;align-items:center;margin-bottom:14px}.nbm-walkin-head .nbm-add-link{margin-inline-start:auto}.nbm-contact-method{display:flex;gap:4px;background:var(--bg);padding:4px;border-radius:8px;margin-bottom:14px}.nbm-contact-method button{flex:1;border:0;padding:8px;border-radius:6px;background:transparent;color:var(--text);font:inherit;cursor:pointer}.nbm-contact-method button[aria-pressed=true]{background:var(--primary);color:white}.nbm-walkin p{font-size:12px;color:var(--text-muted);line-height:1.5;margin:10px 0 0}.nbm-walkin .nbm-walkin-error{color:#dc2626}.nbm-panel .nbm-walkin input[aria-invalid=true]{border-color:#dc2626}.nbm-walkin-choice{display:flex;width:100%;align-items:center;gap:8px;border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:8px;background:var(--surface);font:inherit;color:var(--text);cursor:pointer}.nbm-walkin-choice span{margin-inline-start:auto;color:var(--text-muted);font-size:12px}
 
 /* ── Backdrop & Panel ─────────────────────────────────────────────────────── */
 .nbm-backdrop {

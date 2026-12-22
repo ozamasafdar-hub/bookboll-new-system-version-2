@@ -133,6 +133,52 @@ function sharedLinkToken($test, array $ids): string {
     return substr($url,strpos($url,'#token=')+7);
 }
 
+it('presents the same payment share details on combined links and individual collection drawers', function (?int $minutes) {
+    $this->venue->update(['timezone_override'=>'Asia/Qatar']);
+    $a = shareableArrival($this);
+    $b = shareableArrival($this, null, '21:00');
+    $links = app(\App\Services\BookingPaymentLinks::class);
+    $link = $links->issue($this->owner, [$b->id, $a->id], 80, cancelAfter: $minutes);
+    $shared = $links->staffSummary($link);
+    $drawer = $this->actingAs($this->owner)->getJson("/api/admin/bookings/{$b->id}/crm")
+        ->assertOk()->json('data.online_collection');
+
+    foreach ([$shared, $drawer] as $summary) {
+        expect($summary['booking_references'])->toBe([$a->booking_id, $b->booking_id])
+            ->and($summary['venue_timezone'])->toBe('Asia/Qatar')
+            ->and($summary['status'])->toBe('offered')
+            ->and($summary['currency'])->toBe('QAR')
+            ->and($summary['requires_account'])->toBeFalse()
+            ->and($summary['expires_at'])->toBe($link->expires_at->toIso8601String())
+            ->and($summary['cancel_after_minutes'])->toBe($minutes)
+            ->and($summary['cancel_unpaid_at'])->toBe($link->cancel_unpaid_at?->toIso8601String());
+    }
+    expect($drawer['link'])->toBe($shared['link'])
+        ->and($drawer['total_amount'])->toEqual(40)
+        ->and($drawer['checkout_total_amount'])->toEqual(80)
+        ->and($shared['total_amount'])->toEqual(80);
+})->with([[null], [30]]);
+
+it('uses the shorter checkout expiry for payment share without inventing a cancellation deadline', function () {
+    $walkin = User::factory()->create(['email'=>'walkin@bookboll.local']);
+    $walkin->assignRole('customer');
+    $a = shareableArrival($this, $walkin);
+    $links = app(\App\Services\BookingPaymentLinks::class);
+    $link = $links->issue($this->owner, [$a->id]);
+    $token = \Illuminate\Support\Facades\Crypt::decryptString($link->token_encrypted);
+    $this->actingAs($this->customer, 'sanctum')->postJson('/api/customer/booking-payment-links/checkout', ['token'=>$token])->assertOk();
+    $row = \App\Models\BookingOnlineCollection::where('booking_id', $a->id)->sole();
+    expect($row->expires_at->lt($link->expires_at))->toBeTrue();
+    foreach ([$links->staffSummary($link->fresh()), app(\App\Services\BookingOnlineCollections::class)->present($row)] as $summary) {
+        expect($summary['status'])->toBe('open')
+            ->and($summary['requires_account'])->toBeTrue()
+            ->and($summary['booking_references'])->toBe([$a->booking_id])
+            ->and($summary['expires_at'])->toBe($row->expires_at->toIso8601String())
+            ->and($summary['cancel_unpaid_at'])->toBeNull()
+            ->and($summary['cancel_after_minutes'])->toBeNull();
+    }
+});
+
 it('expires opted-in unpaid bookings once at the deadline and keeps never bookings',function(int $minutes){
     $a=shareableArrival($this);$b=shareableArrival($this,null,'21:00');
     $service=app(\App\Services\BookingPaymentLinks::class);

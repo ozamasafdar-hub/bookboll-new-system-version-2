@@ -9,6 +9,7 @@ import ReceiptDocumentActions from './ReceiptDocumentActions.vue'
 import { fetchBookingCrm, fetchBookingOccupancy, fetchBookingLookups, updateDashboardBooking, cancelDashboardBooking, registerCustomer, collectDashboardPayment, generateDashboardPaymentLink, closeOnlineCollection, firstError } from '../lib/bookings.js'
 import { ArrowLeft, ChevronLeft, Search, LockKeyhole, Moon, Sun, Sunrise, Sunset, UserPlus, Users, TicketCheck, CalendarClock, CircleCheck, CircleX, History, Printer, X, MapPin, Calendar, Clock, Star, CreditCard, Send, Tag, Check, CircleAlert as AlertCircle, Loader, Pencil, StickyNote, ChevronRight, ChevronDown, Plus, User, Banknote } from 'lucide-vue-next'
 import TransactionCustomer from './TransactionCustomer.vue'
+import BookingPaymentActions from './BookingPaymentActions.vue'
 import { slotAvailability, fmt12 } from '../lib/slots.js'
 import { bookingRefLabel } from '../lib/bookingRef.js'
 import { bookingInstallmentStatus, bookingInstallmentLabel } from '../lib/bookingActivity.js'
@@ -520,7 +521,6 @@ const collectionRate = computed(() => Number(onlineCollection.value?.status === 
 const collectionRemaining = computed(() => Math.max(0, Number(collectFor.value ? collectAmountFor(collectFor.value) : 0) - Number(collectionAmount.value || 0)))
 const collectionIncrease = computed(() => Math.max(0, Number(collectionAmount.value || 0) - Number(collectFor.value ? collectAmountFor(collectFor.value) : 0)))
 const payQrImg = ref('')
-const linkCopied = ref(false)
 let payQrTimer = null
 const payLinkOverride = ref('')
 
@@ -822,7 +822,7 @@ async function openCollect(pmt) {
     if (request === bookingRequest) collectChecking.value=false
   }
   promoApplied.value=null;promoCode.value='';promoError.value='';promoOpen.value=false
-  collectFor.value = pmt; markMethod.value = ''; collectMode.value = ''; collectionError.value = ''; linkCopied.value = false
+  collectFor.value = pmt; markMethod.value = ''; collectMode.value = ''; collectionError.value = ''
   payQrImg.value = ''; payLinkOverride.value = ''; collectionAmount.value = Number(pmt.amount)
   if (['offered','open','creating'].includes(onlineCollection.value?.status)) {
     collectMode.value = 'online'; collectionAmount.value = onlineCollection.value.total_amount
@@ -875,13 +875,6 @@ function startPayPoll() {
   }, 4000)
 }
 function closeCollect() { collectFor.value = null; clearInterval(payQrTimer) }
-async function copyPayLink() {
-  try {
-    await navigator.clipboard.writeText(payLink.value)
-    linkCopied.value = true
-    setTimeout(() => { linkCopied.value = false }, 2000)
-  } catch { /* clipboard unavailable — the link is selectable in the field */ }
-}
 
 /** The amount a pending row's Collect button will actually take — the desk promo
  *  (if one is entered) comes off the FIRST pending installment, capped at it. */
@@ -1543,10 +1536,9 @@ function paymentStatusLabel(status) {
             <template v-if="collectMode==='online'">
               <button v-if="!payLink" type="button" class="bdm-collect-confirm" :disabled="collectionBusy || !(Number(collectionAmount)>0)" @click="createCollection">{{collectionBusy ? 'Creating…' : 'Create payment link & QR'}}</button>
               <template v-else>
-                <div class="bdm-collect-link"><label for="collection-link">Customer payment link</label><input id="collection-link" readonly :value="payLink" aria-label="Payment link" @focus="$event.target.select()" /></div>
-                <p v-if="onlineCollection?.booking_count>1" class="collection-total">Combined link · {{onlineCollection.booking_count}} bookings · {{collectFor.currency}} {{Number(onlineCollection.checkout_total_amount).toFixed(2)}} total</p>
-                <div class="bdm-collect-link-btns"><a class="bdm-collect-open" :href="payLink" target="_blank" rel="noopener">Open payment</a><button type="button" class="bdm-collect-copy" @click="copyPayLink">{{linkCopied ? 'Copied!' : 'Copy link'}}</button></div>
-                <div v-if="payQrImg" class="bdm-collect-qrwrap"><img :src="payQrImg" class="bdm-collect-qr" alt="Scan to pay online"/><p class="bdm-collect-qr-hint">Waiting for payment. This screen updates automatically.</p></div>
+                <BookingPaymentActions v-if="onlineCollection" :payment="onlineCollection" collect>
+                  <div v-if="payQrImg" class="bdm-collect-qrwrap"><img :src="payQrImg" class="bdm-collect-qr" alt="Scan to pay online"/><p class="bdm-collect-qr-hint">Waiting for payment. This screen updates automatically.</p></div>
+                </BookingPaymentActions>
                 <button type="button" class="collection-close" :disabled="collectionBusy" @click="discardCollection">{{onlineCollection?.booking_count>1 ? `Close combined link (${onlineCollection.booking_count} bookings)` : 'Close link to change amount'}}</button>
               </template>
             </template>
@@ -1803,21 +1795,6 @@ function paymentStatusLabel(status) {
 .bdm-collect-confirm:disabled { opacity: .5; cursor: not-allowed; }
 .bdm-collect-or { display: flex; align-items: center; gap: 10px; margin: 16px 0 12px; color: var(--text-light, #94a3b8); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
 .bdm-collect-or::before, .bdm-collect-or::after { content: ''; flex: 1; height: 1px; background: var(--border, #e2e8f0); }
-.bdm-collect-link-l { font-size: 12.5px; font-weight: 700; color: var(--text-secondary, #475569); margin-bottom: 5px; }
-.bdm-collect-link input {
-  width: 100%; padding: 9px 12px; border: 1px solid var(--border, #e2e8f0); border-radius: 10px;
-  font-size: 12.5px; color: var(--text-secondary, #334155); background: var(--surface-hover, #f8fafc);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.bdm-collect-link-btns { display: flex; gap: 8px; margin-top: 8px; }
-.bdm-collect-open, .bdm-collect-copy {
-  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  padding: 9px; border-radius: 10px; font-size: 13px; font-weight: 800; cursor: pointer; text-decoration: none;
-}
-.bdm-collect-open { background: var(--primary, #0f766e); color: #fff; border: 1.5px solid var(--primary, #0f766e); }
-.bdm-collect-open:hover { opacity: .92; }
-.bdm-collect-copy { background: var(--surface, #ffffff); color: var(--primary-ink, #0f766e); border: 1.5px solid var(--primary, #0f766e); }
-.bdm-collect-copy:hover { background: var(--primary-soft, #f0fdfa); }
 .bdm-collect-qrwrap { margin-top: 14px; padding: 14px; border: 1.5px dashed var(--primary, #0f766e); border-radius: 14px; text-align: center; background: var(--surface, #ffffff); }
 .bdm-collect-qr { width: 200px; height: 200px; max-width: 65vw; border-radius: 10px; }
 .bdm-collect-qr-hint { font-size: 12px; color: var(--text-muted, #64748b); line-height: 1.5; margin-top: 6px; }
@@ -2057,7 +2034,7 @@ function paymentStatusLabel(status) {
  .bdm-cancel-confirm>div{flex-wrap:wrap}
 }
 /* Phone-first collection: fixed header, one scroll region and no horizontal overflow. */
-.bdm-collect-backdrop{padding:20px;box-sizing:border-box}.bdm-collect{display:flex;flex-direction:column;width:min(100%,480px);max-height:calc(100dvh - 40px);overflow:hidden;box-sizing:border-box}.bdm-collect *{box-sizing:border-box}.bdm-collect-head{flex:none}.bdm-collect-body{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:20px}.bdm-collect input{min-width:0;max-width:100%}.bdm-collect-x{min-height:44px;min-width:44px}.bdm-collect-amt{padding:18px}.bdm-collect-methods{grid-template-columns:repeat(2,minmax(0,1fr));display:grid;gap:8px}.bdm-collect-method{display:flex;align-items:center;justify-content:center;gap:7px;min-height:48px}.collection-choices{grid-template-columns:repeat(2,minmax(0,1fr))}.collection-choices button{min-width:0;padding:14px 12px}.collection-fee-tag{display:inline-block!important;width:fit-content;padding:4px 7px;border-radius:6px;font-size:11px!important;line-height:1.45!important;font-weight:600}.collection-fee-tag.free{color:#087443;background:#dcf7e7}.collection-fee-tag.online{color:#855007;background:#fff0cc}.collection-label{display:block;font-size:13px;font-weight:600;margin:18px 0 8px}.collection-preview b{white-space:nowrap}.bdm-collect-link{margin-top:20px;padding:14px;background:#f3f7fc;border:1px solid #dbe5ef;border-radius:12px;min-width:0}.bdm-collect-link label{display:block;font-size:12px;font-weight:700;color:#40546b;margin-bottom:8px}.bdm-collect-link input{display:block;width:100%;font-size:14px;white-space:nowrap;text-overflow:ellipsis;padding:12px;border:1px solid #c7d8eb;border-radius:8px}.bdm-collect-link-btns>*{min-height:44px;min-width:0;flex:1;display:flex;align-items:center;justify-content:center}.bdm-collect-confirm{min-height:48px;margin-top:16px;white-space:normal}.collection-close{min-height:44px;line-height:1.5}.bdm-collect :focus-visible{outline:2px solid #2463eb;outline-offset:2px}.bdm-walkin-card{border:1px solid var(--border,#dbe4ec);border-radius:14px;padding:18px;background:var(--surface,#fff)}.bdm-walkin-title{display:flex;gap:12px;align-items:center}.bdm-walkin-title>svg{color:#2463eb;flex:none}.bdm-walkin-title strong,.bdm-walkin-title span{display:block}.bdm-walkin-title span{font-size:13px;color:var(--text-secondary);margin-top:5px;overflow-wrap:anywhere}.bdm-invite-tag{display:inline-block;background:#edf4ff;color:#325d96;font-size:12px;border-radius:6px;padding:6px 9px;margin:16px 0}.bdm-invite-tag.failed{background:#fff0ee;color:#b42318}.bdm-invite-actions{display:flex;gap:8px;flex-wrap:wrap}.bdm-invite-actions>*{min-height:44px;padding:10px 14px;border:1px solid #c8d9eb;border-radius:8px;color:#1554be;background:#f2f7ff;cursor:pointer;font-size:13px;text-decoration:none}
+.bdm-collect-backdrop{padding:20px;box-sizing:border-box}.bdm-collect{display:flex;flex-direction:column;width:min(100%,480px);max-height:calc(100dvh - 40px);overflow:hidden;box-sizing:border-box}.bdm-collect *{box-sizing:border-box}.bdm-collect-head{flex:none}.bdm-collect-body{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:20px}.bdm-collect input{min-width:0;max-width:100%}.bdm-collect-x{min-height:44px;min-width:44px}.bdm-collect-amt{padding:18px}.bdm-collect-methods{grid-template-columns:repeat(2,minmax(0,1fr));display:grid;gap:8px}.bdm-collect-method{display:flex;align-items:center;justify-content:center;gap:7px;min-height:48px}.collection-choices{grid-template-columns:repeat(2,minmax(0,1fr))}.collection-choices button{min-width:0;padding:14px 12px}.collection-fee-tag{display:inline-block!important;width:fit-content;padding:4px 7px;border-radius:6px;font-size:11px!important;line-height:1.45!important;font-weight:600}.collection-fee-tag.free{color:#087443;background:#dcf7e7}.collection-fee-tag.online{color:#855007;background:#fff0cc}.collection-label{display:block;font-size:13px;font-weight:600;margin:18px 0 8px}.collection-preview b{white-space:nowrap}.bdm-collect-confirm{min-height:48px;margin-top:16px;white-space:normal}.collection-close{min-height:44px;line-height:1.5}.bdm-collect :focus-visible{outline:2px solid #2463eb;outline-offset:2px}.bdm-walkin-card{border:1px solid var(--border,#dbe4ec);border-radius:14px;padding:18px;background:var(--surface,#fff)}.bdm-walkin-title{display:flex;gap:12px;align-items:center}.bdm-walkin-title>svg{color:#2463eb;flex:none}.bdm-walkin-title strong,.bdm-walkin-title span{display:block}.bdm-walkin-title span{font-size:13px;color:var(--text-secondary);margin-top:5px;overflow-wrap:anywhere}.bdm-invite-tag{display:inline-block;background:#edf4ff;color:#325d96;font-size:12px;border-radius:6px;padding:6px 9px;margin:16px 0}.bdm-invite-tag.failed{background:#fff0ee;color:#b42318}.bdm-invite-actions{display:flex;gap:8px;flex-wrap:wrap}.bdm-invite-actions>*{min-height:44px;padding:10px 14px;border:1px solid #c8d9eb;border-radius:8px;color:#1554be;background:#f2f7ff;cursor:pointer;font-size:13px;text-decoration:none}
 @media(max-width:600px){.bdm-collect-backdrop{padding:10px;align-items:center}.bdm-collect{max-height:calc(100dvh - 20px);border-radius:16px;width:100%}.bdm-collect-body{padding:16px;padding-bottom:max(20px,env(safe-area-inset-bottom))}.bdm-collect-head{padding:10px 16px}.bdm-collect input,.bdm-collect select{font-size:16px}.bdm-collect-amt-v{font-size:26px}.bdm-collect-qr{width:180px;height:auto;max-width:100%;aspect-ratio:1}.bdm-promo-input-row{min-width:0}.bdm-promo-input{min-width:0}.bdm-panel{height:100dvh}.bdm-body{min-height:0;overscroll-behavior:contain}}
 @media(max-width:360px){.collection-choices{grid-template-columns:1fr}.collection-choices button{display:flex;align-items:center;justify-content:space-between;gap:8px}.collection-choices small{max-width:135px;margin:0}.bdm-collect-body{padding:12px}}
 .bdm-reservation { padding:0; overflow:hidden }

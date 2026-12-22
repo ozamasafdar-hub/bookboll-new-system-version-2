@@ -1,7 +1,7 @@
 <?php
 namespace App\Services;
 
-use App\Models\{Booking, BookingOnlineCollection, Payment, StripeSession};
+use App\Models\{Booking, BookingOnlineCollection, BookingPaymentLink, Payment, StripeSession};
 use App\Support\{AccessScope, BookingPaymentSync, Capabilities, CommissionPolicy, Money, StripeMinimumCharge};
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -86,11 +86,17 @@ class BookingOnlineCollections
             $p=Payment::find($c->source_payment_id);
             if(!$p || !in_array($p->status,['pending','unpaid']) || Money::toMinor($p->amount,$c->currency)!==$c->outstanding_minor || $c->expires_at->isPast()) $status='outdated';
         }
-        return ['id'=>$c->id,'booking_count'=>$c->booking_payment_link_id ? BookingOnlineCollection::where('booking_payment_link_id',$c->booking_payment_link_id)->count() : 1,'link'=>$c->booking_payment_link_id ? app(BookingPaymentLinks::class)->url(\App\Models\BookingPaymentLink::findOrFail($c->booking_payment_link_id)) : $c->checkout_url,'payment_link_id'=>$c->session_id,'status'=>$c->status,
+        $links = app(BookingPaymentLinks::class);
+        $link = $c->booking_payment_link_id ? BookingPaymentLink::findOrFail($c->booking_payment_link_id) : null;
+        $rows = $link && count($link->collection_ids) > 1
+            ? BookingOnlineCollection::whereIn('id', $link->collection_ids)->orderBy('booking_id')->get()
+            : collect([$c]);
+        return ['id'=>$c->id,'booking_count'=>$rows->count(),'link'=>$link ? $links->url($link) : $c->checkout_url,'payment_link_id'=>$c->session_id,
             'status'=>$status,'payment_id'=>$c->payment_id,'currency'=>$c->currency,'total_amount'=>Money::toMajor($c->amount_minor,$c->currency),
-            'checkout_total_amount'=>Money::toMajor($c->booking_payment_link_id ? BookingOnlineCollection::where('booking_payment_link_id',$c->booking_payment_link_id)->sum('amount_minor') : $c->amount_minor,$c->currency),
+            'checkout_total_amount'=>Money::toMajor($rows->sum('amount_minor'),$c->currency),
             'fee_rate'=>$c->fee_rate,'fee_amount'=>Money::toMajor($c->fee_minor,$c->currency),'online_payment_available'=>true,
-            'remaining_amount'=>Money::toMajor(max(0,$c->outstanding_minor-$c->amount_minor-($c->context['reward_minor']??0)),$c->currency)];
+            'remaining_amount'=>Money::toMajor(max(0,$c->outstanding_minor-$c->amount_minor-($c->context['reward_minor']??0)),$c->currency)]
+            + $links->shareDetails($link, $rows);
     }
 
     public function close($actor, int $bookingId): void

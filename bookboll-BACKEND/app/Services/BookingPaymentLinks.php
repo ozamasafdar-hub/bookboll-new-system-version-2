@@ -4,6 +4,7 @@ namespace App\Services;
 use App\Models\{Booking, BookingClaim, BookingOnlineCollection, BookingPaymentLink, Invoice, Payment, StripeSession, User};
 use App\Support\{AccessScope, Capabilities, Money, WhatsappRecipientNumber};
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\{Auth, Crypt, DB};
 
 /** A manually shared invitation. Creating it never changes a receipt or reserves money. */
@@ -104,11 +105,41 @@ class BookingPaymentLinks
     }
 
     public function staffSummary(BookingPaymentLink $link): array {
-        $rows=BookingOnlineCollection::whereIn('id',$link->collection_ids)->get();
+        $rows=BookingOnlineCollection::whereIn('id',$link->collection_ids)->orderBy('booking_id')->get();
         $currency=$rows->first()->currency;
-        return ['id'=>$link->id,'link'=>$this->url($link),'currency'=>$currency,'total_amount'=>Money::toMajor($rows->sum('amount_minor'),$currency),
+        return $this->shareDetails($link, $rows) + [
+            'id'=>$link->id,'link'=>$this->url($link),'currency'=>$currency,'total_amount'=>Money::toMajor($rows->sum('amount_minor'),$currency),
             'booking_ids'=>$rows->pluck('booking_id')->all(),'fee_rates'=>$rows->pluck('fee_rate')->unique()->values()->all(),
-            'requires_account'=>$link->requires_account,'cancel_unpaid_at'=>$link->cancel_unpaid_at?->toIso8601String(),'expires_at'=>$link->expires_at->toIso8601String()];
+        ];
+    }
+
+    /** The booking form and the collection drawer share the same customer-facing deadline. */
+    public function shareDetails(?BookingPaymentLink $link, Collection $rows): array
+    {
+        // Starting checkout can shorten the usable lifetime of a link. Only the
+        // separately configured cancellation deadline can release unpaid slots.
+        $expires = $link?->expires_at;
+        foreach ($rows as $row) {
+            if ($link && $row->status === 'offered') continue;
+            if ($row->expires_at && (!$expires || $row->expires_at->lt($expires))) {
+                $expires = $row->expires_at;
+            }
+        }
+
+        // Use the timezone agreed at booking. Mixed or legacy snapshots have no
+        // single reliable venue clock, so the client can fall back to UTC.
+        $zones = $rows->pluck('context.financial_context.service_terms.timezone')->unique();
+        $zone = $zones->count() === 1 ? $zones->first() : null;
+        return [
+            'status' => $link?->status ?? $rows->first()->status,
+            'requires_account' => (bool) $link?->requires_account,
+            'booking_references' => $rows->pluck('context.reference')
+                ->filter(fn ($ref) => is_string($ref) && trim($ref) !== '')->values()->all(),
+            'venue_timezone' => $zone && in_array($zone, \DateTimeZone::listIdentifiers(), true) ? $zone : null,
+            'expires_at' => $expires?->toIso8601String(),
+            'cancel_unpaid_at' => $link?->cancel_unpaid_at?->toIso8601String(),
+            'cancel_after_minutes' => $link?->cancel_after_minutes,
+        ];
     }
 
     private function find(string $token): BookingPaymentLink {
