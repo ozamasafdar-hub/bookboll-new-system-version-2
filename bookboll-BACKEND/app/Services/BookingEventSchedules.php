@@ -65,13 +65,22 @@ final class BookingEventSchedules
 
     private function guard(): void
     {
-        abort_unless(config('booking_events.review') === true && config('preview.workspace') === true
-            && config('preview.enabled') === true, 404);
+        abort_unless(config('booking_events.review') === true, 404);
+        self::guardPreviewWorkspace();
+        self::guardOwner();
+    }
+
+    public static function guardPreviewWorkspace(): void
+    {
+        abort_unless(config('preview.workspace') === true && config('preview.enabled') === true, 404);
         $database = DB::connection()->getDatabaseName();
         $isolated = app()->runningUnitTests() && app()->runningInConsole() && $database === ':memory:';
         abort_unless($isolated || ($database === 'bookboll_preview'
             && Schema::hasTable('preview_import_marker') && DB::table('preview_import_marker')->exists()), 404);
+    }
 
+    public static function guardOwner(): void
+    {
         $owner = auth()->user();
         abort_unless($owner instanceof User && $owner->exists && $owner->getKey() && $owner->status === User::ACTIVE
             && ! BusinessSupport::session(), 403);
@@ -121,7 +130,7 @@ final class BookingEventSchedules
     }
 
     /** Exclude reservations with uncertain history from the available windows. */
-    private function window(Booking $booking): array|string
+    public function window(Booking $booking, bool $includePaidDeposits = false): array|string
     {
         if ($booking->status === \BookingStatus::CANCELLED || $booking->cancelled_at
             || $booking->payment_status === \BookingPaymentStatus::CANCELLED) {
@@ -131,7 +140,8 @@ final class BookingEventSchedules
             || $booking->payment_status === \BookingPaymentStatus::PAYMENT_SKIPPED) {
             return 'not_reservation';
         }
-        if ($booking->status !== \BookingStatus::CONFIRMED) {
+        $status = $includePaidDeposits ? $booking->customer_status : $booking->status;
+        if ($status !== \BookingStatus::CONFIRMED) {
             return match ($booking->status) {
                 \BookingStatus::PENDING => 'pending',
                 \BookingStatus::COMPLETED => 'past',

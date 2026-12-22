@@ -1,11 +1,14 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { Files, MapPin, Clock3, CalendarCheck, Share2, CreditCard, ReceiptText, ArrowUpRight, CalendarRange, ChevronRight, ChevronDown,
+import { Files, MapPin, Clock3, CalendarCheck, Share2, Link2, CreditCard, ReceiptText, ArrowUpRight, CalendarRange, ChevronRight, ChevronDown,
   Navigation, Phone, Wallet, Ban, CalendarDays, ListChecks, BadgeCheck } from 'lucide-vue-next'
 import { useBookingRewards } from '../../customer/providerRewards.js'
 import ServiceTerms from '../../customer/components/ServiceTerms.vue'
 import CheckoutArt from '../checkout/CheckoutArt.vue'
-import BookingScheduleSheet from '../checkout/BookingScheduleSheet.vue'
+import InvitationEntry from '../invitations/InvitationEntry.vue'
+import { isPreviewEnvironment } from '../../lib/brand.js'
+import { isEmbedded } from '../../lib/embed.js'
+const invitations = isPreviewEnvironment(location.hostname) && !isEmbedded()
 import { groupBookingTimes, venueDay, venueTime, canShareBooking } from '../../lib/bookingOrder.js'
 import { arabic, t, local, label, paymentLabel, statusTone, money, sum } from './labels.js'
 const props=defineProps({rows:Array,booking:Object,balance:Boolean,scopedSite:Boolean})
@@ -105,13 +108,15 @@ onMounted(()=>{if(props.balance) requestAnimationFrame(()=>{payment.value?.focus
         <router-link class="action" :to="local('/my-documents')"><Files :size="17"/>{{t('My documents','مستنداتي')}}</router-link>
       </section>
       <section class="panel">
-        <h2><Share2 :size="18"/>{{t('Share the schedule','مشاركة المواعيد')}}</h2>
-        <button class="action solid" @click="share=true" :disabled="!eligible.some(canShareBooking)">
+        <h2><Share2 :size="18"/>{{invitations?t('Private invitations','الدعوات الخاصة'):t('Share the schedule','مشاركة المواعيد')}}</h2>
+        <p v-if="invitations">{{t('Select times and send players a private, free link.','حدّد المواعيد وشارك رابطاً خاصاً مجانياً مع اللاعبين.')}}</p>
+        <button class="action solid" aria-haspopup="dialog" @click="share=true" :disabled="!eligible.some(canShareBooking)">
           <component :is="b?Share2:ListChecks" :size="17"/>{{b?t('Share link','مشاركة الرابط'):t('Choose bookings','اختيار الحجوزات')}}
         </button>
+        <button v-if="invitations" class="action" aria-haspopup="dialog" @click="share='manage'"><Link2 :size="16"/>{{t('Manage links','إدارة الروابط')}}</button>
         <p v-if="!eligible.some(canShareBooking)">{{t('Only confirmed upcoming times can be shared.','يمكن مشاركة المواعيد القادمة المؤكدة فقط.')}}</p>
       </section>
     </aside>
   </div>
-  <BookingScheduleSheet v-if="share" :arabic="arabic" :bookings="showRows.map(r=>r.period==='past'?{...r,booking_status:'completed'}:r)" @close="share=false"/>
+  <InvitationEntry v-if="share" :current="b?.id" :manage="share==='manage'" :bookings="showRows.map(r=>r.period==='past'?{...r,booking_status:'completed'}:r)" @close="share=false"/>
 </template>

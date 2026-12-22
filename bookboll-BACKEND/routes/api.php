@@ -7,6 +7,7 @@ Route::get('provider-stripe/callback', [ProviderStripeController::class, 'callba
 use App\Http\Controllers\AddOnController;
 use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\BookingController;
+use App\Http\Controllers\BookingInvitationController;
 use App\Http\Controllers\BookingPayLinkController;
 use App\Http\Controllers\BusinessController;
 use App\Http\Controllers\CustomerController;
@@ -1001,6 +1002,7 @@ Route::prefix('auth')->group(function () {
 
 Route::prefix('customer')->group(function () {
     Route::post('booking-payment-links/inspect', [\App\Services\BookingPaymentLinks::class, 'inspect'])->middleware('throttle:30,1');
+    Route::post('booking-invitations/inspect', [BookingInvitationController::class, 'inspect'])->middleware('throttle:30,1');
     Route::post('booking-payment-links/checkout', [\App\Services\BookingPaymentLinks::class, 'checkout'])->middleware('throttle:10,1')->middleware(\App\Http\Middleware\RequirePolicyAgreement::class);
     Route::post('booking-claims/inspect', [\App\Services\BookingClaimService::class, 'inspect'])->middleware('throttle:30,1');
     Route::post('booking-claims/claim', [\App\Services\BookingClaimService::class, 'claim'])->middleware('throttle:10,1');
@@ -1024,6 +1026,13 @@ Route::prefix('customer')->group(function () {
 
     Route::middleware(['auth:sanctum', \App\Http\Middleware\RequirePolicyAgreement::class])->group(function () {
         Route::get('preferences', [UserController::class, 'customerPreferences'])->name('customer.preferences');
+        Route::prefix('booking-invitations')->controller(BookingInvitationController::class)->group(function () {
+            Route::get('/', 'index');
+            Route::post('review', 'review')->middleware('throttle:60,1');
+            Route::post('/', 'store')->middleware('throttle:20,1');
+            Route::post('{id}/{action}', 'manage')->whereNumber('id')
+                ->whereIn('action', ['pause', 'resume', 'replace'])->middleware('throttle:30,1');
+        });
         Route::post('preferences', [UserController::class, 'updatePreferences'])->name('customer.updatePreferences');
         Route::get('profile', [UserController::class, 'getCustomerProfile'])->name('customer.profile');
         Route::get('loyalty', [LoyaltyPointController::class, 'customerLoyalty'])->name('customer.loyalty');

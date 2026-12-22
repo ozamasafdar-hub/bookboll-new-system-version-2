@@ -57,6 +57,9 @@ import SharedBookingPayment from './customer/pages/SharedBookingPayment.vue'
 import SharedMembershipPayment from './customer/pages/SharedMembershipPayment.vue'
 import MarketplaceSearch from './customer/pages/Search.vue'
 
+import { takeInvitation } from './events/invitations/schedule.js'
+
+takeInvitation(window.location, window.history)
 const customer = (path, component) => ({ path, component, alias: path === '/' ? '/ar' : `/ar${path}`, meta: { area: 'customer' } })
 
 // Test builds expose tag failures in the browser console without logging URL
@@ -120,6 +123,7 @@ const router = createRouter({
     customer('/my-documents', () => import('./customer/pages/MyDocuments.vue')),
     customer('/my-games', MyBookings),
     customer('/my-bookings', MyBookings),
+    customer('/invitation', () => import('./events/invitations/PrivateInvitation.vue')),
     customer('/thank-you', ThankYou),
     customer('/payment/cancel', PaymentCancelled),
     customer('/my-memberships', MyMemberships),

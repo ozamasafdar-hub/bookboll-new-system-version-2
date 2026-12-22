@@ -17,7 +17,7 @@ import { useBookingRewards } from '../../customer/providerRewards.js'
 import { appPromptContext } from '../../lib/mobileApps.js'
 import AppDownloadCard from '../../components/AppDownloadCard.vue'
 import CheckoutArt from './CheckoutArt.vue'
-import BookingScheduleSheet from './BookingScheduleSheet.vue'
+import InvitationEntry from '../invitations/InvitationEntry.vue'
 
 const props = defineProps({
   bookingIds: [Array, Number, String],
@@ -231,7 +231,7 @@ function money(amount, currency) {
       </aside>
     </div>
     <AppDownloadCard v-if="appContext" :account-id="customer?.id" audience="customer" :context="appContext" />
-    <BookingScheduleSheet v-if="choosing && shareable" :bookings="rows" :arabic="arabic" @close="choosing = false" />
+    <InvitationEntry v-if="choosing && shareable" :bookings="rows" @close="choosing = false" />
   </section>
 </template>
 

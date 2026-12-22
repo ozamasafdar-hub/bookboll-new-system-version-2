@@ -1,11 +1,14 @@
 <script setup>
-import { computed } from 'vue'
-import { CalendarDays, CalendarRange, Clock3, MapPin, MessageCircle, Shirt, TicketCheck, Users, History, CreditCard, ArrowUpRight, CircleAlert, Wallet, Navigation } from 'lucide-vue-next'
+import { ref, computed } from 'vue'
+import { Share2, CalendarDays, CalendarRange, Clock3, MapPin, MessageCircle, Shirt, TicketCheck, Users, History, CreditCard, ArrowUpRight, CircleAlert, Wallet, Navigation } from 'lucide-vue-next'
 import CheckoutArt from '../checkout/CheckoutArt.vue'
 import ServiceTerms from '../../customer/components/ServiceTerms.vue'
 import { venueDay,venueTime } from '../../lib/bookingOrder.js'
 import { arabic, t, label, local, money, statusTone } from './labels.js'
 import { gameUrl,eventClosed,hasPass } from './activities.js'
+import InvitationEntry from '../invitations/InvitationEntry.vue'
+import { canShareBooking } from '../../lib/bookingOrder.js'
+const invite = ref(false)
 const props=defineProps({event:Object,showPass:Boolean})
 defineEmits(['open'])
 const game=computed(()=>props.event.game)
@@ -56,6 +59,8 @@ const personalState=computed(()=>closed.value?'cancelled':props.event.state)
       <section class="panel" v-if="event.rows.length">
         <h2><CalendarRange :size="19"/>{{t('Venue bookings','حجوزات الملاعب')}}</h2>
         <button class="line-action" v-for="r in event.rows" :key="r.id" :data-focus="'ref'+r.id" @click="$emit('open',{booking:r.id})"><bdi>{{r.bookingRef}}</bdi>{{venueDay(r.booking_date,arabic)}} · {{label(r.booking_status)}}<ArrowUpRight :size="16"/></button>
+        <button v-if="available && event.host && event.rows.some(canShareBooking)" class="action" aria-haspopup="dialog" @click="invite=true"><Share2 :size="16"/>{{t('Share link','مشاركة الرابط')}}</button>
+        <InvitationEntry v-if="invite" :bookings="event.rows" :current="event.rows.find(canShareBooking)?.id" @close="invite=false"/>
       </section>
     </div>
     <aside class="detail-stack">
