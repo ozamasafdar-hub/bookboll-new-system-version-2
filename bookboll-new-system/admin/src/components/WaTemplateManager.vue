@@ -16,7 +16,8 @@ import {
 } from '../lib/whatsapp.js'
 import { pushToast } from '../lib/toast.js'
 import { askConfirm } from '../lib/confirm.js'
-import { FileText, Plus, RefreshCw, Trash2, Send, CheckCircle2, Clock3, XCircle, Loader2, Megaphone, X } from 'lucide-vue-next'
+import { FileText, Plus, RefreshCw, Trash2, Send, CheckCircle2, Clock3, XCircle, Loader2, Megaphone, X,
+  MessageSquareText, Braces, Languages, Users, CalendarDays, ArrowUpRight, ChevronDown } from 'lucide-vue-next'
 
 const props = defineProps({
   ownerId: { type: [String, Number], default: null },
@@ -150,98 +151,113 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="card wtm">
+  <section class="wtm" aria-labelledby="wtm-title">
     <div class="wtm-head">
-      <div class="wtm-title"><FileText :size="17" /> Message templates
-        <span class="wtm-sub">Create marketing templates here and submit them to Meta — no Business Manager needed.</span>
-      </div>
+      <h2 id="wtm-title"><FileText :size="20" /> Message templates</h2>
       <div class="wtm-actions">
-        <button type="button" class="btn btn-sm" :disabled="checking" @click="checkNow">
-          <Loader2 v-if="checking" :size="14" class="wtm-spin" /><RefreshCw v-else :size="14" /> {{ hasWaitingCampaigns ? 'Check approvals and send queued campaigns' : 'Refresh templates' }}
+        <button type="button" class="btn btn-secondary" :disabled="checking" @click="checkNow">
+          <Loader2 v-if="checking" :size="15" class="wtm-spin" /><RefreshCw v-else :size="15" />
+          {{ hasWaitingCampaigns ? 'Check approvals and send queued campaigns' : 'Refresh templates' }}
         </button>
-        <button type="button" class="btn btn-primary btn-sm" @click="showBuilder = !showBuilder"><Plus :size="14" /> New template</button>
+        <button type="button" class="btn btn-primary" :aria-expanded="showBuilder" @click="showBuilder = !showBuilder">
+          <X v-if="showBuilder" :size="16" /><Plus v-else :size="16" /> {{ showBuilder ? 'Close editor' : 'New template' }}
+        </button>
       </div>
     </div>
 
-    <!-- Builder -->
     <div v-if="showBuilder" class="wtm-builder">
       <div class="wtm-grid">
         <div>
-          <label class="form-label">Template name</label>
-          <input v-model="form.name" placeholder="e.g. Weekend padel offer" />
+          <label class="form-label" for="wtm-name">Template name</label>
+          <input id="wtm-name" v-model="form.name" placeholder="Weekend padel offer" />
           <div v-if="cleanName" class="wtm-hint">Submitted as <code data-no-translate>{{ cleanName }}</code></div>
         </div>
         <div>
-          <label class="form-label">Language</label>
-          <select v-model="form.language"><option v-for="l in LANGS" :key="l.code" :value="l.code">{{ l.label }}</option></select>
+          <label class="form-label" for="wtm-lang">Language</label>
+          <select id="wtm-lang" v-model="form.language"><option v-for="l in LANGS" :key="l.code" :value="l.code">{{ l.label }}</option></select>
         </div>
         <div>
-          <label class="form-label">Category</label>
-          <select v-model="form.category">
+          <label class="form-label" for="wtm-category">Category</label>
+          <select id="wtm-category" v-model="form.category">
             <option value="MARKETING">Marketing (offers & news)</option>
-            <option value="UTILITY">Utility (account/booking updates)</option>
+            <option value="UTILITY">Utility (account or booking updates)</option>
           </select>
         </div>
       </div>
-      <div class="wtm-field">
-        <label class="form-label">Header <span class="wtm-opt">optional</span></label>
-        <input v-model="form.headerText" maxlength="60" placeholder="Short headline (no variables)" />
-      </div>
-      <div class="wtm-field">
-        <label class="form-label">Body</label>
-        <textarea v-model="form.bodyText" rows="4" maxlength="1024" @input="syncExamples"
-          placeholder="Hi {{1}}! This weekend only: 20% off all padel bookings…"></textarea>
-        <div class="wtm-body-tools">
-          <button type="button" class="btn btn-sm" @click="insertVar"><Plus :size="13" /> Add variable <span data-no-translate v-text="'{{' + (varCount + 1) + '}}'"></span></button>
-          <span class="wtm-hint">Variables <span data-no-translate v-text="'{{1}}…{{n}}'"></span> are filled per customer when you send.</span>
+
+      <div class="wtm-editor">
+        <div class="wtm-fields">
+          <div>
+            <label class="form-label" for="wtm-header">Header <span>Optional</span></label>
+            <input id="wtm-header" v-model="form.headerText" maxlength="60" placeholder="Short headline without variables" />
+          </div>
+          <div>
+            <label class="form-label" for="wtm-body">Message <span>{{ form.bodyText.length }} / 1024</span></label>
+            <textarea id="wtm-body" v-model="form.bodyText" rows="4" maxlength="1024" @input="syncExamples"
+              placeholder="Hi {{1}}! Get 20% off padel bookings this weekend."></textarea>
+            <div class="wtm-body-tools">
+              <button type="button" class="btn btn-secondary btn-sm" @click="insertVar"><Plus :size="14" /> Add variable <span data-no-translate v-text="'{{' + (varCount + 1) + '}}'"></span></button>
+              <span class="wtm-hint">Personalize each message when you send.</span>
+            </div>
+          </div>
+          <div v-if="varCount">
+            <p class="form-label">Example values</p>
+            <p class="wtm-hint">Meta needs a sample for each variable.</p>
+            <div class="wtm-examples">
+              <input v-for="(e, i) in examples" :key="i" v-model="examples[i]" :aria-label="`Example for variable ${i + 1}`" :placeholder="`Example for {{${i + 1}}}`" />
+            </div>
+          </div>
+          <div>
+            <label class="form-label" for="wtm-footer">Footer <span>Optional</span></label>
+            <input id="wtm-footer" v-model="form.footerText" maxlength="60" placeholder="Reply STOP to unsubscribe" />
+          </div>
         </div>
-      </div>
-      <div v-if="varCount" class="wtm-field">
-        <label class="form-label">Example values <span class="wtm-opt">Meta requires a sample for each variable</span></label>
-        <div class="wtm-examples">
-          <input v-for="(e, i) in examples" :key="i" v-model="examples[i]" :placeholder="`Example for {{${i + 1}}}`" />
-        </div>
-      </div>
-      <div class="wtm-field">
-        <label class="form-label">Footer <span class="wtm-opt">optional</span></label>
-        <input v-model="form.footerText" maxlength="60" placeholder="e.g. Reply STOP to unsubscribe" />
-      </div>
-      <div v-if="form.bodyText" class="wtm-preview">
-        <div class="wtm-preview-h">Preview</div>
-        <div class="wtm-bubble">
-          <div v-if="form.headerText" class="wtm-bubble-head">{{ form.headerText }}</div>
-          <div class="wtm-bubble-body">{{ previewBody }}</div>
-          <div v-if="form.footerText" class="wtm-bubble-foot">{{ form.footerText }}</div>
+
+        <div class="wtm-preview">
+          <div class="wtm-preview-h"><MessageSquareText :size="17" /> Message preview</div>
+          <div v-if="form.bodyText" class="wtm-bubble" dir="auto" data-no-translate>
+            <div v-if="form.headerText" class="wtm-bubble-head">{{ form.headerText }}</div>
+            <div class="wtm-bubble-body">{{ previewBody }}</div>
+            <div v-if="form.footerText" class="wtm-bubble-foot">{{ form.footerText }}</div>
+          </div>
+          <div v-else class="wtm-bubble wtm-placeholder">Start typing to preview your message.</div>
         </div>
       </div>
       <div class="wtm-submit">
+        <span class="wtm-hint">Once Meta approves your template, you can use it in Customers.</span>
         <button type="button" class="btn btn-primary" :disabled="submitting || !cleanName || !form.bodyText.trim()" @click="submitTemplate">
           <Loader2 v-if="submitting" :size="15" class="wtm-spin" /><Send v-else :size="15" /> Submit for Meta review
         </button>
-        <span class="wtm-hint">Review usually takes minutes to a few hours. Approved templates appear in the Customers marketing composer automatically.</span>
       </div>
     </div>
 
     <!-- Template list -->
-    <div v-if="tplState === 'loading'" class="wtm-empty"><Loader2 :size="15" class="wtm-spin" /> Loading templates…</div>
-    <div v-else-if="tplState === 'error'" class="wtm-empty" role="alert">{{ tplError }}</div>
-    <div v-else-if="tplState === 'ready' && !templates.length" class="wtm-empty">No templates yet — create your first one above.</div>
+    <div v-if="tplState === 'loading'" class="wtm-empty" role="status"><Loader2 :size="18" class="wtm-spin" /> Loading templates…</div>
+    <div v-else-if="tplState === 'error'" class="wtm-empty" role="alert"><XCircle :size="18" /> {{ tplError }}</div>
+    <div v-else-if="tplState === 'ready' && !templates.length" class="wtm-empty"><MessageSquareText :size="20" /> No templates yet. Create a template to submit it for Meta review.</div>
     <div v-else-if="templates.length" class="wtm-list">
       <div v-for="t in templates" :key="t.name + t.language" class="wtm-row">
         <div class="wtm-row-main">
           <span class="wtm-name" data-no-translate>{{ t.name }}</span>
-          <span class="wtm-chip" :class="statusMeta(t.status).cls"><component :is="statusMeta(t.status).icon" :size="12" /> {{ statusMeta(t.status).label }}</span>
-          <span class="wtm-meta">{{ t.category }} · {{ t.language }}<template v-if="t.varCount"> · {{ t.varCount }} var{{ t.varCount === 1 ? '' : 's' }}</template></span>
+          <span class="wtm-chip" :class="statusMeta(t.status).cls"><component :is="statusMeta(t.status).icon" :size="13" /> {{ statusMeta(t.status).label }}</span>
         </div>
-        <div v-if="t.bodyText" class="wtm-row-body">{{ t.bodyText }}</div>
-        <div v-if="t.status === 'REJECTED'" class="wtm-reject">Rejected by Meta{{ t.rejectedReason ? ': ' + t.rejectedReason : '' }} — fix the content and submit again under a new name.</div>
-        <button type="button" class="wtm-del" :aria-label="`Delete template ${t.name}`" @click="removeTemplate(t)"><Trash2 :size="14" /></button>
+        <div class="wtm-meta">
+          <span>{{ t.category?.toLowerCase() }}</span>
+          <span><Languages :size="14" /> {{ LANGS.find(l => l.code === t.language)?.label || t.language }}</span>
+          <span v-if="t.varCount"><Braces :size="14" /> {{ t.varCount }} {{ t.varCount === 1 ? 'variable' : 'variables' }}</span>
+        </div>
+        <details v-if="t.bodyText" class="wtm-copy">
+          <summary><ChevronDown :size="15" /><span class="wtm-snippet" dir="auto" data-no-translate>{{ t.bodyText }}</span><span class="wtm-hide">Hide message</span></summary>
+          <p dir="auto" data-no-translate>{{ t.bodyText }}</p>
+        </details>
+        <div v-if="t.status === 'REJECTED'" class="wtm-reject">Meta rejected this template. {{ t.rejectedReason }} Revise the message and submit it under a new name.</div>
+        <button type="button" class="wtm-del" :aria-label="`Delete template ${t.name}`" @click="removeTemplate(t)"><Trash2 :size="16" /></button>
       </div>
     </div>
 
     <!-- Queued campaigns -->
     <template v-if="queue.length">
-      <div class="wtm-qh"><Megaphone :size="15" /> Queued & recent campaigns</div>
+      <h3 class="wtm-qh"><Megaphone :size="18" /> Queued &amp; recent campaigns</h3>
       <div class="wtm-list">
         <div v-for="q in queue" :key="q.id" class="wtm-row" :class="'q-' + q.status">
           <div class="wtm-row-main">
@@ -252,77 +268,159 @@ onMounted(async () => {
             <span v-else-if="q.status === 'rejected'" class="wtm-chip bad"><XCircle :size="12" /> Template rejected</span>
             <span v-else-if="q.status === 'failed'" class="wtm-chip bad"><XCircle :size="12" /> Failed</span>
             <span v-else class="wtm-chip">{{ q.status === 'cancelled' ? 'Cancelled' : 'Status unavailable' }}</span>
-            <span class="wtm-meta">{{ recipientCount(q) }} {{ recipientCount(q) === 1 ? 'recipient' : 'recipients' }} · queued {{ fmtT(q.created_at) }}</span>
+          </div>
+          <div class="wtm-meta">
+            <span><Users :size="14" /> {{ recipientCount(q) }} {{ recipientCount(q) === 1 ? 'recipient' : 'recipients' }}</span>
+            <span><CalendarDays :size="14" /> Queued {{ fmtT(q.created_at) }}</span>
           </div>
           <div v-if="['sent','failed'].includes(q.status) && q.result" class="wtm-row-body">
             {{ q.result.sent || 0 }} sent<template v-if="q.result.pending"> · {{ q.result.pending }} awaiting confirmation</template><template v-if="q.result.failed"> · {{ q.result.failed }} failed</template><template v-if="q.result.unknown"> · {{ q.result.unknown }} unconfirmed</template><template v-if="q.result.dropped"> · {{ q.result.dropped }} beyond the send limit</template>{{ q.result.error ? ' — ' + q.result.error : '' }}
-            <RouterLink v-if="q.result.campaign_id" :to="{ path: '/whatsapp', query: { view: 'campaigns', campaign: q.result.campaign_id } }">View campaign report</RouterLink>
+            <RouterLink v-if="q.result.campaign_id" :to="{ path: '/whatsapp', query: { view: 'campaigns', campaign: q.result.campaign_id } }">View campaign report <ArrowUpRight :size="14" /></RouterLink>
           </div>
-          <div v-if="q.status === 'rejected'" class="wtm-reject">{{ q.reject_reason }} — this campaign was NOT sent.</div>
-          <button v-if="q.status === 'awaiting_approval'" type="button" class="wtm-del" aria-label="Cancel queued campaign" @click="cancelQueued(q)"><X :size="14" /></button>
-          <button v-else-if="q.status !== 'processing'" type="button" class="wtm-del" aria-label="Dismiss" @click="dismiss(q)"><X :size="14" /></button>
+          <div v-if="q.status === 'rejected'" class="wtm-reject">This campaign was not sent. {{ q.reject_reason }}</div>
+          <button v-if="q.status === 'awaiting_approval'" type="button" class="wtm-del" aria-label="Cancel queued campaign" @click="cancelQueued(q)"><X :size="16" /></button>
+          <button v-else-if="q.status !== 'processing'" type="button" class="wtm-del" aria-label="Dismiss" @click="dismiss(q)"><X :size="16" /></button>
         </div>
       </div>
     </template>
-  </div>
+  </section>
 </template>
 
 <style scoped>
-.wtm { padding: 18px; margin-top: 16px; }
-.wtm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
-.wtm-title { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 800; color: var(--text, #0f172a); flex-wrap: wrap; }
-.wtm-sub { font-size: 12.5px; font-weight: 500; color: var(--text-muted, #64748b); flex-basis: 100%; }
-.wtm-actions { display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
-.wtm-spin { animation: wtmspin 1s linear infinite; } @keyframes wtmspin { to { transform: rotate(360deg); } }
-
-.wtm-builder { border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 14px; background: var(--surface-hover, #f8fafc); }
-.wtm-grid { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px; }
-.wtm-field { margin-top: 10px; }
-.wtm-opt { font-size: 11px; font-weight: 600; color: var(--text-light, #94a3b8); }
-.wtm-builder input, .wtm-builder select, .wtm-builder textarea { width: 100%; border: 1px solid var(--border); border-radius: 9px; padding: 9px 11px; font-size: 13.5px; background: var(--surface, #ffffff); }
-.wtm-hint { font-size: 12px; color: var(--text-muted, #64748b); margin-top: 5px; }
-.wtm-hint code { background: #eef2f6; padding: 1px 6px; border-radius: 6px; }
-.wtm-body-tools { display: flex; align-items: center; gap: 10px; margin-top: 7px; flex-wrap: wrap; }
-.wtm-examples { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
-.wtm-preview { margin-top: 12px; }
-.wtm-preview-h { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--text-light, #94a3b8); margin-bottom: 6px; }
-.wtm-bubble { background: #dcf8c6; border-radius: 12px 12px 12px 3px; padding: 10px 12px; max-width: 420px; font-size: 13.5px; color: var(--text, #0f172a); }
-.wtm-bubble-head { font-weight: 800; margin-bottom: 3px; }
-.wtm-bubble-body { white-space: pre-wrap; line-height: 1.45; }
-.wtm-bubble-foot { font-size: 11.5px; color: var(--text-muted, #64748b); margin-top: 5px; }
-.wtm-submit { display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
-
-.wtm-empty { display: flex; align-items: center; gap: 8px; color: var(--text-light, #94a3b8); font-size: 13.5px; padding: 12px 0; }
-.wtm-list { display: flex; flex-direction: column; gap: 8px; }
-.wtm-row { position: relative; border: 1px solid var(--border); border-radius: 10px; padding: 10px 40px 10px 12px; }
-.wtm-row-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.wtm-name { font-weight: 800; font-size: 13.5px; color: var(--text, #0f172a); }
-.wtm-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 999px; background: var(--bg, #f1f5f9); color: var(--text-secondary, #475569); }
-.wtm-chip.ok { background: var(--positive-bg, #f0fdf4); color: var(--positive-ink, #15803d); }
-.wtm-chip.wait { background: var(--warning-bg, #fef3c7); color: var(--warning-ink, #92400e); }
-.wtm-chip.bad { background: var(--danger-bg, #fef2f2); color: var(--danger-ink, #b91c1c); }
-.wtm-meta { font-size: 12px; color: var(--text-light, #94a3b8); }
-.wtm-row-body { font-size: 12.5px; color: var(--text-secondary, #475569); margin-top: 5px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.wtm-reject { font-size: 12.5px; font-weight: 600; color: var(--danger-ink, #b91c1c); background: var(--danger-bg, #fef2f2); border-radius: 8px; padding: 7px 10px; margin-top: 7px; }
-.wtm-del { position: absolute; top: 9px; inset-inline-end: 9px; width: 28px; height: 28px; border-radius: 8px; border: none; background: var(--bg, #f1f5f9); color: var(--text-muted, #64748b); display: flex; align-items: center; justify-content: center; cursor: pointer; }
-.wtm-del:hover { background: var(--danger-bg, #fee2e2); color: var(--danger-ink, #dc2626); }
-.wtm-qh { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 800; color: var(--text, #0f172a); margin: 16px 0 8px; }
-
-@media (max-width: 700px) {
-  .wtm-grid { grid-template-columns: 1fr; }
-  .wtm-builder input, .wtm-builder select, .wtm-builder textarea { font-size: 16px; }
-  /* 360px: long template slugs must break instead of pushing past the row edge */
-  .wtm-name, .wtm-hint code { word-break: break-word; overflow-wrap: anywhere; }
-  .wtm-row-main > * { min-width: 0; }
-  /* 360px: header buttons go full-width + comfortable tap targets */
+.wtm {
+  --pad: 22px;
+  margin-top: 20px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  container-type: inline-size;
+}
+.wtm svg { flex-shrink: 0; }
+.wtm-head, .wtm-actions, .wtm-submit, .wtm-body-tools, .wtm-row-main, .wtm-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.wtm-head, .wtm-submit { justify-content: space-between; gap: 14px; }
+.wtm-head, .wtm-qh { padding: 18px var(--pad); }
+.wtm h2, .wtm h3, .wtm-preview-h {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 18px;
+  font-weight: 680;
+  letter-spacing: -.02em;
+  margin: 0;
+}
+.wtm h2 svg, .wtm-preview-h { color: var(--positive-ink); }
+.wtm h3 { font-size: 16px; background: var(--bg-subtle); }
+.wtm h3 svg { color: var(--primary-ink); }
+.wtm .btn { white-space: normal; font-size: 13px; max-width: 100%; padding-inline: 13px; }
+.wtm .wtm-actions { min-width: 0; }
+.wtm-builder, .wtm-qh, .wtm-row, .wtm-empty { border-top: 1px solid var(--border); }
+.wtm-builder { padding: var(--pad); }
+.wtm-grid, .wtm-editor, .wtm-fields, .wtm-examples { display: grid; gap: 16px; }
+.wtm-grid { grid-template-columns: 1.3fr 1fr 1.4fr; }
+.wtm-editor { grid-template-columns: 1.5fr 1fr; margin-block: 16px 20px; }
+.wtm-grid > *, .wtm-editor > *, .wtm-fields > * { min-width: 0; }
+.wtm-examples { grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr)); gap: 8px; margin-top: 8px; }
+.wtm-builder :is(input, select, textarea) { display: block; min-width: 0; min-height: 42px; }
+.wtm-builder textarea { resize: vertical; line-height: 1.55; }
+.wtm .form-label { display: flex; align-items: center; justify-content: space-between; font-weight: 600; gap: 8px; }
+.wtm .form-label span, .wtm-hint { font-size: 12px; color: var(--text-muted); font-weight: 450; }
+.wtm-hint code { color: var(--text-secondary); background: var(--bg-subtle); padding: 1px 4px; border-radius: 4px; }
+.wtm-grid .wtm-hint { margin-top: 5px; }
+.wtm-body-tools { margin-top: 8px; }
+.wtm-body-tools .wtm-hint, .wtm-submit .wtm-hint { flex: 1 1 170px; }
+.wtm-preview {
+  padding: 18px;
+  background-color: var(--positive-bg);
+  background-image: radial-gradient(color-mix(in srgb, var(--positive-ink) 10%, transparent) 1px, transparent 1px);
+  background-size: 15px 15px;
+  border-radius: 12px;
+}
+.wtm-preview-h { font-size: 14px; font-weight: 650; letter-spacing: 0; }
+.wtm-bubble {
+  position: relative;
+  margin-top: 14px;
+  margin-inline-start: 7px;
+  padding: 12px 14px;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 2px 3px #003b2914;
+  border-radius: 12px;
+  border-start-start-radius: 0;
+  white-space: pre-wrap;
+  text-align: start;
+}
+.wtm-bubble::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  inset-inline-start: -7px;
+  border-top: 10px solid var(--surface);
+  border-inline-start: 8px solid transparent;
+}
+.wtm-bubble-head { font-weight: 700; margin-bottom: 4px; }
+.wtm-bubble-foot, .wtm-placeholder { font-size: 12.5px; color: var(--text-muted); }
+.wtm-bubble-foot { margin-top: 6px; }
+.wtm-empty { display: flex; align-items: center; gap: 10px; padding: 26px var(--pad); color: var(--text-muted); }
+.wtm-empty[role=alert] { color: var(--danger-ink); }
+.wtm-row { position: relative; padding: 16px var(--pad); padding-inline-end: calc(var(--pad) + 48px); }
+.wtm-row-main { justify-content: space-between; gap: 6px; }
+.wtm-name { font-size: 14px; font-weight: 650; }
+.wtm-chip, .wtm-meta span, .wtm-row-body a { display: inline-flex; align-items: center; gap: 5px; }
+.wtm-chip { font-weight: 600; font-size: 12px; padding: 3px 9px; border-radius: 8px; color: var(--text-secondary); background: var(--bg-subtle); }
+.wtm-chip.ok { background: var(--positive-bg); color: var(--positive-ink); }
+.wtm-chip.wait { background: var(--warning-bg); color: var(--warning-ink); }
+.wtm-chip.bad { background: var(--danger-bg); color: var(--danger-ink); }
+.wtm-meta { gap: 6px 16px; font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+.wtm-meta span:first-child { text-transform: capitalize; }
+.wtm-row-body, .wtm-copy, .wtm-reject { color: var(--text-secondary); margin-top: 8px; font-size: 13px; }
+.wtm-copy summary { cursor: pointer; display: flex; align-items: center; gap: 6px; list-style: none; }
+.wtm-copy summary::-webkit-details-marker { display: none; }
+.wtm-copy summary:focus-visible { outline: 2px solid var(--primary-ink); outline-offset: 3px; }
+.wtm-copy .wtm-snippet { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.wtm-copy[open] .wtm-snippet, .wtm-copy:not([open]) .wtm-hide { display: none; }
+.wtm-copy[open] svg { transform: rotate(180deg); }
+.wtm-copy p { margin-top: 8px; white-space: pre-wrap; }
+.wtm-row-body a, .wtm-copy[open] summary, .wtm-copy summary:hover { color: var(--primary-ink); }
+.wtm-row-body a { display: flex; width: fit-content; margin-top: 8px; font-weight: 600; }
+.wtm-reject { color: var(--danger-ink); background: var(--danger-bg); border-radius: 8px; padding: 8px 12px; }
+.wtm-del {
+  position: absolute;
+  top: 10px;
+  inset-inline-end: var(--pad);
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  color: var(--text-muted);
+}
+.wtm-del:hover, .wtm-del:focus-visible { background: var(--danger-bg); color: var(--danger-ink); }
+@media (prefers-reduced-motion: no-preference) {
+  .wtm-spin { animation: wtmspin 1s linear infinite; }
+}
+@keyframes wtmspin { to { transform: rotate(360deg); } }
+@container (max-width: 740px) {
+  .wtm-head, .wtm-builder, .wtm-row, .wtm-qh, .wtm-empty { --pad: 16px; }
+  .wtm-grid, .wtm-editor { grid-template-columns: minmax(0, 1fr); }
+  .wtm-builder :is(input, select, textarea) { font-size: 16px; }
   .wtm-actions { width: 100%; }
-  .wtm-actions .btn { flex: 1; min-height: 44px; }
-  .wtm-submit .btn, .wtm-body-tools .btn { min-height: 44px; }
-  /* 360px: bigger delete/dismiss tap target */
-  .wtm-del { width: 40px; height: 40px; top: 6px; inset-inline-end: 6px; }
-  .wtm-row { padding-inline-end: 50px; }
-  /* 360px: reclaim horizontal space */
-  .wtm { padding: 14px; }
-  .wtm-builder { padding: 12px; }
+  .wtm-actions .btn, .wtm-submit .btn { flex: 1 1 auto; }
+  .wtm-del { width: 44px; height: 44px; inset-inline-end: 8px; top: 6px; }
+  .wtm-copy summary { min-height: 36px; }
+}
+@container (max-width: 460px) {
+  .wtm-row { padding-inline-end: var(--pad); }
+  .wtm-row-main { flex-direction: column; align-items: flex-start; padding-inline-end: 40px; }
+  .wtm-meta { margin-top: 9px; }
+  .wtm-actions .btn, .wtm-submit .btn { flex-basis: 100%; }
 }
 </style>

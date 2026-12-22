@@ -12,7 +12,7 @@
  *
  * REAL infrastructure: the test send delivers an actual WhatsApp message via Meta's Cloud API.
  */
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useCurrentUser } from '../lib/currentUser.js'
 import { CAP } from '../lib/permissions.js'
@@ -23,11 +23,12 @@ import {
   blankWhatsappConfig, readWhatsappSettings, saveWhatsappConfig, loadWaCampaignReadiness, invokeWhatsapp,
   webhookCallbackUrl, generateVerifyToken,
 } from '../lib/whatsapp.js'
-import WhatsappIcon from '../components/WhatsappIcon.vue'
+import MarketingBanner from '../components/MarketingBanner.vue'
 import WaTemplateManager from '../components/WaTemplateManager.vue'
 import WaDeliveryReport from '../components/WaDeliveryReport.vue'
 import {
-  Check, Info, Loader, Send, ShieldCheck, RefreshCw, ChevronDown, HelpCircle,
+  Check, Info, Loader, Send, ShieldCheck, RefreshCw, HelpCircle, Save, Inbox, ChartNoAxesCombined,
+  Settings2, AppWindow, Smartphone, KeyRound, Radio, CircleCheck, CirclePause, ArrowLeft, ChevronRight,
   Plus, ArrowRight, Copy, Eye, EyeOff,
 } from 'lucide-vue-next'
 
@@ -84,24 +85,28 @@ const connectedOk = computed(() => !!(fnStatus.value?.ok && fnStatus.value.hasTo
 const filled = (v) => !!String(v || '').trim()
 const CALLBACK_URL = webhookCallbackUrl()
 
+const stepLabels = { app: 'App', product: 'Number', token: 'Token', webhook: 'Updates', test: 'Review' }
+const stepIcons = { app: AppWindow, product: Smartphone, token: KeyRound, webhook: Radio, test: ShieldCheck }
+const deliveryOff = computed(() => readiness.value?.delivery_enabled === false)
+const edited = ref(false)
 const steps = computed(() => {
   const c = cfg.value
   const tokenOk = filled(c.access_token) || (isPlatform.value && fnStatus.value?.tokenSource === 'secret')
   const list = [
     {
       key: 'app',
-      title: 'Create your Meta app',
+      title: 'Meta app',
       // Provider: the App ID field is optional, so a filled phone number ID proves the app exists.
       done: isPlatform.value ? (filled(c.app_id) && filled(c.app_secret)) : (filled(c.app_id) || filled(c.phone_number_id)),
     },
     // WABA ID is REQUIRED here: without it Meta won't let us list/create/send templates,
     // so marketing simply can't work. (status can go green on phone+token alone — that only
     // proves you can send — but this step must reflect marketing-readiness.)
-    { key: 'product', title: isPlatform.value ? 'Add the WhatsApp product' : 'Add your WhatsApp number', done: filled(c.phone_number_id) && filled(c.waba_id) },
-    { key: 'token', title: 'Create a permanent access token', done: tokenOk },
+    { key: 'product', title: 'WhatsApp number', done: filled(c.phone_number_id) && filled(c.waba_id) },
+    { key: 'token', title: 'Access token', done: tokenOk },
   ]
-  list.push({ key: 'webhook', title: 'Connect delivery updates', done: filled(c.verify_token) && filled(c.app_secret) })
-  list.push({ key: 'test', title: 'Save & test', done: connectedOk.value })
+  list.push({ key: 'webhook', title: 'Delivery updates', done: filled(c.verify_token) && filled(c.app_secret) })
+  list.push({ key: 'test', title: deliveryOff.value ? 'Review & save' : 'Save & test', done: !edited.value && (deliveryOff.value ? readiness.value?.ready : connectedOk.value) })
   return list
 })
 const stepMap = computed(() => {
@@ -109,11 +114,25 @@ const stepMap = computed(() => {
   steps.value.forEach((s, i) => { m[s.key] = { ...s, num: i + 1 } })
   return m
 })
+const reviewFields = computed(() => [
+  { label: 'Phone number ID', step: 'product', ok: filled(cfg.value.phone_number_id) },
+  { label: 'Business account ID', step: 'product', ok: filled(cfg.value.waba_id) },
+  { label: 'Access token', step: 'token', ok: stepMap.value.token.done },
+  { label: 'App secret', step: 'app', ok: filled(cfg.value.app_secret) },
+  { label: 'Verify token', step: 'webhook', ok: filled(cfg.value.verify_token) },
+])
 const doneCount = computed(() => steps.value.filter(s => s.done).length)
-const progressPct = computed(() => Math.round((doneCount.value / steps.value.length) * 100))
+const openStep = ref('app')
+const stepTitle = ref(null)
 
-const openStep = ref('')
-function toggleStep(key) { openStep.value = openStep.value === key ? '' : key }
+async function selectStep(key) {
+  if (!stepMap.value[key]) return
+  openStep.value = key
+  showToken.value = showSecret.value = false
+  await nextTick()
+  stepTitle.value?.focus({ preventScroll: true })
+  stepTitle.value?.scrollIntoView({ block: 'nearest' })
+}
 function autoOpen() {
   if (campaignSetup.value) {
     const missing = readiness.value?.missing || []
@@ -160,6 +179,7 @@ watch([senderKey, () => view.value === 'setup', campaignSetup], () => {
   checking.value = false
   starting.value = false
   saving.value = false
+  edited.value = false
   showToken.value = false
   showSecret.value = false
   templateVersion.value = 0
@@ -180,13 +200,13 @@ async function newCampaign() {
   if (version !== entryVersion) return
   starting.value = false
   if (path !== router.currentRoute.value.fullPath) return
+  if (state.error) { readiness.value = { ...readiness.value, error: state.error }; return }
   readiness.value = state
-  if (state.error) return
   if (state.ready) await router.push(audienceRoute)
   else if (!campaignSetup.value) await router.push(setupRoute)
   else autoOpen()
 }
-watch(cfg, () => { if (!loading.value) markDirty() }, { deep: true, flush: 'sync' })
+watch(cfg, () => { if (!loading.value) { edited.value = true; markDirty() } }, { deep: true, flush: 'sync' })
 
 async function save() {
   if (saving.value || loading.value || settingsError.value) return
@@ -199,6 +219,7 @@ async function save() {
   if (error) { saving.value = false; pushToast(error.message || 'Could not save.', 'error'); return }
   if (config) cfg.value = { ...blankWhatsappConfig(), ...config }
   clearDirty()
+  edited.value = false
   pushToast('WhatsApp settings saved.', 'success')
   readiness.value = state
   ++templateVersion.value
@@ -208,6 +229,7 @@ async function save() {
 }
 
 async function sendTest() {
+  if (testing.value || deliveryOff.value) return
   const to = testTo.value.replace(/\D/g, '')
   if (!to) { pushToast('Enter the destination number (digits with country code).', 'error'); return }
   testing.value = true
@@ -219,7 +241,7 @@ async function sendTest() {
 
 const copied = ref('')
 async function copyCmd(text, key) {
-  try { await navigator.clipboard.writeText(text) } catch {}
+  try { await navigator.clipboard.writeText(text) } catch { pushToast('Could not copy. Select the text and copy it manually.', 'error'); return }
   copied.value = key
   setTimeout(() => { if (copied.value === key) copied.value = '' }, 1200)
 }
@@ -227,30 +249,23 @@ async function copyCmd(text, key) {
 </script>
 
 <template>
-  <div class="page">
-    <header class="page-header wa-heading">
-      <div>
-        <h1 class="page-title"><WhatsappIcon :size="24" aria-hidden="true" /> WhatsApp</h1>
-        <p class="page-sub">{{ isPlatform ? 'Send campaigns from Bookboll’s WhatsApp number and track delivery.' : 'Reach customers who opted in to messages from ' + businessName + ' and track delivery.' }}</p>
-      </div>
-      <div class="wa-header-actions">
-        <button v-if="view === 'setup'" type="button" class="btn" :class="campaignSetup ? 'btn-primary' : 'btn-secondary'"
-                :disabled="saving || loading || !!settingsError" @click="save">
-          <Loader v-if="saving" :size="16" class="wa-spin" /> {{ saving ? 'Saving…' : 'Save settings' }}
+  <div class="page whatsapp">
+    <MarketingBanner kind="whatsapp" title="WhatsApp">
+      <template #summary>{{ isPlatform ? 'Manage Bookboll campaigns and track delivery.' : 'Message customers who opted in to hear from ' + businessName + '.' }}</template>
+      <template v-if="canCreate && !campaignSetup" #actions>
+        <button type="button" class="btn btn-primary" :disabled="starting || saving" @click="newCampaign">
+          <Loader v-if="starting" :size="16" class="wa-spin" /><Plus v-else :size="17" /> {{ starting ? 'Checking sender…' : 'New campaign' }}
         </button>
-        <button v-if="canCreate && !campaignSetup" type="button" class="btn btn-primary" :disabled="starting || saving" @click="newCampaign">
-          <Loader v-if="starting" :size="16" class="wa-spin" /><Plus v-else :size="16" /> {{ starting ? 'Checking sender…' : 'New campaign' }}
-        </button>
-      </div>
-    </header>
+      </template>
+    </MarketingBanner>
     <p v-if="readiness?.error" class="wa-feedback" role="alert">{{ readiness.error }}
       <button type="button" class="btn btn-secondary btn-sm" :disabled="starting" @click="newCampaign">Try again</button>
     </p>
 
     <nav class="wa-views" aria-label="WhatsApp sections">
-      <RouterLink to="/whatsapp" :aria-current="view === 'sends' ? 'page' : undefined">Recent sends</RouterLink>
-      <RouterLink to="/whatsapp?view=campaigns" :aria-current="view === 'campaigns' ? 'page' : undefined">Campaign analytics</RouterLink>
-      <RouterLink to="/whatsapp?view=setup" :aria-current="view === 'setup' ? 'page' : undefined">Connection &amp; templates</RouterLink>
+      <RouterLink to="/whatsapp" :aria-current="view === 'sends' ? 'page' : 'false'"><Inbox :size="17" />Recent sends</RouterLink>
+      <RouterLink to="/whatsapp?view=campaigns" :aria-current="view === 'campaigns' ? 'page' : 'false'"><ChartNoAxesCombined :size="17" />Campaign analytics</RouterLink>
+      <RouterLink to="/whatsapp?view=setup" :aria-current="view === 'setup' ? 'page' : 'false'"><Settings2 :size="17" />Connection &amp; templates</RouterLink>
     </nav>
     <WaDeliveryReport v-if="view !== 'setup'" :key="String(currentUser?.id) + ':' + String(ownerId)" :view="view" />
     <p v-else-if="loading" class="wa-feedback" role="status">Loading sender settings…</p>
@@ -272,56 +287,51 @@ async function copyCmd(text, key) {
       </button>
     </section>
 
-    <!-- A) Connection checklist -->
-    <div class="card wa-card">
-      <div class="wa-check-top">
-        <div class="wa-prog">
-          <div class="wa-prog-label"><b>Connection checklist</b><span class="wa-prog-count">{{ doneCount }} of {{ steps.length }} done</span></div>
-          <div class="wa-prog-bar"><i :style="{ width: progressPct + '%' }"></i></div>
+    <section class="wa-setup" aria-label="Sender setup">
+      <div class="wa-rail">
+        <div class="wa-steps-heading">
+          <h2>Sender setup</h2>
+          <span>{{ doneCount }} of {{ steps.length }} done</span>
         </div>
-        <div v-if="readiness?.delivery_enabled !== false" class="wa-pill" :class="checking ? 'busy' : (connectedOk ? 'ok' : 'off')">
-          <Loader v-if="checking" :size="13" class="wa-spin" />
-          <template v-else-if="connectedOk"><Check :size="14" /> Connected</template>
-          <template v-else>Not connected yet</template>
+        <nav class="wa-steps" aria-label="Sender setup steps">
+          <button v-for="step in steps" :key="step.key" type="button"
+            :class="{ done: step.done }" :aria-current="openStep === step.key ? 'step' : undefined"
+            :aria-label="step.title + (step.done ? ', complete' : '')"
+            aria-controls="wa-editor" @click="selectStep(step.key)">
+            <span class="step-icon"><component :is="stepIcons[step.key]" :size="18" /></span>
+            <span class="step-name">{{ step.title }}</span><span class="step-short">{{ stepLabels[step.key] }}</span>
+            <Check v-if="step.done" class="step-done" :size="16" :stroke-width="2.7" />
+            <ChevronRight v-else :size="16" class="step-next" />
+          </button>
+        </nav>
+      </div>
+      <div id="wa-editor" class="wa-editor">
+        <div class="wa-status" :class="{ connected: !deliveryOff && connectedOk }" role="status">
+          <CirclePause v-if="deliveryOff" :size="20" />
+          <Loader v-else-if="checking" :size="18" class="wa-spin" />
+          <CircleCheck v-else-if="connectedOk" :size="20" />
+          <Info v-else :size="19" />
+          <div>
+            <template v-if="deliveryOff"><b>Delivery disabled</b> You can save settings here. Sending and template review are off in this workspace.</template>
+            <template v-else-if="checking">Checking the connection…</template>
+            <template v-else-if="fnStatus && fnStatus.ok === false"><b>WhatsApp service unavailable</b> {{ fnStatus.error || 'Try again in a moment.' }}</template>
+            <template v-else-if="connectedOk"><b>Connected to {{ fnStatus.phone.name }}</b> {{ fnStatus.phone.number }} <span v-if="fnStatus.phone.quality"> · {{ String(fnStatus.phone.quality).toLowerCase() }} quality</span></template>
+            <template v-else-if="fnStatus && !fnStatus.hasToken"><b>Token missing</b> Add a permanent access token, then save.</template>
+            <template v-else-if="fnStatus && !fnStatus.configured"><b>Number missing</b> Add your phone number ID, then save.</template>
+            <template v-else-if="fnStatus?.phoneError"><b>Check your token and number</b> {{ fnStatus.phoneError }}</template>
+            <template v-else>Complete the sender setup to connect your number.</template>
+          </div>
+          <button v-if="!deliveryOff" class="btn btn-secondary btn-sm" :disabled="checking" @click="refreshStatus"><RefreshCw :size="14" /> Recheck</button>
         </div>
-      </div>
-      <div class="wa-check-sub">
-        <div class="wa-status-main">
-          <template v-if="readiness?.delivery_enabled === false">Message delivery is disabled in this workspace. You can save your sender details here.</template>
-          <template v-else-if="checking">Checking the connection…</template>
-          <template v-else-if="fnStatus && fnStatus.ok === false"><b>WhatsApp service unavailable.</b>&nbsp;{{ fnStatus.error || 'Try again in a moment.' }}</template>
-          <template v-else-if="connectedOk"><b>{{ fnStatus.phone.name }}</b>&nbsp;({{ fnStatus.phone.number }})<span v-if="fnStatus.phone.quality" class="wa-quality">quality: {{ String(fnStatus.phone.quality).toLowerCase() }}</span></template>
-          <template v-else-if="fnStatus && !fnStatus.hasToken"><b>Token missing.</b>&nbsp;Add a permanent access token in step {{ stepMap.token.num }}, then Save.</template>
-          <template v-else-if="fnStatus && !fnStatus.configured"><b>Almost there.</b>&nbsp;Enter your Phone number ID in step {{ stepMap.product.num }}, then Save.</template>
-          <template v-else-if="fnStatus?.phoneError"><b>Token/number problem:</b>&nbsp;{{ fnStatus.phoneError }}</template>
-          <template v-else>Work through the steps below — no Meta experience needed.</template>
+        <div v-if="connectedOk && !filled(cfg.waba_id)" class="wa-note warn">
+          <Info :size="16" /> Add your WhatsApp Business Account ID under WhatsApp number to use marketing templates.
         </div>
-        <button v-if="readiness?.delivery_enabled !== false" class="btn btn-secondary btn-sm" :disabled="checking" @click="refreshStatus"><RefreshCw :size="13" /> Recheck</button>
-      </div>
-      <!-- Connected for sending, but the WABA ID is missing → marketing templates can't load.
-           This is the exact state that makes the composer show the "couldn't load templates" fallback. -->
-      <div v-if="connectedOk && !filled(cfg.waba_id)" class="wa-warn">
-        <Info :size="14" />
-        <span>Your number is connected, but the <b>WhatsApp Business Account ID</b> is still empty — so marketing templates can't be listed, created or sent yet. Add it in step {{ stepMap.product?.num }} below (same Meta “API Setup” screen as your Phone number ID), then Save.</span>
-      </div>
-      <div v-if="!isPlatform" class="wa-note">
-        <Info :size="13" />
-        <span>This connects your number for <b>your own WhatsApp marketing</b>. Booking notifications to your customers are always sent from Bookboll's number — nothing to set up for those.</span>
-      </div>
-    </div>
-
-    <!-- B) Setup steps -->
-    <div class="wa-wizard">
-
-      <!-- Step: Create your Meta app -->
-      <div class="card wa-step-card" :class="{ done: stepMap.app.done, open: openStep === 'app' }">
-        <button type="button" class="wa-step-head" :aria-expanded="openStep === 'app'" @click="toggleStep('app')">
-          <span class="wa-step-num"><Check v-if="stepMap.app.done" :size="14" /><template v-else>{{ stepMap.app.num }}</template></span>
-          <span class="wa-step-title">Create your Meta app</span>
-          <ChevronDown :size="16" class="wa-chev" />
-        </button>
+        <div v-if="!isPlatform" class="wa-note">
+          <Info :size="15" /> Your number is used for campaigns. Bookboll sends booking notifications separately.
+        </div>
+        <h2 ref="stepTitle" tabindex="-1">{{ stepMap[openStep].title }}</h2>
         <div v-show="openStep === 'app'" class="wa-step-body">
-          <p class="wa-lead">Everything WhatsApp runs through a free Meta “app” — a container you create once on Meta's developer site. No coding involved.</p>
+          <p class="wa-lead">Enter the app details from Meta for Developers.</p>
           <details class="wa-help">
             <summary><HelpCircle :size="14" /> Where do I find this?</summary>
             <ol>
@@ -337,7 +347,7 @@ async function copyCmd(text, key) {
             <label class="wa-field">
               <span>App ID <i v-if="!isPlatform" class="wa-opt">optional</i> <Check v-if="filled(cfg.app_id)" :size="13" class="wa-okck" /></span>
               <input class="wa-input" v-model.trim="cfg.app_id" placeholder="e.g. 1089216549371284" spellcheck="false" inputmode="numeric" />
-              <em>{{ isPlatform ? 'App settings → Basic → “App ID”.' : 'Just for your own reference — everything works without it.' }}</em>
+              <em>{{ isPlatform ? 'App settings → Basic → “App ID”.' : 'For your reference only.' }}</em>
             </label>
             <label class="wa-field">
               <span>App secret <Check v-if="filled(cfg.app_secret)" :size="13" class="wa-okck" /></span>
@@ -345,21 +355,12 @@ async function copyCmd(text, key) {
                 <input class="wa-input" :type="showSecret ? 'text' : 'password'" v-model.trim="cfg.app_secret" placeholder="Click “Show” in Meta, then paste" spellcheck="false" autocomplete="off" />
                 <button type="button" class="wa-eye" :aria-label="showSecret ? 'Hide app secret' : 'Show app secret'" @click="showSecret = !showSecret"><component :is="showSecret ? EyeOff : Eye" :size="15" /></button>
               </div>
-              <em><ShieldCheck :size="11" style="vertical-align:-1px" /> Used to verify that webhook calls really come from Meta.</em>
+              <em><ShieldCheck :size="11" style="vertical-align:-1px" /> Verifies delivery updates from Meta.</em>
             </label>
           </div>
         </div>
-      </div>
-
-      <!-- Step: Add the WhatsApp product / your number -->
-      <div class="card wa-step-card" :class="{ done: stepMap.product.done, open: openStep === 'product' }">
-        <button type="button" class="wa-step-head" :aria-expanded="openStep === 'product'" @click="toggleStep('product')">
-          <span class="wa-step-num"><Check v-if="stepMap.product.done" :size="14" /><template v-else>{{ stepMap.product.num }}</template></span>
-          <span class="wa-step-title">{{ stepMap.product.title }}</span>
-          <ChevronDown :size="16" class="wa-chev" />
-        </button>
         <div v-show="openStep === 'product'" class="wa-step-body">
-          <p class="wa-lead">Adding the free WhatsApp product to your app gives you a sender phone number and the two IDs below.</p>
+          <p class="wa-lead">Find both IDs in your Meta app under WhatsApp → API Setup.</p>
           <details class="wa-help">
             <summary><HelpCircle :size="14" /> Where do I find this?</summary>
             <ol>
@@ -375,17 +376,17 @@ async function copyCmd(text, key) {
             <label class="wa-field">
               <span>Phone number ID <Check v-if="filled(cfg.phone_number_id)" :size="13" class="wa-okck" /></span>
               <input class="wa-input" v-model.trim="cfg.phone_number_id" placeholder="e.g. 1194070043783253" spellcheck="false" inputmode="numeric" />
-              <em>WhatsApp → API Setup → “Phone number ID”. Not the phone number itself.</em>
+              <em>Use the ID shown below your sender number.</em>
             </label>
             <label class="wa-field">
-              <span>WhatsApp Business account ID <i class="wa-req">required for marketing</i> <Check v-if="filled(cfg.waba_id)" :size="13" class="wa-okck" /></span>
-              <input class="wa-input" :class="{ 'wa-input-need': !filled(cfg.waba_id) }" v-model.trim="cfg.waba_id" placeholder="WABA ID — same API Setup screen" spellcheck="false" inputmode="numeric" />
-              <em><b>Templates won't load or send without this.</b> It's on the same WhatsApp → API Setup screen as the Phone number ID, labelled “WhatsApp Business Account ID” (a long number). Paste it, then Save.</em>
+              <span>WhatsApp Business account ID <Check v-if="filled(cfg.waba_id)" :size="13" class="wa-okck" /></span>
+              <input class="wa-input" :class="{ 'wa-input-need': !filled(cfg.waba_id) }" v-model.trim="cfg.waba_id" placeholder="WhatsApp Business Account ID" spellcheck="false" inputmode="numeric" />
+              <em>Required to load and send campaign templates.</em>
             </label>
             <label class="wa-field">
               <span>Your WhatsApp number <i class="wa-opt">optional</i> <Check v-if="filled(cfg.display_number)" :size="13" class="wa-okck" /></span>
               <input class="wa-input" v-model.trim="cfg.display_number" placeholder="e.g. +974 5031 8233" spellcheck="false" />
-              <em>The sender number itself — just for display here.</em>
+              <em>For display only.</em>
             </label>
             <label v-if="isPlatform" class="wa-field">
               <span>Business Manager ID <i class="wa-opt">optional</i> <Check v-if="filled(cfg.business_id)" :size="13" class="wa-okck" /></span>
@@ -394,17 +395,8 @@ async function copyCmd(text, key) {
             </label>
           </div>
         </div>
-      </div>
-
-      <!-- Step: Permanent access token -->
-      <div class="card wa-step-card" :class="{ done: stepMap.token.done, open: openStep === 'token' }">
-        <button type="button" class="wa-step-head" :aria-expanded="openStep === 'token'" @click="toggleStep('token')">
-          <span class="wa-step-num"><Check v-if="stepMap.token.done" :size="14" /><template v-else>{{ stepMap.token.num }}</template></span>
-          <span class="wa-step-title">Create a permanent access token</span>
-          <ChevronDown :size="16" class="wa-chev" />
-        </button>
         <div v-show="openStep === 'token'" class="wa-step-body">
-          <p class="wa-lead">The access token is the password used to send your messages. The token Meta shows on the API Setup page <b>expires after 24 hours</b> — don't launch with it. Make a permanent one instead:</p>
+          <p class="wa-lead">Use a permanent system user token for campaigns. Temporary tokens expire after 24 hours.</p>
           <details class="wa-help">
             <summary><HelpCircle :size="14" /> Where do I find this?</summary>
             <ol>
@@ -429,20 +421,11 @@ async function copyCmd(text, key) {
           </div>
           <div v-if="isPlatform && !filled(cfg.access_token) && fnStatus?.tokenSource === 'secret'" class="wa-note ok">
             <Check :size="13" />
-            <span>A token is already set as a function secret — you can leave this empty, or paste one here to manage it from the dashboard instead.</span>
+            <span>A token is configured on the server. Leave this empty to keep using it.</span>
           </div>
         </div>
-      </div>
-
-      <!-- Delivery receipts for this sender -->
-      <div class="card wa-step-card" :class="{ done: stepMap.webhook.done, open: openStep === 'webhook' }">
-        <button type="button" class="wa-step-head" :aria-expanded="openStep === 'webhook'" @click="toggleStep('webhook')">
-          <span class="wa-step-num"><Check v-if="stepMap.webhook.done" :size="14" /><template v-else>{{ stepMap.webhook.num }}</template></span>
-          <span class="wa-step-title">Connect delivery updates</span>
-          <ChevronDown :size="16" class="wa-chev" />
-        </button>
         <div v-show="openStep === 'webhook'" class="wa-step-body">
-          <p class="wa-lead">Connect your Meta app so campaign reports can show deliveries, reads and failures. Save your app secret and verify token here, then add the callback URL and verify token in Meta.</p>
+          <p class="wa-lead">Connect Meta to track delivery, reads and failures.</p>
           <details class="wa-help">
             <summary><HelpCircle :size="14" /> Where do I paste these?</summary>
             <ol>
@@ -456,7 +439,7 @@ async function copyCmd(text, key) {
             <div class="wa-field wa-col-2">
               <span>Callback URL <Check v-if="!!CALLBACK_URL" :size="13" class="wa-okck" /></span>
               <div class="wa-copy-row">
-                <input class="wa-input wa-ro" :value="CALLBACK_URL" readonly spellcheck="false" @focus="$event.target.select()" />
+                <input class="wa-input wa-ro" :value="CALLBACK_URL" readonly aria-label="Callback URL" spellcheck="false" @focus="$event.target.select()" />
                 <button type="button" class="btn btn-secondary" @click="copyCmd(CALLBACK_URL, 'cb')"><Check v-if="copied === 'cb'" :size="14" /><Copy v-else :size="14" /> Copy</button>
               </div>
               <em>Paste into Meta exactly as shown.</em>
@@ -464,60 +447,56 @@ async function copyCmd(text, key) {
             <div class="wa-field wa-col-2">
               <span>Verify token <Check v-if="filled(cfg.verify_token)" :size="13" class="wa-okck" /></span>
               <div class="wa-copy-row">
-                <input class="wa-input" v-model.trim="cfg.verify_token" placeholder="Click Generate →" spellcheck="false" />
+                <input class="wa-input" v-model.trim="cfg.verify_token" type="password" autocomplete="off" aria-label="Verify token" placeholder="Generate or paste a token" spellcheck="false" />
                 <button v-if="!filled(cfg.verify_token)" type="button" class="btn btn-secondary" @click="genVerify">Generate</button>
                 <button v-else type="button" class="btn btn-secondary" @click="copyCmd(cfg.verify_token, 'vt')"><Check v-if="copied === 'vt'" :size="14" /><Copy v-else :size="14" /> Copy</button>
               </div>
-              <em>Any secret phrase works — Generate makes a strong one.</em>
+              <em>Copy this token into your Meta webhook settings.</em>
             </div>
           </div>
           <div class="wa-note warn">
             <Info :size="13" />
-            <span><b>Save this page BEFORE clicking “Verify and save” in Meta.</b> Meta checks the verify token against what's stored here — if you haven't saved yet, verification fails.</span>
+            <span>Save your app secret and verify token here before you select “Verify and save” in Meta.</span>
           </div>
-          <button class="btn btn-primary wa-inline-save" :disabled="saving" @click="save">
-            <Loader v-if="saving" :size="14" class="wa-spin" /> {{ saving ? 'Saving…' : 'Save now' }}
-          </button>
         </div>
-      </div>
-
-      <!-- Step: Save & test -->
-      <div class="card wa-step-card" :class="{ done: stepMap.test.done, open: openStep === 'test' }">
-        <button type="button" class="wa-step-head" :aria-expanded="openStep === 'test'" @click="toggleStep('test')">
-          <span class="wa-step-num"><Check v-if="stepMap.test.done" :size="14" /><template v-else>{{ stepMap.test.num }}</template></span>
-          <span class="wa-step-title">{{ readiness?.delivery_enabled === false ? 'Save sender settings' : 'Save & test' }}</span>
-          <ChevronDown :size="16" class="wa-chev" />
-        </button>
         <div v-show="openStep === 'test'" class="wa-step-body">
-          <p class="wa-lead">{{ readiness?.delivery_enabled === false ? 'Save your details for this sender.' : 'Save your details, recheck the connection, then send a test message to your own number.' }}</p>
-          <div class="wa-save-row">
-            <button class="btn btn-primary" :disabled="saving" @click="save">
-              <Loader v-if="saving" :size="14" class="wa-spin" /> {{ saving ? 'Saving…' : 'Save settings' }}
-            </button>
-            <button v-if="readiness?.delivery_enabled !== false" class="btn btn-secondary" :disabled="checking" @click="refreshStatus"><RefreshCw :size="13" /> Recheck connection</button>
-            <span v-if="connectedOk" class="wa-chip ok"><Check :size="12" /> Connected</span>
-          </div>
-
-          <template v-if="readiness?.delivery_enabled !== false">
-          <div class="wa-sec wa-sec-gap"><Send :size="14" /> Send a test message</div>
-          <div class="wa-test">
-            <input class="wa-input" v-model.trim="testTo" placeholder="97450318233 (digits, with country code)" spellcheck="false" />
-            <input class="wa-input wa-test-tpl" v-model.trim="testTemplate" placeholder="hello_world" spellcheck="false" title="Template name" />
-            <input class="wa-input wa-test-lang" v-model.trim="testLang" placeholder="en_US" spellcheck="false" title="Template language" />
-            <button class="btn btn-primary" :disabled="testing" @click="sendTest">
-              <Loader v-if="testing" :size="14" class="wa-spin" /><Send v-else :size="14" /> {{ testing ? 'Sending…' : 'Send test' }}
+          <p class="wa-lead">Check your details before saving. Select a field to make changes.</p>
+          <div class="wa-review">
+            <button v-for="item in reviewFields" :key="item.label" type="button" @click="selectStep(item.step)">
+              <span>{{ item.label }}</span>
+              <span :class="{ supplied: item.ok }"><Check v-if="item.ok" :size="14" />{{ item.ok ? 'Added' : 'Missing' }}</span>
+              <ChevronRight :size="15" />
             </button>
           </div>
-          <div class="wa-note">
-            <Info :size="13" />
-            <span>Sends a <b>real</b> WhatsApp message using the built-in <code>hello_world</code> template. While your Meta app is in test mode, only numbers on your test-recipient list can receive it — add yours on WhatsApp → API Setup (the “To” field).</span>
-          </div>
-
-          </template>
-          <RouterLink class="wa-history-link" to="/whatsapp">View recent sends</RouterLink>
         </div>
+        <footer class="wa-actions">
+          <button v-if="stepMap[openStep].num > 1" type="button" class="btn btn-secondary wa-back" @click="selectStep(steps[stepMap[openStep].num - 2].key)">
+            <ArrowLeft :size="15" /> Back
+          </button>
+          <button type="button" class="btn" :class="openStep === 'test' ? 'btn-primary' : 'btn-secondary'" :disabled="saving" @click="save">
+            <Loader v-if="saving" :size="16" class="wa-spin" /><Save v-else :size="16" /> {{ saving ? 'Saving…' : 'Save settings' }}
+          </button>
+          <button v-if="openStep !== 'test'" type="button" class="btn btn-primary" @click="selectStep(steps[stepMap[openStep].num].key)">
+            Next <ArrowRight :size="15" />
+          </button>
+        </footer>
+        <section v-if="openStep === 'test' && !deliveryOff" class="wa-test">
+          <h3><Send :size="17" /> Send a test message</h3>
+          <p class="wa-lead">This sends a real WhatsApp message. In Meta test mode, use a number on your test recipient list.</p>
+          <div class="wa-grid">
+            <label class="wa-field wa-col-2"><span>Recipient with country code</span>
+              <input class="wa-input" v-model.trim="testTo" placeholder="97450318233" inputmode="tel" spellcheck="false" />
+            </label>
+            <label class="wa-field"><span>Template name</span><input class="wa-input" v-model.trim="testTemplate" placeholder="hello_world" spellcheck="false" /></label>
+            <label class="wa-field"><span>Template language</span><input class="wa-input" v-model.trim="testLang" placeholder="en_US" spellcheck="false" /></label>
+          </div>
+          <button type="button" class="btn btn-secondary" :disabled="testing || saving || edited" @click="sendTest">
+            <Loader v-if="testing" :size="14" class="wa-spin" /><Send v-else :size="14" /> {{ testing ? 'Sending…' : 'Send test' }}
+          </button>
+          <span v-if="edited" class="wa-note">Save your changes first.</span>
+        </section>
       </div>
-    </div>
+    </section>
 
     <WaTemplateManager v-if="readiness?.ready && readiness.delivery_enabled" :key="senderKey + ':' + templateVersion"
       :owner-id="ownerId" :can-manage-campaigns="canCreate && isPremium" :check-queue-on-open="!campaignSetup && templateVersion === 0" />
@@ -526,129 +505,137 @@ async function copyCmd(text, key) {
 </template>
 
 <style scoped>
-.page-sub { color: var(--text-muted); font-size: 13.5px; margin-top: 4px; max-width: 640px; }
-.wa-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:16px; }
-.wa-heading .page-title { display:flex; align-items:center; gap:9px; }
-.wa-heading .page-title svg { color:var(--positive-ink, #15803d); }
-.wa-header-actions, .wa-feedback { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
-.wa-feedback { margin:12px 0; color:var(--text-muted); }
-.wa-next { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:16px; padding:16px 20px; border-inline-start:3px solid var(--primary); background:var(--surface); border-radius:4px; }
-.wa-next h2 { font-size:17px; margin:0; }
-.wa-next p, .wa-next ul { font-size:13px; margin:5px 0 0; line-height:1.5; }
+.whatsapp { --green:#00755e; --tint:#e0f6ed; --edge:#a5dfc9; }
+html.adm-dark .whatsapp { --green:#6fe4bd; --tint:#123d39; --edge:#246553; }
+.whatsapp :is(button,a,summary):focus-visible { outline:3px solid var(--primary); outline-offset:2px; }
+.wa-spin { animation:waspin 1s linear infinite; }
+@keyframes waspin { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce) { .wa-spin { animation:none; } }
+.wa-feedback,.wa-next { display:flex; gap:12px; align-items:center; flex-wrap:wrap; padding:18px; margin-bottom:16px; border:1px solid var(--border); background:var(--surface); border-radius:15px; font-size:14px; }
+.wa-next { justify-content:space-between; }
+.wa-next h2 { font-size:18px; }
+.wa-next p,.wa-next ul { margin:5px 0 0; font-size:13px; }
 .wa-next ul { padding-inline-start:18px; }
-.wa-views a:focus-visible, .wa-header-actions button:focus-visible, .wa-next button:focus-visible { outline:2px solid var(--primary); outline-offset:3px; }
-.wa-views { display:flex; flex-wrap:wrap; gap:4px 18px; border-bottom:1px solid var(--border); margin:4px 0 20px; }
-.wa-views a { color:var(--text-muted); padding:10px 0; font-size:13px; text-decoration:none; border-bottom:2px solid transparent; }
-.wa-views a[aria-current="page"] { color:var(--primary); border-color:currentColor; font-weight:700; }
-.wa-history-link { display:inline-block; margin-top:12px; }
-.wa-spin { animation: waspin 1s linear infinite; }
-@keyframes waspin { to { transform: rotate(360deg); } }
+.wa-views { display:flex; align-items:stretch; gap:12px; border-bottom:1px solid var(--border); margin-bottom:20px; }
+.wa-views a { display:flex; align-items:center; gap:8px; color:var(--text-muted); text-decoration:none; font-size:14px; font-weight:600; padding:12px 14px 14px; border-radius:10px 10px 0 0; border-bottom:3px solid transparent; margin-bottom:-1px; }
+.wa-views a:hover { background:var(--surface); color:var(--text); }
+.wa-views a[aria-current="page"] { color:var(--green); border-color:var(--green); }
+.wa-setup {
+  display:grid; grid-template-columns:clamp(260px,25%,315px) minmax(0,1fr); margin-bottom:20px;
+  border:1px solid var(--border); background:var(--surface); border-radius:18px; overflow-wrap:anywhere;
+}
+.wa-rail { border-inline-end:1px solid var(--border); padding:25px 16px; }
+.wa-steps-heading { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:6px; margin:0 8px 18px; }
+.wa-steps-heading h2 { margin:0; font-size:17px; letter-spacing:-.025em; }
+.wa-steps-heading span { font-size:12px; color:var(--text-muted); }
+.wa-steps { display:grid; gap:6px; }
+.wa-steps button {
+  display:flex; align-items:center; gap:11px; padding:11px; cursor:pointer; text-align:start; font:inherit;
+  font-weight:600; color:var(--text); font-size:14px; background:transparent; border:1px solid transparent; border-radius:12px;
+}
+.wa-steps button:hover { background:var(--bg); }
+.wa-steps button[aria-current] { background:var(--tint); color:var(--green); border-color:var(--edge); }
+.step-icon { flex:none; display:grid; place-items:center; width:34px; height:34px; background:var(--bg); color:var(--text-muted); border-radius:10px; }
+.done .step-icon { color:var(--green); background:var(--tint); }
+[aria-current] .step-icon { color:#fff; background:#008368; }
+.step-name { flex:1; }
+.step-short { display:none; }
+.step-done,.wa-okck,.wa-review .supplied { color:var(--green); }
+.step-next { color:var(--text-muted); }
+.wa-editor { min-width:0; padding:24px 28px; }
+.wa-editor h2 { font-size:22px; letter-spacing:-.03em; margin:22px 0 5px; line-height:1.25; outline:none; scroll-margin-top:95px; }
+.wa-status,.wa-note,.wa-lead,.wa-field em { color:var(--text-muted); line-height:1.5; font-size:13px; }
+.wa-status,.wa-note { display:flex; gap:10px; align-items:flex-start; }
+.wa-status { padding:13px 15px; background:var(--bg); border-radius:12px; align-items:center; }
+.wa-status > div { flex:1; }
+.wa-status b { font-size:14px; color:var(--text); display:block; }
+.wa-status.connected { background:var(--tint); }
+.wa-status.connected b,.wa-status.connected svg { color:var(--green); }
+.wa-status > svg,.wa-note > svg { flex:none; }
+.wa-note { margin-top:12px; align-items:baseline; }
+.wa-note.warn { color:var(--warning-ink); background:var(--warning-bg); border-radius:10px; padding:10px 12px; }
+.wa-lead { margin:0 0 16px; font-size:14px; }
+.wa-help { margin-bottom:17px; font-size:13px; }
+.wa-help summary { display:flex; align-items:center; gap:6px; width:fit-content; cursor:pointer; font-weight:600; color:var(--green); list-style:none; }
+.wa-help summary::-webkit-details-marker { display:none; }
+.wa-help ol { padding:12px 14px; padding-inline-start:30px; border-radius:10px; background:var(--bg); margin:9px 0 0; line-height:1.55; }
+.wa-help li + li { margin-top:6px; }
+.wa-help code { white-space:normal; }
+.wa-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px 14px; align-items:start; }
+.wa-col-2 { grid-column:1/-1; }
+.wa-field { display:flex; flex-direction:column; gap:7px; min-width:0; }
+.wa-field > span { display:flex; align-items:center; flex-wrap:wrap; gap:5px; font-size:13px; font-weight:650; }
+.wa-opt,.wa-field em { font-size:12px; color:var(--text-muted); font-style:normal; font-weight:400; }
+.wa-input { min-width:0; width:100%; border:1px solid var(--border); border-radius:9px; padding:10px 12px; min-height:43px; font:inherit; font-size:14px; background:var(--surface); color:var(--text); }
+.wa-input:focus { outline:2px solid var(--green); outline-offset:1px; }
+.wa-input.wa-ro { background:var(--bg); }
+.wa-pass { position:relative; }
+.wa-pass .wa-input { padding-inline-end:45px; }
+.wa-eye { position:absolute; inset-inline-end:3px; top:1px; display:grid; place-items:center; width:40px; height:40px; border:none; background:none; cursor:pointer; color:var(--text-muted); }
+.wa-copy-row { display:flex; gap:8px; }
+.wa-copy-row .wa-input { flex:1; }
+.wa-review { border:1px solid var(--border); border-radius:12px; }
+.wa-review button {
+  display:flex; align-items:center; gap:10px; width:100%; background:transparent; text-align:start; cursor:pointer;
+  font:inherit; color:var(--text); font-size:14px; padding:13px 15px; border:none;
+}
+.wa-review button:first-child { border-radius:11px 11px 0 0; }
+.wa-review button:last-child { border-radius:0 0 11px 11px; }
+.wa-review button + button { border-top:1px solid var(--border); }
+.wa-review button:hover { background:var(--bg); }
+.wa-review button span + span { display:flex; align-items:center; gap:5px; font-size:13px; font-weight:600; margin-inline-start:auto; }
+.wa-review button > svg { flex:none; color:var(--text-muted); }
+.wa-actions { display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:flex-end; margin-top:24px; padding-top:18px; border-top:1px solid var(--border); }
+.wa-actions .btn-primary { color:white; background:#00775e; border-color:transparent; }
+.wa-actions .btn-primary:hover { background:#005945; }
+.wa-back { margin-inline-end:auto; }
+.wa-test { margin-top:24px; padding-top:18px; border-top:1px solid var(--border); }
+.wa-test h3 { display:flex; gap:8px; align-items:center; font-size:16px; margin:0 0 8px; }
+.wa-test .btn { margin-top:14px; }
+.whatsapp:dir(rtl) :is(.step-next,.wa-actions svg.lucide-arrow-left,.wa-actions svg.lucide-arrow-right,.wa-review button > svg) { transform:scaleX(-1); }
 
-
-.wa-card { padding: 16px 20px; margin-bottom: 14px; }
-
-/* Connection checklist header */
-.wa-check-top { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
-.wa-prog { min-width: 200px; }
-.wa-prog-label { display: flex; align-items: baseline; gap: 8px; margin-bottom: 7px; }
-.wa-prog-label b { font-size: 14.5px; }
-.wa-prog-count { font-size: 12px; font-weight: 700; color: var(--text-muted); }
-.wa-prog-bar { width: 220px; max-width: 100%; height: 7px; background: var(--border, #e2e8f0); border-radius: 999px; overflow: hidden; }
-.wa-prog-bar i { display: block; height: 100%; background: #25d366; border-radius: 999px; transition: width .3s; }
-.wa-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 800; border-radius: 999px; padding: 7px 15px; }
-.wa-pill.ok { background: var(--positive-bg, #dcfce7); color: var(--positive-ink, #166534); }
-.wa-pill.off { background: var(--bg); color: var(--text-muted); border: 1px solid var(--border); }
-.wa-pill.busy { background: var(--bg); color: var(--text-muted); }
-.wa-check-sub { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border-top: 1px solid var(--border); margin-top: 13px; padding-top: 12px; }
-.wa-status-main { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; font-size: 13px; flex-wrap: wrap; }
-.wa-quality { margin-left: 8px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--text-muted); background: var(--bg); border-radius: 999px; padding: 2px 8px; }
-.wa-chip { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .03em; color: var(--text-muted); background: var(--bg); border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px; white-space: nowrap; }
-.wa-chip.ok { background: var(--positive-bg, #dcfce7); color: var(--positive-ink, #166534); border-color: #86efac; display: inline-flex; align-items: center; gap: 4px; }
-
-/* Wizard step cards */
-.wa-wizard { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
-.wa-step-card { padding: 0; overflow: hidden; }
-.wa-step-head { width: 100%; display: flex; align-items: center; gap: 12px; padding: 13px 16px; min-height: 50px; background: none; border: none; cursor: pointer; text-align: left; font: inherit; color: var(--text); }
-.wa-step-head:hover { background: var(--bg); }
-.wa-step-num { width: 27px; height: 27px; border-radius: 50%; background: var(--bg); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 12.5px; flex-shrink: 0; color: var(--text-muted); }
-.wa-step-card.done .wa-step-num { background: var(--positive-bg, #dcfce7); border-color: #86efac; color: var(--positive-ink, #16a34a); }
-.wa-step-title { flex: 1; font-weight: 700; font-size: 14px; line-height: 1.35; }
-.wa-step-sub { display: block; font-weight: 600; font-size: 11.5px; color: var(--text-muted); }
-.wa-chev { color: var(--text-muted); flex-shrink: 0; transition: transform .15s; }
-.wa-step-card.open .wa-chev { transform: rotate(180deg); }
-.wa-step-body { border-top: 1px solid var(--border); padding: 14px 16px 16px; }
-.wa-lead { font-size: 13px; color: var(--text-muted); line-height: 1.55; margin: 0 0 11px; }
-.wa-lead b { color: var(--text); }
-
-/* "Where do I find this?" help */
-.wa-help { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 13px; font-size: 12.5px; }
-.wa-help summary { display: flex; align-items: center; gap: 7px; padding: 10px 13px; min-height: 40px; cursor: pointer; font-weight: 700; color: var(--text); list-style: none; user-select: none; }
-.wa-help summary::-webkit-details-marker { display: none; }
-.wa-help ol { margin: 0; padding: 0 16px 12px 32px; line-height: 1.75; color: var(--text); }
-.wa-help li + li { margin-top: 3px; }
-.wa-help code { background: var(--surface, #ffffff); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; font-size: 11.5px; }
-
-.wa-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.wa-col-2 { grid-column: span 2; }
-@media (max-width: 720px) { .wa-grid { grid-template-columns: 1fr; } .wa-col-2 { grid-column: span 1; } }
-.wa-field { display: flex; flex-direction: column; gap: 5px; }
-.wa-field > span { display: flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700; color: var(--text-muted); }
-.wa-okck { color: var(--positive-ink, #16a34a); flex-shrink: 0; }
-.wa-opt { font-style: normal; font-weight: 600; color: var(--text-light, #94a3b8); text-transform: none; }
-.wa-req { font-style: normal; font-weight: 700; color: var(--warning-ink, #b45309); background: var(--warning-bg, #fffbeb); border: 1px solid var(--warning-border, #fde68a); border-radius: 999px; padding: 1px 7px; text-transform: none; font-size: 11px; }
-.wa-input-need { border-color: #fcd34d; background: #fffdf5; }
-.wa-warn { display: flex; align-items: flex-start; gap: 7px; font-size: 12.5px; color: var(--warning-ink, #92400e); background: var(--warning-bg, #fffbeb); border: 1px solid var(--warning-border, #fde68a); border-radius: 10px; padding: 10px 12px; margin-top: 10px; line-height: 1.5; }
-.wa-warn svg { flex-shrink: 0; margin-top: 1px; }
-.wa-warn b { color: var(--text, #0f172a); }
-.wa-field em { font-size: 11.5px; color: var(--text-light, #94a3b8); font-style: normal; }
-.wa-field em code { font-size: 10.5px; }
-.wa-input { width: 100%; border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; font-size: 13.5px; background: var(--surface, #ffffff); font-family: inherit; }
-.wa-input:focus { outline: none; border-color: #25d366; }
-.wa-input.wa-ro { background: var(--bg); color: var(--text-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
-.wa-pass { position: relative; }
-.wa-pass .wa-input { padding-right: 38px; }
-.wa-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: none; background: transparent; color: var(--text-light, #94a3b8); cursor: pointer; padding: 4px; display: inline-flex; }
-.wa-eye:hover { color: var(--text); }
-.wa-copy-row { display: flex; gap: 8px; }
-.wa-copy-row .wa-input { flex: 1; min-width: 0; }
-.wa-copy-row .btn { flex-shrink: 0; }
-.wa-inline-save { margin-top: 12px; }
-.wa-save-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-
-.wa-note { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; color: var(--text-muted); margin-top: 10px; line-height: 1.55; }
-.wa-note svg { flex-shrink: 0; margin-top: 2px; }
-.wa-note.ok { color: var(--positive-ink, #166534); }
-.wa-note.warn { color: var(--warning-ink, #92400e); background: var(--warning-bg, #fffbeb); border: 1px solid var(--warning-border, #fde68a); border-radius: 10px; padding: 10px 12px; }
-.wa-note code { background: var(--bg); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; font-size: 11px; }
-
-.wa-sec { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); margin-bottom: 12px; }
-.wa-sec-gap { margin-top: 18px; }
-
-.wa-test { display: flex; gap: 8px; flex-wrap: wrap; }
-.wa-test .wa-input { max-width: 260px; }
-.wa-test-tpl { max-width: 170px !important; }
-.wa-test-lang { max-width: 90px !important; }
-
-
-/* Phone (≤600px) — 344px-safe tweaks, mobile only */
-@media (max-width: 600px) {
-  .wa-header-actions { width:100%; }
-  .wa-header-actions .btn, .wa-next .btn { min-height:44px; justify-content:center; flex:1; }
-  .wa-next { align-items:stretch; }
-  .wa-input, .wa-input.wa-ro { font-size: 16px; }    /* iOS: prevent zoom-on-focus (incl. readonly callback URL, which is focusable) */
-  .wa-card { padding: 14px; }
-  .wa-step-head { padding: 13px 14px; }
-  .wa-step-body { padding: 13px 14px 15px; }
-  .wa-eye { padding: 10px 8px; }                     /* bigger touch target, still absolute */
-  .wa-check-top { flex-direction: column; align-items: stretch; }
-  .wa-prog-bar { width: 100%; }
-  .wa-pill { justify-content: center; min-height: 40px; }
-  .wa-check-sub .btn { width: 100%; justify-content: center; min-height: 44px; }
-  .wa-copy-row { flex-wrap: wrap; }
-  .wa-copy-row .btn { flex: 1; min-height: 44px; justify-content: center; }
-  .wa-save-row .btn, .wa-inline-save { width: 100%; min-height: 44px; justify-content: center; }
-  .wa-test { flex-direction: column; }
-  .wa-test .wa-input, .wa-test-tpl, .wa-test-lang { max-width: 100% !important; }
-  .wa-test .btn { width: 100%; min-height: 44px; justify-content: center; }
+@media(max-width:1100px) {
+  .wa-editor { padding:20px; }
+  .wa-grid { grid-template-columns:minmax(0,1fr); }
+}
+@media(max-width:900px) {
+  .wa-setup { grid-template-columns:minmax(0,1fr); }
+  .wa-rail { border-inline-end:none; border-bottom:1px solid var(--border); padding:17px; }
+  .wa-steps-heading { margin:0 0 12px; }
+  .wa-steps { grid-template-columns:repeat(5,minmax(0,1fr)); }
+  .wa-steps button { position:relative; flex-direction:column; gap:5px; font-size:12px; text-align:center; padding:8px 2px; }
+  .step-next { display:none; }
+  .step-done { position:absolute; top:2px; inset-inline-end:3px; width:15px; height:15px; padding:2px; border-radius:50%; background:var(--surface); }
+  .wa-views { gap:3px; }
+  .wa-views a { padding-inline:8px; font-size:13px; }
+}
+@media(max-width:650px) {
+  .wa-views { display:grid; grid-template-columns:1fr 1.15fr 1.3fr; margin-bottom:14px; }
+  .wa-views a { flex-direction:column; padding:9px 2px; gap:5px; text-align:center; line-height:1.3; font-size:12px; text-wrap:balance; }
+  .wa-views a[aria-current="page"] { background:var(--tint); }
+  .wa-setup { border-radius:15px; }
+  .wa-rail,.wa-editor { padding:14px; }
+  .wa-steps button { padding:6px 0; }
+  .step-name { display:none; }
+  .step-short { display:block; font-size:11px; }
+  .wa-steps { gap:2px; }
+  .wa-steps button { padding-inline:0; }
+  .wa-views a { justify-content:flex-start; }
+  .wa-views a:nth-child(2) { padding-inline:6px; }
+  .wa-editor h2 { font-size:20px; margin-top:16px; }
+  .wa-actions { gap:6px; margin-top:14px; padding-top:14px; }
+  .wa-review button { padding:12px 10px; font-size:13px; gap:6px; }
+  .wa-review button span + span { font-size:12px; }
+  .wa-actions .btn { min-height:44px; padding-inline:10px; font-size:13px; gap:5px; }
+  .wa-status { padding:10px; font-size:12px; flex-wrap:wrap; align-items:flex-start; }
+  .wa-status > div { min-width:70%; }
+  .wa-status > svg { margin-top:2px; }
+  .wa-input { font-size:16px; }
+}
+@media(max-width:415px) {
+  .step-short { font-size:10px; }
+  .wa-actions .btn svg { display:none; }
+  .wa-actions .btn { padding-inline:8px; font-size:12px; }
+  .wa-rail,.wa-editor { padding:12px; }
 }
 </style>

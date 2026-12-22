@@ -63,3 +63,30 @@ test('unavailable campaign details have no message rows or sender-wide fallback'
   assert.equal(vm.error.value,'This campaign is unavailable.')
   assert.deepEqual(vm.rows.value,[]); assert.equal(calls.length,1)
 })
+test('read rate uses delivered messages and distinguishes zero reads from no delivery data',async t=>{
+  const {vm} = mount(t,{view:'campaigns',read:async()=>success({campaigns:[],pagination})})
+  await tick()
+  assert.equal(vm.readRate({sent:10,delivered:8,read:2}),0.25)
+  assert.equal(vm.readRate({delivered:8,read:0}),0)
+  assert.equal(vm.rateLabel({delivered:0,read:0}),'—')
+  assert.equal(vm.rateLabel({delivered:3,read:null}),'—')
+  assert.equal(vm.rateLabel(null),'—')
+})
+test('campaign drilldown returns to the original page size and position',async t=>{
+  const {vm,route} = mount(t,{view:'campaigns',query:{page:'3',per_page:'50'},read:async()=>success({campaigns:[],outbound:[],pagination})})
+  await tick()
+  route.query = vm.campaignLink(7).query
+  await tick()
+  assert.equal(vm.campaignId.value,'7')
+  assert.equal(vm.page.value,1)
+  await vm.updateQuery({page:2,per_page:30,status:'failed'})
+  assert.deepEqual(vm.backLink.value,{path:'/whatsapp',query:{view:'campaigns',page:3,per_page:50}})
+})
+test('masked rows never fall back to the underlying recipient number',async t=>{
+  const {vm} = mount(t,{read:async()=>success({outbound:[],pagination})})
+  await tick()
+  const row={recipient_masked:true,to_number:'private'}
+  assert.equal(vm.recipient(row),'Masked')
+  assert.equal(vm.recipient({...row,recipient_display:'•• 1234'}),'•• 1234')
+  assert.equal(vm.recipient({to_number:'visible'}),'visible')
+})

@@ -94,3 +94,30 @@ test('campaign setup never processes a waiting queue; ordinary template manageme
     assert.deepEqual(calls, processes ? ['process'] : [])
   }
 })
+
+test('sender review hides secrets, preserves edits and never sends in a delivery-disabled workspace', async t => {
+  const {state, actions} = mount(t, {query:{view:'setup'}, saved:complete})
+  await tick()
+  assert.equal(state.deliveryOff.value, true)
+  state.cfg.value.access_token = 'example-value'
+  state.showToken.value = true
+  await state.selectStep('test')
+  assert.equal(state.showToken.value, false)
+  assert.equal(state.cfg.value.access_token, 'example-value')
+  assert.equal(state.stepMap.value.test.done, false)
+  assert.equal(state.reviewFields.value.find(f => f.step === 'token').ok, true)
+  assert.ok(!JSON.stringify(state.reviewFields.value).includes('example-value'))
+  await state.sendTest()
+  assert.deepEqual(actions, [])
+  await state.save()
+  assert.deepEqual(actions, ['save'])
+  assert.equal(state.stepMap.value.test.done, true)
+})
+
+test('retrying a campaign check keeps the existing delivery restriction on errors', async t => {
+  const {state} = mount(t, {query:{view:'setup'}, read: () => ({error:'Unavailable'})})
+  await tick()
+  await state.newCampaign()
+  assert.equal(state.deliveryOff.value, true)
+  assert.equal(state.readiness.value.error, 'Unavailable')
+})
