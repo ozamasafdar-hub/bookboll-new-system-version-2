@@ -99,7 +99,7 @@ const unavailable=computed(()=>[401,403,404,409].includes(props.error))
 .announce{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
 .roster-body{padding:18px var(--iv-gutter) 6px;container-type:inline-size}
 .roster-visit{padding:15px 18px;border-radius:16px;background:#073648;color:#fff;overflow-wrap:anywhere}
-.roster-visit h3{font-size:1.1rem;line-height:1.3;margin-bottom:4px}
+.ev-root .roster-visit h3{color:inherit;font-size:1.1rem;line-height:1.3;margin-bottom:4px}
 .roster-visit p,.roster-visit span,.roster-body .protection{display:flex;align-items:center;gap:7px}
 .roster-visit span,.roster-visit p{color:#e1f5f6;font-size:.83rem}
 .roster-visit svg{color:#dff658}
