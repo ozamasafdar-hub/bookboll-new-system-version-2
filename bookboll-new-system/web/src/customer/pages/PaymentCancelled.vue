@@ -6,7 +6,7 @@ import { checkoutSession, endCheckoutSession, setCheckoutSession } from '../book
 import { apiFetch } from '../../lib/api.js'
 import { activeBrand } from '../../lib/brand.js'
 import { useSeo } from '../../lib/seo.js'
-import { currentLocale } from '../../lib/i18n.js'
+import { appLang } from '../../lib/autoTranslate.js'
 import { fmt12 } from '../../lib/slots.js'
 import { paymentOutcome } from '../../events/checkout/attempt.js'
 import CheckoutArt from '../../events/checkout/CheckoutArt.vue'
@@ -18,7 +18,7 @@ const id = String(route.query.checkout_session || '')
 const draft = computed(() => id && checkoutSession.value?.paymentSessionId === id ? checkoutSession.value : null)
 const outcome = ref(id ? 'checking' : 'missing')
 const listing = ref(null)
-const arabic = computed(() => currentLocale() === 'ar')
+const arabic = computed(() => appLang.value === 'ar')
 const t = (en, ar) => arabic.value ? ar : en
 const title = computed(() => ({
   checking: t('Checking your payment', 'جارٍ التحقق من الدفع'),

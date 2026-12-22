@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { currentLocale } from '../../lib/i18n.js'
+import { appLang } from '../../lib/autoTranslate.js'
 import { CalendarDays, Pencil, ChevronDown, TicketCheck, ArrowRight, Timer, Clock, Plus, ShieldCheck, ReceiptText } from 'lucide-vue-next'
 import { durationLabel, fmt12 } from '../../lib/slots.js'
 import { reviewDays } from './review.js'
@@ -8,7 +8,7 @@ import { reviewDays } from './review.js'
 const props = defineProps({ quote: Object, currency: String, busy: Boolean, remaining: String, timeZone: String })
 defineEmits(['edit', 'continue'])
 const days = computed(() => reviewDays(props.quote))
-const arabic = computed(() => currentLocale() === 'ar')
+const arabic = computed(() => appLang.value === 'ar')
 const t = (en, ar) => arabic.value ? ar : en
 const timeLabel = time => arabic.value ? fmt12(time).replace('AM', 'ص').replace('PM', 'م') : fmt12(time)
 function gapLabel(minutes) {

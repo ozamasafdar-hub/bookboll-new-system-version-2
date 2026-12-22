@@ -9,7 +9,26 @@ import { groupBookingTimes, venueDay, venueTime, scheduleMessage, canShareBookin
 const props = defineProps({ bookings: { type: Array, required: true }, arabic: Boolean })
 defineEmits(['close'])
 const t = (en, ar) => props.arabic ? ar : en
-const groups = computed(() => groupBookingTimes(props.bookings))
+const page = ref(1)
+const pageSize = 12
+const pageCount = computed(() => Math.ceil(props.bookings.length / pageSize))
+const choices = ref(null)
+const groups = computed(() => {
+  const start = (page.value - 1) * pageSize
+  return groupBookingTimes(props.bookings.slice(start, start + pageSize))
+})
+function changePage(next) {
+  if (next < 1 || next > pageCount.value) return
+  page.value = next
+  if (choices.value) choices.value.scrollTop = 0
+}
+function reason(row) {
+  if (row.payment_status === 'refunded') return t('Refunded', 'مسترد')
+  if (row.booking_status === 'pending') return t('Pending', 'قيد الانتظار')
+  if (['cancelled', 'canceled'].includes(row.booking_status)) return t('Cancelled', 'ملغى')
+  if (row.booking_status === 'completed') return t('Completed', 'مكتمل')
+  return t('Unavailable', 'غير متاح')
+}
 const eligible = computed(() => props.bookings.filter(canShareBooking))
 const selected = ref(eligible.value.length === 1 ? [eligible.value[0].id] : [])
 const all = computed(() => selected.value.length === eligible.value.length)
@@ -50,7 +69,7 @@ async function send(native) {
         {{ all ? t('Clear all', 'إلغاء الكل') : t('Select all', 'تحديد الكل') }}
       </button>
     </div>
-    <div class="choices">
+    <div ref="choices" class="choices">
       <fieldset v-for="{ key, first, units } in groups" :key="key" :disabled="busy">
         <legend>
           <b data-no-translate>{{ first.listingName }}</b>
@@ -59,10 +78,15 @@ async function send(native) {
         <label v-for="row in units" :key="row.id" :class="{ chosen: selected.includes(row.id) }">
           <input v-model="selected" type="checkbox" :value="row.id" :disabled="!canShareBooking(row)" />
           <bdi dir="ltr" data-no-translate>{{ row.bookingRef }}</bdi>
-          <small v-if="!canShareBooking(row)">{{ t('Unavailable', 'غير متاح') }}</small>
+          <small v-if="!canShareBooking(row)">{{ reason(row) }}</small>
         </label>
       </fieldset>
     </div>
+    <nav v-if="pageCount > 1" class="bar" :aria-label="t('Booking pages', 'صفحات الحجوزات')">
+      <button type="button" :disabled="page === 1 || busy" @click="changePage(page - 1)">{{ t('Previous', 'السابق') }}</button>
+      <span aria-live="polite">{{ t('Page', 'صفحة') }} {{ page }} / {{ pageCount }}</span>
+      <button type="button" :disabled="page === pageCount || busy" @click="changePage(page + 1)">{{ t('Next', 'التالي') }}</button>
+    </nav>
     <div class="send">
       <details v-if="message" :open="feedback === 'manual'">
         <summary>{{ t('Message preview', 'معاينة الرسالة') }}</summary>

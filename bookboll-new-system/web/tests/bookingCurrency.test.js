@@ -100,7 +100,7 @@ async function renderSuccess({ perDay, total, currency, status = 'confirmed', me
     'lucide-vue-next': icons,
     './CheckoutArt.vue': { default: { render: () => null } },
     '../../lib/bookingOrder.js': order,
-    '../../lib/i18n.js': { currentLocale: () => 'en' },
+    '../../lib/autoTranslate.js': { appLang: { value: 'en' } },
     '../../lib/brand.js': { activeBrand: vue.ref(null), isWhiteLabel: vue.ref(false) },
     '../../lib/embed.js': { isEmbedded: () => false },
     '../../lib/mobileApps.js': { appPromptContext: () => null },

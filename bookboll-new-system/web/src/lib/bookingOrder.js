@@ -93,7 +93,7 @@ export function venueDay(date, arabic) {
 export function venueTime(row, arabic) {
   const nextDay = toMinutes(row.end_time) <= toMinutes(row.start_time) || toMinutes(row.end_time) >= 1440
   const range = fmtRange12(row.start_time, row.end_time)
-  return (arabic ? range.replaceAll('AM', 'ص').replaceAll('PM', 'م') : range)
+  return (arabic ? range.replaceAll('AM', 'ص\u200e').replaceAll('PM', 'م\u200e') : range)
     + (nextDay ? ' (+1)' : '')
 }
 

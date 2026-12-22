@@ -1,12 +1,12 @@
 <script setup>
 import { computed } from 'vue'
-import { currentLocale } from '../../lib/i18n.js'
+import { appLang } from '../../lib/autoTranslate.js'
 import { Check, Layers, CreditCard, MapPin, CalendarDays } from 'lucide-vue-next'
 import CheckoutArt from './CheckoutArt.vue'
 
 defineProps({ stage: Number, count: Number, listing: String, venue: String, payment: String, busy: Boolean })
 defineEmits(['back'])
-const arabic = computed(() => currentLocale() === 'ar')
+const arabic = computed(() => appLang.value === 'ar')
 const t = (en, ar) => arabic.value ? ar : en
 const steps = computed(() => [
   { name: t('Times', 'المواعيد'), title: t('Choose your times', 'اختر مواعيدك'), scene: '02A' },

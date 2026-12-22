@@ -10,7 +10,7 @@ import { trackBookingConversion } from '../../lib/bookingConversions.js'
 import { checkoutSession as heldCheckout, endCheckoutSession } from '../../customer/bookingSession.js'
 import { customer, isCustomer } from '../../lib/customerSession.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
-import { currentLocale } from '../../lib/i18n.js'
+import { appLang } from '../../lib/autoTranslate.js'
 import { activeBrand, isWhiteLabel } from '../../lib/brand.js'
 import { isEmbedded } from '../../lib/embed.js'
 import { useBookingRewards } from '../../customer/providerRewards.js'
@@ -26,7 +26,7 @@ const props = defineProps({
 })
 defineEmits(['book-more'])
 
-const arabic = computed(() => currentLocale() === 'ar')
+const arabic = computed(() => appLang.value === 'ar')
 const t = (en, ar) => arabic.value ? ar : en
 const order = ref({ status: 'checking' })
 const retry = ref(0)
