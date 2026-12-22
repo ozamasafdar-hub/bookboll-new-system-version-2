@@ -7,7 +7,7 @@ import BusinessPhoneInput from './BusinessPhoneInput.vue'
 import RecordLinks from './RecordLinks.vue'
 import ReceiptDocumentActions from './ReceiptDocumentActions.vue'
 import { fetchBookingCrm, fetchBookingOccupancy, fetchBookingLookups, updateDashboardBooking, cancelDashboardBooking, registerCustomer, collectDashboardPayment, generateDashboardPaymentLink, closeOnlineCollection, firstError } from '../lib/bookings.js'
-import { X, MapPin, Calendar, Clock, Star, CreditCard, FileText, Receipt, Send, Tag, Check, CircleAlert as AlertCircle, Loader, Pencil, StickyNote, ChevronRight, ChevronDown, Plus, User, Banknote } from 'lucide-vue-next'
+import { TicketCheck, CalendarClock, CircleCheck, CircleX, History, Printer, X, MapPin, Calendar, Clock, Star, CreditCard, Send, Tag, Check, CircleAlert as AlertCircle, Loader, Pencil, StickyNote, ChevronRight, ChevronDown, Plus, User, Banknote } from 'lucide-vue-next'
 import TransactionCustomer from './TransactionCustomer.vue'
 import { slotConflicts, fmt12 } from '../lib/slots.js'
 import { bookingRefLabel } from '../lib/bookingRef.js'
@@ -76,7 +76,19 @@ async function cancelBooking(){
     cancelOpen.value=false;emit('updated',booking.value);pushToast('Booking cancelled. Unpaid balances are no longer due.','success')
   }catch(e){cancelError.value=e.message}finally{cancelBusy.value=false}
 }
-const activeBooking = computed(() => booking.value && booking.value.booking_status !== 'cancelled')
+const recordedStatus = computed(() => booking.value?.recorded_booking_status || booking.value?.booking_status)
+const activeBooking = computed(() => booking.value && recordedStatus.value !== 'cancelled' && booking.value.booking_status !== 'cancelled')
+const bookingTone = computed(() => recordedStatus.value !== 'cancelled' && booking.value?.payment_deadline ? 'pending' : recordedStatus.value)
+const allowEdit = computed(() => booking.value && !booking.value.history_readonly && !booking.value.fulfillment_only && can(CAP.MANAGE_BOOKINGS))
+const showBookingTotal = computed(() => booking.value?.total != null && (can(CAP.VIEW_PAYMENTS) || can(CAP.ACCEPT_PAYMENTS)))
+const cancellationPanel = ref(null)
+const cancellationTrigger = ref(null)
+async function toggleCancellation() {
+  cancelOpen.value = !cancelOpen.value
+  await nextTick()
+  const target = cancelOpen.value ? cancellationPanel : cancellationTrigger
+  target.value?.focus()
+}
 const bookingState = computed(() => bookingStatusDescription(booking.value, payments.value))
 onBeforeUnmount(() => { bookingRequest++; clearInterval(payQrTimer) })
 
@@ -450,8 +462,9 @@ function fmtTime(t) {
 function fmtDateTime(iso) {
   if (!iso) return '—'
   const d = new Date(iso)
-  return d.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })
-    + ' · ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  const timeZone = booking.value?.created_zone || undefined
+  return d.toLocaleDateString('en-US', { timeZone, day: 'numeric', month: 'short', year: 'numeric' })
+    + ' · ' + d.toLocaleTimeString('en-US', { timeZone, hour: 'numeric', minute: '2-digit' })
 }
 
 // ── Activity timeline ─────────────────────────────────────────────────────────
@@ -953,22 +966,21 @@ function paymentStatusLabel(status) {
 <template>
   <Teleport to="body">
     <div v-if="bookingId" class="bdm-backdrop" @click.self="emit('close')">
-      <div class="bdm-panel" v-dialog="() => emit('close')">
+      <div class="bdm-panel" aria-labelledby="bdm-title" v-dialog="() => emit('close')">
 
         <!-- Header -->
-        <div class="bdm-header">
+        <header class="bdm-header">
+          <span class="bdm-ticket"><TicketCheck :size="23" /></span>
           <div class="bdm-header-left">
             <button v-if="returnLabel" class="bdm-view-history bdm-back-payment" @click="emit('close')">‹ {{returnLabel}}</button>
-            <div class="bdm-title">Booking details</div>
+            <h2 class="bdm-title" id="bdm-title">Booking details</h2>
             <span v-if="booking" class="bdm-ref">{{ bookingRef }}</span>
-            <span v-if="booking" class="bdm-status-chip bdm-header-status" :class="statusClass(booking.payment_deadline?'pending':booking.booking_status)">{{bookingState.label}}</span><small v-if="booking?.payment_deadline" class="bdm-deadline">{{bookingState.note}}</small>
           </div>
-          <button class="bdm-close" @click="emit('close')" aria-label="Close"><X :size="18" /></button>
-          <div class="bdm-header-actions">
-            <button v-if="activeBooking && !booking?.history_readonly && !editing && can(CAP.MANAGE_BOOKINGS)" class="bdm-edit-btn bdm-cancel-booking" :disabled="cancelBusy" @click="cancelOpen=!cancelOpen">Cancel booking</button>
-            <button v-if="booking && !booking.history_readonly && !editing && can(CAP.MANAGE_BOOKINGS)" class="bdm-edit-btn" @click="openEdit()"><Pencil :size="14" />Edit</button>
-          </div>
-        </div>
+          <button v-if="allowEdit && !editing" class="bdm-edit-btn bdm-primary-edit" aria-label="Edit booking" @click="openEdit()">
+            <Pencil :size="15"/><span>Edit<span class="bdm-wide-label"> booking</span></span>
+          </button>
+          <button class="bdm-close" @click="emit('close')" aria-label="Close"><X :size="19" /></button>
+        </header>
 
         <!-- Loading -->
         <div v-if="loading" class="bdm-loading">
@@ -977,38 +989,73 @@ function paymentStatusLabel(status) {
         </div>
 
         <div v-else-if="booking" class="bdm-body">
-          <section v-if="cancelOpen" class="bdm-section bdm-cancel-confirm" aria-label="Cancel booking"><h3>Cancel this booking?</h3><p v-if="inBusinessSupport">Booking cancellation is restricted during a support session. Return to superadmin or sign in as an authorised business team member.</p><template v-else><p v-if="isProviderScoped">Cancelling releases the slot. Contact the customer and check for any previous refund before arranging repayment offline. For a booking paid with credit, contact Bookboll first.</p><p v-else>Unpaid balances will be voided. Eligible wallet credit returns automatically. Review online payments separately in Payments.</p><label>Reason for cancellation<textarea v-model="cancelReason" maxlength="255" rows="2" :disabled="cancelBusy" placeholder="Tell your team why this booking is cancelled"/></label><p v-if="cancelError" role="alert">{{cancelError}}</p><div><button class="bdm-edit-btn" :disabled="cancelBusy" @click="cancelOpen=false">Keep booking</button><button class="bdm-edit-btn bdm-cancel-booking" :disabled="cancelBusy||!cancelReason.trim()" @click="cancelBooking">{{cancelBusy?'Cancelling…':'Confirm cancellation'}}</button></div></template></section>
-          <RecordLinks @navigate="emit('close',{navigating:true})" :booking-id="booking.id" :booking-ref="bookingRef" current="booking" class="bdm-related"/>
 
           <!-- ── Venue & Listing ─────────────────────────────── -->
           <p v-if="booking.fulfillment_only" class="bdm-section">Service details for your business. Historical payments remain with the original seller.</p>
           <p v-else-if="booking.history_readonly" class="bdm-section">Historical booking record. This venue is now operated by another business.</p>
-          <section class="bdm-section">
-            <div class="bdm-reservation">
-              <div class="bdm-reservation-head"><span><Calendar :size="17"/>Reservation</span><button v-if="!booking.history_readonly && !booking.fulfillment_only && can(CAP.MANAGE_BOOKINGS)" @click="openEdit('reservation')"><Pencil :size="14"/>Edit</button></div>
-              <h3>{{listing?.name || '—'}}</h3>
-              <p><MapPin :size="15"/>{{location?.name || '—'}}</p>
-              <div class="bdm-reservation-time"><Calendar :size="17"/><div><strong>{{fmtDate(booking.booking_date)}}</strong><span>{{fmtTime(booking.start_time)}} – {{fmtTime(booking.end_time)}}</span></div></div>
-              <div class="bdm-reservation-method"><CreditCard :size="15"/>{{methodLabel(booking.payment_method)}}</div>
+          <section class="bdm-reservation" aria-label="Reservation">
+            <div class="bdm-reservation-head">
+              <span class="bdm-status-chip bdm-header-status" :class="statusClass(bookingTone)">
+                <CircleX v-if="['cancelled', 'no_show'].includes(bookingTone)" :size="15"/>
+                <CircleCheck v-else-if="['confirmed','completed'].includes(bookingTone)" :size="15"/>
+                <Clock v-else :size="15"/>
+                {{bookingState.label}}
+              </span>
+              <button v-if="allowEdit" aria-label="Change slot" @click="openEdit('reservation')"><CalendarClock :size="16"/><span class="bdm-wide-label">Change slot</span></button>
             </div>
+            <div class="bdm-court">
+              <svg class="bdm-court-art" aria-hidden="true" viewBox="0 0 186 118" fill="none">
+                <path d="m4 118 80-66 102-25v91" fill="#63bcff" opacity=".32"/>
+                <g stroke="#bee7ff" stroke-width="1.6" opacity=".65">
+                  <path d="m4 118 80-66 102-25M36 118l69-71m-44 46 125-38M103 118l31-49m24 49 32-91"/>
+                  <path d="m76 118 110-38" stroke-width="3"/>
+                </g>
+                <path d="M4 23Q42 9 78 75q10-30 47-42" stroke="white" stroke-width="2" stroke-dasharray="4 5" stroke-linecap="round"/>
+                <ellipse cx="78" cy="78" rx="12" ry="3" fill="#133397" opacity=".6"/>
+                <circle cx="143" cy="25" r="18" fill="#d8fa57"/>
+                <path d="M126 19q18 0 18 24m-4-35q0 18 20 22" stroke="white" stroke-width="2.4"/>
+                <path d="m163 13 10-7m-7 14 14-3" stroke="#deff7d" stroke-width="2.4" stroke-linecap="round"/>
+              </svg>
+              <h3>{{listing?.name || 'Reservation'}}</h3>
+              <p><MapPin :size="16"/>{{location?.name || '—'}}</p>
+            </div>
+            <div class="bdm-reservation-time">
+              <div><Calendar :size="17"/><span>Booking date<strong>{{fmtDate(booking.booking_date)}}</strong></span></div>
+              <div><Clock :size="17"/><span>Time <template v-if="duration !== '—'">· {{ duration }}</template><strong>{{fmtTime(booking.start_time)}} – {{fmtTime(booking.end_time)}}</strong></span></div>
+            </div>
+            <div v-if="booking.created_date" class="bdm-recorded">
+              <History :size="14"/>
+              <span>Recorded {{fmtDate(booking.created_date)}} · {{fmtTime(booking.created_time)}} · {{booking.created_zone}}</span>
+            </div>
+            <p v-if="bookingState.note" class="bdm-status-note" :class="{ 'bdm-cancel-note': bookingTone === 'cancelled' }">
+              <AlertCircle :size="16"/>
+              <span v-if="/^Host cancelled event [a-f0-9-]{36}$/i.test(bookingState.note)" :title="bookingState.note">The host cancelled this event.</span>
+              <span v-else>{{bookingState.note}}</span>
+            </p>
           </section>
 
           <!-- ── Customer ───────────────────────────────────────── -->
           <section v-if="customer" class="bdm-section bdm-customer">
             <div v-if="customer.email==='walkin@bookboll.local'" class="bdm-walkin-card">
-              <div class="bdm-walkin-title"><User :size="22"/><div><strong>Walk-in customer</strong><span>{{booking.claim_invitation?.contact || 'No contact details added'}}</span></div><button v-if="!booking.history_readonly && !booking.fulfillment_only && can(CAP.MANAGE_BOOKINGS)" class="bdm-customer-edit" @click="openEdit('customer')"><Pencil :size="14"/>Edit</button></div>
+              <div class="bdm-walkin-title"><User :size="22"/><div><strong>Walk-in customer</strong><span>{{booking.claim_invitation?.contact || 'No contact details added'}}</span></div><button v-if="!booking.history_readonly && !booking.fulfillment_only && can(CAP.MANAGE_BOOKINGS)" class="bdm-customer-edit" @click="openEdit('customer')"><Pencil :size="14"/>Edit customer</button></div>
               <template v-if="booking.claim_invitation && !booking.claim_invitation.claimed_at">
                 <span class="bdm-invite-tag" :class="{failed:booking.claim_invitation.delivery_status==='failed'}">{{booking.claim_invitation.delivery_status==='failed'?'Invitation failed':booking.claim_invitation.delivery_status==='preview'?'Preview · messages disabled':'Invitation sent · awaiting claim'}}</span>
                 <div class="bdm-invite-actions"><button v-if="can(CAP.MANAGE_BOOKINGS) && activeBooking" :disabled="claimBusy" @click="resendClaim">{{claimBusy?'Sending…':booking.claim_invitation.delivery_status==='preview'?'Get preview claim link':'Resend invitation'}}</button><a v-if="claimPreview" :href="claimPreview" target="_blank" rel="noopener noreferrer">Open preview claim</a></div>
               </template>
             </div>
-            <template v-else><TransactionCustomer :record="contact" booking-profile @navigate="emit('close',{navigating:true})"/><small v-if="!isProviderScoped && !inBusinessSupport && customer.loyalty_points != null" class="bdm-loyalty"><Star :size="13"/> Current loyalty balance · {{customer.loyalty_points}} points</small></template>
+            <template v-else><TransactionCustomer :record="contact" booking-profile @navigate="emit('close',{navigating:true})"/><small v-if="!isProviderScoped && !inBusinessSupport && customer.loyalty_points != null" class="bdm-loyalty"><Star :size="13"/> {{customer.loyalty_points}} loyalty points</small></template>
           </section>
 
           <!-- ── Booking Payments ───────────────────────────────── -->
-          <section v-if="!booking.fulfillment_only" class="bdm-section">
-            <div class="bdm-section-header"><CreditCard :size="15" />Booking payments</div>
-            <ReceiptDocumentActions v-if="can(CAP.ACCEPT_PAYMENTS) && can(CAP.MANAGE_BOOKINGS)" invoice :path="'/admin/bookings/'+booking.id+'/invoice'" title="Booking invoice" :description="[bookingRef,listing?.name].filter(Boolean).join(' · ')"/>
+          <section v-if="!booking.fulfillment_only" class="bdm-section bdm-payments">
+            <div class="bdm-section-bar">
+              <h3 class="bdm-section-header"><CreditCard :size="18" />Booking payments</h3>
+              <ReceiptDocumentActions v-if="can(CAP.ACCEPT_PAYMENTS) && can(CAP.MANAGE_BOOKINGS)" invoice :path="'/admin/bookings/'+booking.id+'/invoice'" title="Booking invoice" :description="[bookingRef,listing?.name].filter(Boolean).join(' · ')"/>
+            </div>
+            <div v-if="showBookingTotal" class="bdm-price">
+              <span>Booking total <strong>{{ fmtMoney(booking.total) }}</strong></span>
+              <span>{{ methodLabel(booking.payment_method) }}</span>
+            </div>
             <p v-if="collectNotice" :role="collectNoticeError?'alert':'status'" class="bdm-collection-notice" :class="{error:collectNoticeError}"><AlertCircle v-if="collectNoticeError" :size="18"/><Check v-else :size="18"/>{{collectNotice}}</p>
 
             <div v-if="!visiblePayments.length" class="bdm-empty-state">No payment records found</div>
@@ -1018,18 +1065,18 @@ function paymentStatusLabel(status) {
                 <div class="bdm-pmt-type">{{ paymentTypeLabel(pmt.payment_type) }}</div>
                 <span class="bdm-status-chip" :class="statusClass(bookingInstallmentStatus(booking,pmt))">{{ bookingInstallmentLabel(booking,pmt) }}</span>
               </div>
-              <div class="bdm-pmt-meta">
+              <div v-if="!showBookingTotal || pmt.method !== booking.payment_method" class="bdm-pmt-meta">
                 {{ methodLabel(pmt.method) }}
               </div>
               <div v-if="!activeBooking && ['pending','unpaid'].includes(pmt.status)" class="bdm-pmt-ref">
-                No payment due. This booking was cancelled; the original amount is kept for reference.
+                No payment is due for this cancelled booking. The original amount is shown for reference.
               </div>
               <div v-else-if="pmt.status === 'pending'" class="bdm-pmt-ref">
                 {{ pmt.method==='online' ? 'This receipt is awaiting online payment.' : 'The customer pays this amount to the venue on arrival.' }}
               </div>
               <div class="bdm-pmt-row">
                 <span class="bdm-pmt-amount">{{ pmt.currency }} {{ Number(pmt.amount).toLocaleString(undefined, { minimumFractionDigits: 2 }) }}</span>
-                <span class="bdm-pmt-date">Date: {{ fmtDateTime(pmt.paid_at || pmt.created_at) }}</span>
+                <span class="bdm-pmt-date">{{ pmt.paid_at ? 'Paid' : 'Recorded' }} {{ fmtDateTime(pmt.paid_at || pmt.created_at) }}</span>
               </div>
 
               <ReceiptDocumentActions v-if="can(CAP.ACCEPT_PAYMENTS) && pmt.status==='paid' && ['booking','remaining','deposit'].includes(pmt.payment_type)" :path="'/admin/payments/'+pmt.id+'/invoice'" :filename="'booking-receipt-'+pmt.id+'.pdf'" title="Booking payment receipt" :description="[bookingRef,listing?.name,pmt.currency+' '+Number(pmt.amount).toFixed(2),fmtDateTime(pmt.paid_at || pmt.created_at)].filter(Boolean).join(' · ')" />
@@ -1040,17 +1087,18 @@ function paymentStatusLabel(status) {
               <div v-if="(!booking.history_readonly || booking.can_collect_remaining) && !booking.fulfillment_only && !inBusinessSupport && activeBooking && pmt.status === 'pending' && pmt.method !== 'online' && can(CAP.ACCEPT_PAYMENTS)" class="bdm-mark-paid">
                 <button class="bdm-btn-mark" :disabled="collectChecking" :aria-busy="collectChecking" @click="openCollect(pmt)">
                   <template v-if="collectChecking"><Loader :size="15"/>Checking payment…</template>
-                  <template v-else>Collect {{ pmt.currency }} {{ collectAmountFor(pmt).toLocaleString(undefined, { minimumFractionDigits: 2 }) }}</template>
+                  <template v-else><Banknote :size="17"/>Collect {{ pmt.currency }} {{ collectAmountFor(pmt).toLocaleString(undefined, { minimumFractionDigits: 2 }) }}</template>
                   <template v-if="collectAmountFor(pmt) !== Number(pmt.amount)"> (promo applied)</template>
                 </button>
               </div>
               <RecordLinks @navigate="emit('close',{navigating:true})" :booking-id="booking.id" :payment-id="pmt.id" current="booking"/>
             </div>
+            <RecordLinks @navigate="emit('close',{navigating:true})" :booking-id="booking.id" :booking-ref="bookingRef" current="booking" class="bdm-related"/>
           </section>
 
           <!-- ── Activity History ───────────────────────────────── -->
           <details class="bdm-section bdm-disclosure">
-            <summary class="bdm-section-header"><FileText :size="15" />Activity history <ChevronDown :size="14"/></summary>
+            <summary class="bdm-section-header"><History :size="17" />Activity history <ChevronDown :size="14"/></summary>
             <div class="bdm-activity-list">
               <div v-for="e in timeline" :key="e.key" class="bdm-activity-item">
                 <div class="bdm-activity-dot" :class="'tone-' + e.tone"></div>
@@ -1072,17 +1120,18 @@ function paymentStatusLabel(status) {
 
 
           <!-- ── Actions ────────────────────────────────────────── -->
-          <section class="bdm-section bdm-actions-section">
-            <div class="bdm-section-header">Actions</div>
-            <div class="bdm-actions-grid">
-              <button class="bdm-action-btn" @click="generateInvoice">
-                <Receipt :size="15" />Generate Invoice
-              </button>
-              <button v-if="customer?.email && activeBooking" class="bdm-action-btn" @click="sendConfirmationEmail">
-                <Send :size="15" />Send Confirmation Email
-              </button>
-            </div>
+          <section v-if="!booking.fulfillment_only" class="bdm-actions-section" aria-label="Booking actions">
+            <button class="bdm-action-btn" @click="generateInvoice">
+              <Printer :size="16" />Print invoice
+            </button>
+            <button v-if="customer?.email && customer.email !== 'walkin@bookboll.local' && activeBooking" class="bdm-action-btn" @click="sendConfirmationEmail">
+              <Send :size="16" />Email confirmation
+            </button>
+            <button v-if="activeBooking && allowEdit && !editing" ref="cancellationTrigger" class="bdm-action-btn bdm-cancel-booking" :aria-expanded="cancelOpen" :disabled="cancelBusy" @click="toggleCancellation">
+              <CircleX :size="16"/>Cancel booking
+            </button>
           </section>
+          <section v-if="cancelOpen" ref="cancellationPanel" tabindex="-1" class="bdm-section bdm-cancel-confirm" aria-label="Cancel booking"><h3>Cancel this booking?</h3><p v-if="inBusinessSupport">Booking cancellation is restricted during a support session. Return to superadmin or sign in as an authorised business team member.</p><template v-else><p v-if="isProviderScoped">Cancelling releases the slot. Contact the customer and check for any previous refund before arranging repayment offline. For a booking paid with credit, contact Bookboll first.</p><p v-else>Unpaid balances will be voided. Eligible wallet credit returns automatically. Review online payments separately in Payments.</p><label>Reason for cancellation<textarea v-model="cancelReason" maxlength="255" rows="2" :disabled="cancelBusy" placeholder="Tell your team why this booking is cancelled"/></label><p v-if="cancelError" role="alert">{{cancelError}}</p><div><button class="bdm-edit-btn" :disabled="cancelBusy" @click="toggleCancellation">Keep booking</button><button class="bdm-edit-btn bdm-cancel-booking" :disabled="cancelBusy||!cancelReason.trim()" @click="cancelBooking">{{cancelBusy?'Cancelling…':'Confirm cancellation'}}</button></div></template></section>
 
         </div>
         <div v-else-if="!loading" class="bdm-loading" role="alert">{{ loadError || 'Booking not found.' }}</div>
@@ -1411,14 +1460,20 @@ function paymentStatusLabel(status) {
 
 /* ── Header ──────────────────────────────────────────────────────────────── */
 .bdm-header {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 18px 20px 14px; border-bottom: 1px solid var(--border, #e2e8f0); flex-shrink: 0;
+  display:flex; align-items:center; gap:12px; padding:16px 20px;
+  background:var(--surface); border-bottom:1px solid var(--border); flex:none;
 }
-.bdm-header-left { display: flex; flex-direction: column; gap: 3px; }
-.bdm-header { gap:12px; }.bdm-header-left { min-width:0; flex:1; }.bdm-header>.bdm-close { order:3; flex:none; }
-.bdm-title { font-size: 17px; font-weight: 700; color: var(--text, #0f172a); }
-.bdm-ref { font-size: 12px; color: var(--text-muted, #64748b); font-family: 'SF Mono', Monaco, monospace; }
+.bdm-ticket {
+  flex:none; display:grid; place-items:center; width:42px; height:42px;
+  background:var(--primary-soft); color:var(--primary-ink); border-radius:13px;
+}
+.bdm-header-left { display:flex; flex-direction:column; gap:4px; flex:1; min-width:0; overflow-wrap:anywhere }
+.bdm-header .bdm-title { margin:0; font-weight:700; font-size:20px; letter-spacing:-.03em; line-height:1.2; color:var(--text) }
+.bdm-ref { font-size:12px; line-height:1.4; font-variant-numeric:tabular-nums; color:var(--text-secondary) }
+.bdm-header .bdm-primary-edit { background:#2159d8; color:white; border-color:transparent; min-height:40px; font-weight:600; flex:none; gap:7px }
+.bdm-header .bdm-primary-edit:hover { background:#1547b9; color:white }
 .bdm-close {
+  flex:none;
   width: 32px; height: 32px; border-radius: 8px; border: none; background: var(--bg, #f1f5f9);
   display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--text-muted, #64748b);
 }
@@ -1433,26 +1488,58 @@ function paymentStatusLabel(status) {
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ── Body ─────────────────────────────────────────────────────────────────── */
-.bdm-body { flex: 1; overflow-y: auto; padding: 0 0 32px; }
-
-/* ── Section ─────────────────────────────────────────────────────────────── */
-.bdm-section { padding: 18px 20px; border-bottom: 1px solid var(--border, #f1f5f9); }
-.bdm-actions-section { border-bottom: none; }
-.bdm-section-header {
-  display: flex; align-items: center; gap: 7px;
-  font-size: 13px; font-weight: 700; color: var(--text, #0f172a);
-  text-transform: uppercase; letter-spacing: .05em;
-  margin-bottom: 14px;
+.bdm-body {
+  flex:1; min-height:0; overflow:auto; overscroll-behavior:contain;
+  padding:16px 18px max(24px,env(safe-area-inset-bottom)); background:var(--bg);
+  color:var(--text); overflow-wrap:anywhere; line-height:1.45;
 }
+.bdm-body > * + * { margin-top:14px }
+.bdm-body svg { flex:none }
+.bdm-body :is(a,button,summary):focus-visible, .bdm-header button:focus-visible {
+  outline:3px solid var(--primary); outline-offset:3px;
+}
+.bdm-section, .bdm-reservation {
+  padding:17px; background:var(--surface); border:1px solid var(--border);
+  border-radius:16px; box-shadow:0 2px 4px rgba(14,44,83,.035);
+}
+.bdm-section-bar, .bdm-price { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px }
+.bdm-section-header {
+  display:flex; align-items:center; gap:9px; font-size:15px; line-height:1.35;
+  font-weight:700; color:var(--text); margin:0; letter-spacing:-.015em;
+}
+.bdm-section-header > svg:first-child {
+  box-sizing:content-box; border-radius:10px; padding:8px;
+  color:var(--primary-ink); background:var(--primary-soft);
+}
+.bdm-section-bar .bdm-section-header > svg { background:var(--positive-bg); color:var(--positive-ink) }
+.bdm-section-bar .receipt-tools { margin:0; padding:0 }
+.bdm-section-bar .document-trigger { margin:0 }
+.bdm-section:has(.bdm-notes-box) .bdm-section-header svg { background:var(--warning-bg); color:var(--warning-ink) }
+.bdm-price { padding:14px 0 12px; font-size:13px; color:var(--text-secondary) }
+.bdm-price strong { margin-inline-start:7px; color:var(--text); font-size:17px; font-variant-numeric:tabular-nums }
 .bdm-view-history {
   margin-left: auto; font-size: 12px; font-weight: 500; color: var(--info-ink, #3b82f6);
   text-decoration: none; text-transform: none; letter-spacing: 0;
 }
-.bdm-loyalty { display:flex; align-items:center; gap:6px; margin:10px 0 0; color:var(--text-secondary); }
+.bdm-loyalty {
+  display:flex; gap:6px; align-items:center; margin:12px 0 0; color:var(--warning-ink);
+  font-weight:600; font-size:12px;
+}
+.bdm-loyalty svg { fill:currentColor }
+.bdm-customer .transaction-customer, .bdm-customer .bdm-walkin-card { background:none; border:0; padding:0 }
+.bdm-customer .tc-identity .tc-avatar, .bdm-customer .bdm-walkin-title>svg {
+  background:color-mix(in srgb,#8853ef 12%,var(--surface));
+  color:color-mix(in srgb,#9157ff 74%,var(--text));
+}
+.bdm-customer .bdm-walkin-title>svg { padding:9px; border-radius:12px; box-sizing:content-box }
+.bdm-customer .tc-identity p { display:none }
+.bdm-customer .tc-contact span { min-width:0 }
+.bdm-customer .tc-records a { background:transparent; color:var(--primary-ink); padding-inline:4px }
+.bdm-customer .tc-records { gap:4px 16px; padding-top:6px; margin-bottom:-6px }
+.bdm-customer .tc-channels a { flex:1; border-radius:9px; white-space:nowrap }
+.bdm-customer .tc-channels .tc-email { background:var(--primary-soft); color:var(--primary-ink) }
 .bdm-view-history:hover { text-decoration: underline; }
 .bdm-header-left .bdm-back-payment{margin:0;align-self:flex-start;padding:0 0 5px;text-align:left}
-.bdm-header-status{align-self:flex-start;margin-top:5px;white-space:normal}
-.bdm-status-note{display:block;margin-top:6px;font-size:12px;color:var(--text-secondary);line-height:1.5}
 
 /* ── Info grid ────────────────────────────────────────────────────────────── */
 .bdm-info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; }
@@ -1469,22 +1556,21 @@ function paymentStatusLabel(status) {
 
 /* ── Status chips ─────────────────────────────────────────────────────────── */
 .bdm-status-chip {
-  display: inline-flex; align-items: center;
-  padding: 2px 8px; border-radius: 99px;
-  font-size: 11px; font-weight: 600; text-transform: capitalize;
+  display:inline-flex; align-items:center; gap:6px; padding:5px 10px;
+  border-radius:8px; font-size:12px; line-height:1.4; font-weight:600;
 }
-.status-confirmed  { background: var(--info-bg, #dbeafe); color: var(--info-ink, #1e40af); }
-.status-completed  { background: var(--positive-bg, #d1fae5); color: var(--positive-ink, #065f46); }
-.status-cancelled  { background: var(--bg, #f1f5f9); color: var(--text-secondary, #475569); }
-.status-pending    { background: var(--warning-bg, #fef3c7); color: var(--warning-ink, #92400e); }
-.status-paid       { background: var(--positive-bg, #d1fae5); color: var(--positive-ink, #065f46); }
-.status-deposit    { background: var(--info-bg, #dbeafe); color: var(--info-ink, #1e40af); }
-.status-noshow     { background: var(--danger-bg, #fee2e2); color: var(--danger-ink, #991b1b); }
-.status-hold       { background: var(--warning-bg, #fef3c7); color: var(--warning-ink, #92400e); }
-.status-payout     { background: var(--primary-soft, #ccfbf1); color: var(--primary-ink, #0f766e); }
-.status-refunded   { background: var(--danger-bg, #fee2e2); color: var(--danger-ink, #991b1b); }
-.status-skipped    { background: var(--bg, #f1f5f9); color: var(--text-muted, #64748b); }
-.status-neutral    { background: var(--bg, #f1f5f9); color: var(--text-muted, #64748b); }
+.bdm-status-chip.status-confirmed  { background: var(--info-bg, #dbeafe); color: var(--info-ink, #1e40af); }
+.bdm-status-chip.status-completed  { background: var(--positive-bg, #d1fae5); color: var(--positive-ink, #065f46); }
+.bdm-status-chip.status-cancelled { background:var(--danger-bg,#ffe5e7); color:var(--danger-ink,#b42335) }
+.bdm-status-chip.status-pending    { background: var(--warning-bg, #fef3c7); color: var(--warning-ink, #92400e); }
+.bdm-status-chip.status-paid       { background: var(--positive-bg, #d1fae5); color: var(--positive-ink, #065f46); }
+.bdm-status-chip.status-deposit    { background: var(--info-bg, #dbeafe); color: var(--info-ink, #1e40af); }
+.bdm-status-chip.status-noshow     { background: var(--danger-bg, #fee2e2); color: var(--danger-ink, #991b1b); }
+.bdm-status-chip.status-hold       { background: var(--warning-bg, #fef3c7); color: var(--warning-ink, #92400e); }
+.bdm-status-chip.status-payout     { background: var(--primary-soft, #ccfbf1); color: var(--primary-ink, #0f766e); }
+.bdm-status-chip.status-refunded { background:var(--purple-bg); color:var(--purple-ink) }
+.bdm-status-chip.status-skipped    { background: var(--bg, #f1f5f9); color: var(--text-muted, #64748b); }
+.bdm-status-chip.status-neutral    { background: var(--bg, #f1f5f9); color: var(--text-muted, #64748b); }
 
 /* ── Activity ─────────────────────────────────────────────────────────────── */
 .bdm-activity-list, .bdm-empty-state { display: flex; flex-direction: column; gap: 10px; }
@@ -1680,7 +1766,7 @@ function paymentStatusLabel(status) {
 .bdm-action-btn:hover { background: var(--bg, #f1f5f9); border-color: var(--border-strong, #cbd5e1); color: var(--text, #0f172a); }
 
 /* ── Header actions ───────────────────────────────────────────────────────── */
-.bdm-cancel-booking{color:var(--danger-ink,#b42318)!important}.bdm-cancel-confirm{background:var(--surface);border-bottom:1px solid var(--border)}.bdm-cancel-confirm h3{margin:0;font-size:16px}.bdm-cancel-confirm p{font-size:13px;line-height:1.6}.bdm-cancel-confirm label{display:grid;gap:8px;font-size:13px}.bdm-cancel-confirm textarea{font:inherit;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text)}.bdm-cancel-confirm>div{display:flex;gap:10px;margin-top:14px}.bdm-header-actions { display: flex; align-items: center; gap: 8px; }
+.bdm-cancel-booking{color:var(--danger-ink,#b42318)!important}.bdm-cancel-confirm{background:var(--surface);border-bottom:1px solid var(--border)}.bdm-cancel-confirm h3{margin:0;font-size:16px}.bdm-cancel-confirm p{font-size:13px;line-height:1.6}.bdm-cancel-confirm label{display:grid;gap:8px;font-size:13px}.bdm-cancel-confirm textarea{font:inherit;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text)}.bdm-cancel-confirm>div{display:flex;gap:10px;margin-top:14px}
 .bdm-edit-btn {
   display: flex; align-items: center; gap: 5px;
   padding: 6px 12px; border-radius: 8px;
@@ -1691,11 +1777,7 @@ function paymentStatusLabel(status) {
 .bdm-edit-btn:hover { background: var(--bg, #f1f5f9); border-color: #94a3b8; color: var(--text, #0f172a); }
 
 /* ── Notes ────────────────────────────────────────────────────────────────── */
-.bdm-notes-box {
-  background: var(--warning-bg, #fefce8); border: 1px solid #fef08a; border-radius: 9px;
-  padding: 12px 14px; font-size: 13.5px; color: var(--warning-ink, #713f12);
-  line-height: 1.6; white-space: pre-wrap; word-break: break-word;
-}
+.bdm-notes-box { white-space:pre-wrap; line-height:1.6; font-size:13px; color:var(--text-secondary); margin-top:10px }
 
 /* ── Edit overlay ─────────────────────────────────────────────────────────── */
 .bdm-edit-overlay {
@@ -1848,16 +1930,106 @@ function paymentStatusLabel(status) {
 .bdm-edit-spin { animation: bdmSpin 1s linear infinite; }
 @keyframes bdmSpin { to { transform: rotate(360deg); } }
 
-.bdm-related{padding:0 24px 16px;margin-top:0}.bdm-section-header{text-transform:none;letter-spacing:0;font-size:14px}.bdm-disclosure>summary{cursor:pointer;list-style:none;margin-bottom:0}.bdm-disclosure[open]>summary{margin-bottom:16px}.bdm-disclosure>summary::-webkit-details-marker{display:none}.bdm-disclosure>summary>svg:last-child{margin-left:auto}.bdm-disclosure[open]>summary>svg:last-child{transform:rotate(180deg)}.bdm-panel{width:min(660px,100vw)}
+.bdm-disclosure>summary{cursor:pointer;list-style:none;margin-bottom:0}.bdm-disclosure[open]>summary{margin-bottom:16px}.bdm-disclosure>summary::-webkit-details-marker{display:none}.bdm-disclosure>summary>svg:last-child{margin-left:auto}.bdm-disclosure[open]>summary>svg:last-child{transform:rotate(180deg)}.bdm-panel{width:min(660px,100vw)}
 @media(max-width:540px){
- .bdm-header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:14px 16px}.bdm-header-left{grid-column:1;overflow-wrap:anywhere}.bdm-header>.bdm-close{grid-column:2;grid-row:1;min-width:44px;min-height:44px}.bdm-header-actions{grid-column:1/-1;flex-wrap:wrap}.bdm-header-actions:empty{display:none}.bdm-header-actions .bdm-edit-btn{flex:1;min-height:44px;justify-content:center}
+ .bdm-header{gap:8px;padding:12px}.bdm-header .bdm-primary-edit,.bdm-header .bdm-close{min-height:44px}
+ .bdm-body{padding:12px 10px max(20px, env(safe-area-inset-bottom))}
+ .bdm-section{padding:14px}
+ .bdm-ticket{display:none}
+ .bdm-header .bdm-title{font-size:17px}
+ .bdm-header .bdm-primary-edit{padding:8px 10px}
+ .bdm-header .bdm-ref{font-size:11px}
+ .bdm-body > * + *{margin-top:11px}
+ .bdm-body .record-links a,.bdm-body .bdm-action-btn,.bdm-body .bdm-customer-edit{min-height:44px}
+ .bdm-walkin-title{flex-wrap:wrap}
  .bdm-cancel-confirm>div{flex-wrap:wrap}.bdm-edit-row{grid-template-columns:minmax(0,1fr)}.bdm-edit-slots-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 /* Phone-first collection: fixed header, one scroll region and no horizontal overflow. */
 .bdm-collect-backdrop{padding:20px;box-sizing:border-box}.bdm-collect{display:flex;flex-direction:column;width:min(100%,480px);max-height:calc(100dvh - 40px);overflow:hidden;box-sizing:border-box}.bdm-collect *{box-sizing:border-box}.bdm-collect-head{flex:none}.bdm-collect-body{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:20px}.bdm-collect input{min-width:0;max-width:100%}.bdm-collect-x{min-height:44px;min-width:44px}.bdm-collect-amt{padding:18px}.bdm-collect-methods{grid-template-columns:repeat(2,minmax(0,1fr));display:grid;gap:8px}.bdm-collect-method{display:flex;align-items:center;justify-content:center;gap:7px;min-height:48px}.collection-choices{grid-template-columns:repeat(2,minmax(0,1fr))}.collection-choices button{min-width:0;padding:14px 12px}.collection-fee-tag{display:inline-block!important;width:fit-content;padding:4px 7px;border-radius:6px;font-size:11px!important;line-height:1.45!important;font-weight:600}.collection-fee-tag.free{color:#087443;background:#dcf7e7}.collection-fee-tag.online{color:#855007;background:#fff0cc}.collection-label{display:block;font-size:13px;font-weight:600;margin:18px 0 8px}.collection-preview b{white-space:nowrap}.bdm-collect-link{margin-top:20px;padding:14px;background:#f3f7fc;border:1px solid #dbe5ef;border-radius:12px;min-width:0}.bdm-collect-link label{display:block;font-size:12px;font-weight:700;color:#40546b;margin-bottom:8px}.bdm-collect-link input{display:block;width:100%;font-size:14px;white-space:nowrap;text-overflow:ellipsis;padding:12px;border:1px solid #c7d8eb;border-radius:8px}.bdm-collect-link-btns>*{min-height:44px;min-width:0;flex:1;display:flex;align-items:center;justify-content:center}.bdm-collect-confirm{min-height:48px;margin-top:16px;white-space:normal}.collection-close{min-height:44px;line-height:1.5}.bdm-collect :focus-visible{outline:2px solid #2463eb;outline-offset:2px}.bdm-walkin-card{border:1px solid var(--border,#dbe4ec);border-radius:14px;padding:18px;background:var(--surface,#fff)}.bdm-walkin-title{display:flex;gap:12px;align-items:center}.bdm-walkin-title>svg{color:#2463eb;flex:none}.bdm-walkin-title strong,.bdm-walkin-title span{display:block}.bdm-walkin-title span{font-size:13px;color:var(--text-secondary);margin-top:5px;overflow-wrap:anywhere}.bdm-invite-tag{display:inline-block;background:#edf4ff;color:#325d96;font-size:12px;border-radius:6px;padding:6px 9px;margin:16px 0}.bdm-invite-tag.failed{background:#fff0ee;color:#b42318}.bdm-invite-actions{display:flex;gap:8px;flex-wrap:wrap}.bdm-invite-actions>*{min-height:44px;padding:10px 14px;border:1px solid #c8d9eb;border-radius:8px;color:#1554be;background:#f2f7ff;cursor:pointer;font-size:13px;text-decoration:none}
-@media(max-width:600px){.bdm-collect-backdrop{padding:10px;align-items:center}.bdm-collect{max-height:calc(100dvh - 20px);border-radius:16px;width:100%}.bdm-collect-body{padding:16px;padding-bottom:max(20px,env(safe-area-inset-bottom))}.bdm-collect-head{padding:10px 16px}.bdm-collect input,.bdm-collect select{font-size:16px}.bdm-collect-amt-v{font-size:26px}.bdm-collect-qr{width:180px;height:auto;max-width:100%;aspect-ratio:1}.bdm-promo-input-row{min-width:0}.bdm-promo-input{min-width:0}.bdm-header{flex-wrap:wrap}.bdm-header-actions{flex-wrap:wrap;gap:8px}.bdm-panel{height:100dvh}.bdm-body{min-height:0;overscroll-behavior:contain}}
+@media(max-width:600px){.bdm-collect-backdrop{padding:10px;align-items:center}.bdm-collect{max-height:calc(100dvh - 20px);border-radius:16px;width:100%}.bdm-collect-body{padding:16px;padding-bottom:max(20px,env(safe-area-inset-bottom))}.bdm-collect-head{padding:10px 16px}.bdm-collect input,.bdm-collect select{font-size:16px}.bdm-collect-amt-v{font-size:26px}.bdm-collect-qr{width:180px;height:auto;max-width:100%;aspect-ratio:1}.bdm-promo-input-row{min-width:0}.bdm-promo-input{min-width:0}.bdm-panel{height:100dvh}.bdm-body{min-height:0;overscroll-behavior:contain}}
 @media(max-width:360px){.collection-choices{grid-template-columns:1fr}.collection-choices button{display:flex;align-items:center;justify-content:space-between;gap:8px}.collection-choices small{max-width:135px;margin:0}.bdm-collect-body{padding:12px}}
-.bdm-reservation{border:1px solid var(--border,#dbe4ec);border-radius:14px;padding:18px}.bdm-reservation-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.bdm-reservation-head>span{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--text-secondary)}.bdm-reservation-head button,.bdm-customer-edit{display:flex;align-items:center;justify-content:center;gap:6px;min-height:40px;border:1px solid var(--border,#dbe4ec);background:var(--surface,#fff);color:#1554be;border-radius:8px;padding:8px 12px;cursor:pointer}.bdm-customer-edit{margin-left:auto;flex:none}.bdm-reservation h3{font-size:17px;line-height:1.45;margin:14px 0 8px}.bdm-reservation p{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:1.5;color:var(--text-secondary);margin:0}.bdm-reservation svg{flex:none}.bdm-reservation-time{display:flex;gap:10px;align-items:center;background:var(--bg,#f6f8fa);padding:14px;border-radius:8px;margin-top:18px}.bdm-reservation-time strong,.bdm-reservation-time span{display:block;font-size:14px}.bdm-reservation-time span{margin-top:5px;color:var(--text-secondary)}.bdm-reservation-method{display:flex;align-items:center;gap:8px;margin-top:14px;color:var(--text-secondary);font-size:12px}.bdm-promo-toggle{display:flex;align-items:center;gap:8px;width:100%;padding:12px;margin:18px 0 0;border:1px solid var(--border,#dbe4ec);border-radius:9px;background:var(--surface,#fff);color:inherit;cursor:pointer;font-size:13px}.bdm-promo-toggle svg:last-child{margin-left:auto}.bdm-promo-toggle .expanded{transform:rotate(180deg)}.collection-choices strong{display:flex;align-items:center;gap:7px;font-size:14px}.collection-choices strong svg{flex:none}.collection-choices .collection-fee-tag.online{margin-top:10px;white-space:nowrap;padding:5px 8px}.collection-gateway{display:block;margin-top:6px;color:#6b5a39;font-size:11px;line-height:1.4}@media(max-width:360px){.collection-choices button{display:block}.collection-choices .collection-fee-tag.online{max-width:none}.bdm-walkin-title{flex-wrap:wrap}}
+.bdm-reservation { padding:0; overflow:hidden }
+.bdm-reservation-head {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  padding:10px 16px; flex-wrap:wrap;
+}
+.bdm-reservation-head button,.bdm-customer-edit {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  min-height:36px; border:1px solid var(--border); background:var(--surface);
+  color:var(--primary-ink); border-radius:9px; padding:6px 10px;
+  cursor:pointer; font-size:13px; font-weight:600;
+}
+.bdm-reservation-head button:hover, .bdm-customer-edit:hover { background:var(--primary-soft) }
+.bdm-customer-edit { margin-inline-start:auto; flex:none }
+.bdm-court {
+  position:relative; isolation:isolate; overflow:hidden;
+  padding:20px min(30%,150px) 20px 18px; min-height:96px; box-sizing:border-box; color:white;
+  background:linear-gradient(110deg,#1139b4 0%,#1652d0 65%,#3b85fa 100%);
+}
+.bdm-court-art { position:absolute; z-index:-1; bottom:0; right:0; height:auto; width:31%; max-width:144px }
+.bdm-court h3 { margin:0; color:inherit; font-size:20px; font-weight:700; line-height:1.25; letter-spacing:-.025em }
+.bdm-court p { display:flex; align-items:flex-start; gap:6px; color:#f1f6ff; font-size:13px; line-height:1.45; margin:8px 0 0 }
+.bdm-court p svg { margin-top:1px }
+.bdm-reservation-time { display:grid; grid-template-columns:1fr 1.25fr; gap:12px; padding:16px 18px }
+.bdm-reservation-time>div { display:flex; gap:10px; align-items:center; color:var(--primary-ink) }
+.bdm-reservation-time>div+div { padding-inline-start:18px; border-inline-start:1px solid var(--border) }
+.bdm-reservation-time span { font-size:12px; color:var(--text-secondary) }
+.bdm-reservation-time strong { display:block; color:var(--text); font-size:14px; margin-top:2px; font-variant-numeric:tabular-nums }
+.bdm-recorded { display:flex; align-items:center; gap:7px; color:var(--text-secondary); font-size:12px; padding:0 18px 14px }
+.bdm-status-note { display:flex; align-items:flex-start; gap:8px; margin:0; padding:12px 16px; font-size:13px; color:var(--warning-ink); background:var(--warning-bg) }
+.bdm-status-note svg { margin-top:2px }
+.bdm-cancel-note { background:var(--danger-bg); color:var(--danger-ink) }
+.bdm-body .record-links { gap:6px 10px; margin:10px 0 0 }
+.bdm-body .record-links a { color:var(--primary-ink); font-size:12px; overflow-wrap:anywhere; min-width:0 }
+.bdm-body .bdm-related a { border-radius:8px; padding:7px 10px; background:var(--primary-soft) }
+.bdm-payments .bdm-pmt-card { background:var(--bg); border-radius:12px; padding:14px }
+.bdm-payments .bdm-pmt-card:has(.status-refunded) .refund-attribution { background:var(--surface); border-color:#935cec }
+.bdm-pmt-row,.bdm-pmt-top { flex-wrap:wrap; gap:6px 10px }
+.bdm-payments .bdm-pmt-ref { font:inherit; font-size:13px; line-height:1.5; margin:8px 0; color:var(--text-secondary) }
+.bdm-payments .bdm-pmt-date,.bdm-activity-list .bdm-activity-date { color:var(--text-secondary); line-height:1.5 }
+.bdm-payments .bdm-btn-mark {
+  display:flex; align-items:center; justify-content:center; gap:7px;
+  background:#067553; min-height:44px; border-radius:9px;
+}
+.bdm-payments .bdm-btn-mark:hover { background:#005c43 }
+.bdm-actions-section { display:flex; flex-wrap:wrap; gap:8px }
+.bdm-actions-section .bdm-action-btn { flex:1 0 auto; background:var(--surface); min-height:40px; font-weight:600; color:var(--text) }
+.bdm-actions-section .bdm-action-btn:hover { color:var(--primary-ink); background:var(--primary-soft) }
+.bdm-actions-section .bdm-cancel-booking, .bdm-body .bdm-cancel-confirm { border-color:color-mix(in srgb,var(--danger-ink) 30%,var(--border)) }
+.bdm-actions-section .bdm-cancel-booking:hover, .bdm-body .bdm-cancel-confirm { background:var(--danger-bg) }
+.bdm-cancel-confirm:focus { outline:2px solid var(--danger-ink); outline-offset:2px }
+.bdm-cancel-confirm textarea { width:100%; min-width:0; box-sizing:border-box }
+.bdm-cancel-confirm .bdm-edit-btn { min-height:40px }
+
+.bdm-activity-item>div:last-child { min-width:0 }
+@media(max-width:540px) {
+  .bdm-reservation-head { padding:10px 12px }
+  .bdm-reservation-head button { min-height:44px }
+  .bdm-court { padding:16px 26% 16px 14px }
+  .bdm-court h3 { font-size:18px }
+  .bdm-court-art { width:27% }
+  .bdm-reservation-time { padding:14px; gap:8px }
+  .bdm-reservation-time>div { flex-direction:column; align-items:flex-start; gap:4px }
+  .bdm-reservation-time>div+div { padding-inline-start:12px }
+  .bdm-reservation-time strong { font-size:13px }
+  .bdm-recorded { padding-inline:14px }
+  .bdm-section-bar .document-trigger { font-size:12px; padding:8px; gap:4px; min-height:44px }
+  .bdm-section-bar .document-trigger svg:last-child { display:none }
+  .bdm-body .tc-records a { min-height:44px }
+  .bdm-body .tc-records { gap:4px 8px }
+  .bdm-body .bdm-actions-section .bdm-action-btn { min-height:44px }
+}
+@media(max-width:360px) {
+  .bdm-wide-label { display:none }
+  .bdm-reservation-head button { min-width:44px }
+  .bdm-customer .tc-channels a { flex:auto; padding-inline:6px; font-size:12px }
+  .bdm-header .bdm-primary-edit { font-size:13px; padding:8px }
+  .bdm-reservation-time { grid-template-columns:1fr }
+  .bdm-reservation-time>div { flex-direction:row; align-items:center; gap:10px }
+  .bdm-reservation-time>div+div { padding:0; border:0 }
+}
+@media(prefers-reduced-motion:reduce) { .bdm-panel { animation:none } }
+.bdm-promo-toggle{display:flex;align-items:center;gap:8px;width:100%;padding:12px;margin:18px 0 0;border:1px solid var(--border,#dbe4ec);border-radius:9px;background:var(--surface,#fff);color:inherit;cursor:pointer;font-size:13px}.bdm-promo-toggle svg:last-child{margin-left:auto}.bdm-promo-toggle .expanded{transform:rotate(180deg)}.collection-choices strong{display:flex;align-items:center;gap:7px;font-size:14px}.collection-choices strong svg{flex:none}.collection-choices .collection-fee-tag.online{margin-top:10px;white-space:nowrap;padding:5px 8px}.collection-gateway{display:block;margin-top:6px;color:#6b5a39;font-size:11px;line-height:1.4}@media(max-width:360px){.collection-choices button{display:block}.collection-choices .collection-fee-tag.online{max-width:none}.bdm-walkin-title{flex-wrap:wrap}}
 </style>
 
 <style scoped>

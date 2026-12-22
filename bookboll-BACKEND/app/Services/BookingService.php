@@ -5028,6 +5028,19 @@ class BookingService
         return $options;
     }
 
+    /** The record date in the venue's time zone, shared by the report and the drawer. */
+    private function bookingRecordStamp(Booking $booking, ?string $venueZone): array
+    {
+        $zone = $venueZone ?: config('app.timezone');
+        $recorded = $booking->created_at?->copy()->setTimezone($zone);
+
+        return [
+            'created_date' => $recorded?->format('Y-m-d'),
+            'created_time' => $recorded?->format('H:i:s'),
+            'created_zone' => $zone,
+        ];
+    }
+
     /**
      * Map a page of bookings, adding the names, currency and geography the table shows
      * and filters on. Without these the page would still need the full customer,
@@ -5042,13 +5055,7 @@ class BookingService
 
         return collect($rows)->map(function (Booking $b) use ($venues) {
             $venue = $b->relationLoaded('venue') ? $b->venue : ($venues[$b->venue_id] ?? null);
-            $zone = $venue?->timezone_override ?: config('app.timezone');
-            $recorded = $b->created_at?->copy()->setTimezone($zone);
-            $creation = [
-                'created_date'=>$recorded?->format('Y-m-d'),
-                'created_time'=>$recorded?->format('H:i:s'),
-                'created_zone'=>$zone,
-            ];
+            $creation = $this->bookingRecordStamp($b, $venue?->timezone_override);
 
             if (!AccessScope::canReadBooking(auth()->user(), $b)) {
                 return \App\Support\BookingFulfillment::summary($b) + $creation + [
@@ -5101,7 +5108,8 @@ class BookingService
         // One resolution for the booking and its payments, so a row can never
         // disagree with the total it belongs to.
         $payCur = $booking->currency ?: null;
-        $mapped = $this->mapDashboardBooking($booking, $payCur ?: null);
+        $mapped = $this->mapDashboardBooking($booking, $payCur ?: null)
+            + $this->bookingRecordStamp($booking, $booking->venue?->timezone_override);
         $mapped['recorded_payment_summary'] = \App\Support\BookingPaymentSummary::fromBooking($booking);
         if ($booking->status === 'cancelled') {
             $canceller = $booking->cancelled_by ? User::find($booking->cancelled_by) : null;

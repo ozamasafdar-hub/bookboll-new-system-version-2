@@ -68,3 +68,30 @@ test('a booking cancelled elsewhere cannot reopen collection',async t=>{
   assert.equal(s.collectFor.value,null)
   assert.match(s.collectNotice.value,/no longer available/)
 })
+
+test('drawer uses the venue day for a timestamp that falls on two different dates', t => {
+  const { state } = mount(t)
+  const stamp = '2026-12-22T05:20:06+03:00'
+  state.booking.value.created_zone = 'America/Los_Angeles'
+  assert.equal(state.fmtDateTime(stamp), 'Dec 21, 2026 · 6:20 PM')
+  state.booking.value.created_zone = 'Asia/Qatar'
+  assert.equal(state.fmtDateTime(stamp), 'Dec 22, 2026 · 5:20 AM')
+})
+
+test('recorded cancellation takes precedence over an outstanding payment deadline', t => {
+  const { state } = mount(t)
+  state.booking.value.payment_deadline = '2026-12-22T09:00:00Z'
+  assert.equal(state.bookingTone.value, 'pending')
+  state.booking.value.recorded_booking_status = 'cancelled'
+  assert.equal(state.bookingTone.value, 'cancelled')
+  assert.equal(state.activeBooking.value, false)
+})
+
+test('historical and fulfillment-only bookings cannot open the drawer editor', t => {
+  const { state } = mount(t)
+  assert.equal(state.allowEdit.value, true)
+  state.booking.value.history_readonly = true
+  assert.equal(state.allowEdit.value, false)
+  state.booking.value = { id: 1, fulfillment_only: true }
+  assert.equal(state.allowEdit.value, false)
+})
