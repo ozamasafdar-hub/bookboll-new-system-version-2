@@ -3,28 +3,28 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import { toMinutes } from '../src/lib/slots.js'
+import { recoverBookingOrder } from '../src/lib/bookingOrder.js'
 import { slotCount, MAX_ORDER_SLOTS } from '../src/lib/slotSelection.js'
 
 const verified = { value: 15, currency: 'QAR', event_id: `bb_purchase_${'a'.repeat(64)}`, num_items: 2 }
 const cleanImports = source => source.replace(/^import .*$/gm, '').replace(/^export \{.*$/gm, '').replace(/export /g, '')
 
 async function thankYou(query, responses) {
-  let mount, calls = [], loaded
-  const script = readFileSync(new URL('../src/customer/pages/ThankYou.vue', import.meta.url), 'utf8').match(/<script setup>([\s\S]*?)<\/script>/)[1]
-  const context = vm.createContext({
-    ref: value => ({ value }), computed: getter => ({ get value() { return getter() } }),
-    onMounted: fn => { mount = fn }, useRoute: () => ({ query }), useRouter: () => ({}), useSeo: () => {},
-    selectedCountry: { value: { currency_code: 'PKR' } }, isWhiteLabel: { value: false },
-    endCheckoutSession: async () => {},
-    useBookingRewards: () => () => '',
-    loadBookingsByIds: async ids => { loaded = ids; return [] },
-    apiFetch: async path => { calls.push(['verify', path]); return responses.shift() || { success: false } },
-    trackBookingConversion: async (event, data) => { calls.push([event, data]) },
-    setTimeout: fn => { fn() },
+  const calls = []
+  const result = await recoverBookingOrder({
+    sessionId: query.checkout_session, bookingIds: query.booking_ids,
+    apiFetch: async (path, options) => {
+      if (path === '/customer/bookings/order') {
+        assert.equal(options.query.booking_id, 1)
+        return { success: true, data: { status: 'confirmed', bookings: [{ id: 1 }, { id: 2 }] } }
+      }
+      calls.push(['verify', path])
+      return responses.shift() || { success: false }
+    },
+    trackBookingConversion: (event, data) => { calls.push([event, data]) },
+    delay: async () => {},
   })
-  vm.runInContext(cleanImports(script), context)
-  await mount()
-  return { calls, loaded }
+  return { calls, loaded: result.rows?.map(row => row.id) }
 }
 
 test('the thank-you page waits for verification, then sends the receipt once and uses server booking ids', async () => {
@@ -87,7 +87,7 @@ function slotSelection(hold = async () => ({ ok: true })) {
     ref: value => ({ value }), listingLoad: 1, date: { value: '2026-12-01' },
     l: { value: { id: 2 } }, loc: { value: { currency: 'QAR' } }, serverCurrency: { value: 'USD' },
     selectMode: { value: false }, bookingUnavailable: { value: false }, err: { value: '' }, holdExpiredMsg: { value: false },
-    toMinutes, slotCount, MAX_ORDER_SLOTS,
+    toMinutes, slotCount, MAX_ORDER_SLOTS, saving: { value: false },
     selectedSet: { get value() { return new Set(state.selection.map(s => s.start_time)) } },
     selected: { get value() { return state.selection } },
     fullQuote: { get value() { return { total: state.selection.reduce((n, s, i) => n + s.price * (i ? .8 : 1), 0) } } },

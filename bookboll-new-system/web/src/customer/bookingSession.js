@@ -25,10 +25,15 @@ const KEY = 'bb_checkout_session'
 function hydrate() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || 'null')
-    if (s && Number(s.expiresAt) > Date.now()) return s
+    if (s && (Number(s.expiresAt) > Date.now() || hasPaymentDraft(s))) return s
   } catch { /* ignore */ }
   localStorage.removeItem(KEY)
   return null
+}
+
+// The inventory timer can expire while the payment provider is still open.
+function hasPaymentDraft(s) {
+  return (s?.paymentSessionId || s?.recheck) && Number(s.recoverUntil) > Date.now()
 }
 
 // { listingId, listingName, locationName, currency, total, slotCount, whenLabel,
@@ -82,7 +87,10 @@ function ensureTicking() {
   if (timer || !checkoutSession.value) return
   timer = setInterval(() => {
     checkoutRemaining.value = secondsLeft()
-    if (checkoutRemaining.value <= 0) endCheckoutSession()
+    if (checkoutRemaining.value <= 0) {
+      if (hasPaymentDraft(checkoutSession.value)) stopTicking()
+      else endCheckoutSession()
+    }
   }, 1000)
 }
 function stopTicking() { if (timer) { clearInterval(timer); timer = null } }

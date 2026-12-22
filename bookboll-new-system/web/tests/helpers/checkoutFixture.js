@@ -4,7 +4,7 @@ import { renderToString } from '@vue/server-renderer'
 import * as icons from 'lucide-vue-next'
 
 export const checkoutSource = readFileSync(new URL('../../src/customer/pages/ListingDetail.vue',import.meta.url),'utf8')
-const fragment = checkoutSource.split('<!-- ===== STEP 2 — checkout ===== -->')[1].split('<MoreVenueListings')[0].replace('v-else class="ld-grid','class="ld-grid')
+const fragment = '<div class="ld-grid checkout-grid">' + checkoutSource.split('<div v-else class="ld-grid checkout-grid">')[1].split('<MoreVenueListings')[0]
 const render = compile(fragment)
 export async function renderCheckout(overrides = {}) {
   const state = {

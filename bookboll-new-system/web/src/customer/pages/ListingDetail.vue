@@ -31,9 +31,10 @@ import Lightbox from '../components/Lightbox.vue'
 import BrowseBreadcrumb from '../components/BrowseBreadcrumb.vue'
 import ExpandableDescription from '../components/ExpandableDescription.vue'
 import MoreVenueListings from '../components/MoreVenueListings.vue'
-import AppDownloadCard from '../../components/AppDownloadCard.vue'
-import { appPromptContext } from '../../lib/mobileApps.js'
-import { isEmbedded } from '../../lib/embed.js'
+import CheckoutHeader from '../../events/checkout/CheckoutHeader.vue'
+import OrderReview from '../../events/checkout/OrderReview.vue'
+import BookingConfirmation from '../../events/checkout/BookingConfirmation.vue'
+import { identifyAttempt } from '../../events/checkout/attempt.js'
 import { browseReturnPath } from '../../lib/browseCatalog.js'
 import { trackStorefrontEvent } from '../../lib/storefrontEvents.js'
 
@@ -65,6 +66,12 @@ const bookingHeading = ref(null)
 async function openBooking(scroll = false) {
   bookingOpen.value = true
   await nextTick()
+  const header = typeof document !== 'undefined' && document.getElementById('court-title')
+  if (header && !selectMode.value) {
+    header.focus({ preventScroll:true })
+    window.scrollTo({ top:0, behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    return
+  }
   if (scroll === true || window.matchMedia('(max-width: 760px)').matches) bookingHeading.value?.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   bookingHeading.value?.focus({ preventScroll: true })
 }
@@ -108,7 +115,6 @@ const addonQty = ref({})
 const saving = ref(false)
 const err = ref('')
 const success = ref(null)
-const bookingAppContext = computed(() => success.value ? appPromptContext({ audience: 'customer', signedIn: isCustomer.value, completed: true, whiteLabel: isWhiteLabel.value, embedded: isEmbedded() }) : null)
 const guest = ref({ name: '', email: '', phone: '' })
 const phone = ref('')   // checkout phone (per-country; prefilled + saved). Used for guest & signed-in.
 // The venue rings this number, so checkout requires a COMPLETE one — the API only
@@ -117,7 +123,15 @@ const phone = ref('')   // checkout phone (per-country; prefilled + saved). Used
 const phoneTouched = ref(false)
 const phoneErr = computed(() => phoneProblem(phone.value, dialForIso(selectedCountry.value?.iso_code)))
 const showPhoneErr = computed(() => phoneTouched.value && !!phoneErr.value)
-const step = ref(1)   // 1 = choose date & time, 2 = checkout
+const step = ref(1)   // 1 = time picker, 'review' = itemised schedule, 2 = payment
+const stage = computed(() => step.value === 1 ? 0 : step.value === 'review' ? 1 : 2)
+function focusStage() {
+  nextTick(() => {
+    if (typeof document === 'undefined') return
+    document.getElementById('court-title')?.focus({ preventScroll: true })
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  })
+}
 
 // ── Slot hold countdown ("reserved for 9:58…") ───────────────────────────────
 const holdExpiresAt = ref(0)     // epoch ms; 0 = no active hold
@@ -144,6 +158,7 @@ function startHoldTimer(expEpoch) {
 async function onHoldExpired() {
   stopHoldTimer()
   holdActive.value = false
+  if (saving.value || checkoutSession.value?.paymentSessionId) return
   holdExpiresAt.value = 0
   await releaseHolds(l.value)
   clearCheckoutSession()
@@ -195,8 +210,11 @@ function sessionWhenLabel() {
   return lbl
 }
 // Persist the in-progress checkout so the hold survives navigation/refresh (resume card).
-function writeCheckoutSession(expEpoch) {
+function writeCheckoutSession(expEpoch, overrides = {}) {
+  const previous = checkoutSession.value
   setCheckoutSession({
+    attempt: previous?.listingId === route.params.id ? previous.attempt : undefined,
+    currentDate: date.value,
     listingId: route.params.id,
     listingName: l.value.name || 'Venue',
     locationName: loc.value?.name || '',
@@ -209,6 +227,7 @@ function writeCheckoutSession(expEpoch) {
     selectionByDate: JSON.parse(JSON.stringify(selectedByDate.value)),
     expiresAt: expEpoch,
     holdToken: holdToken(),
+    ...overrides,
   })
 }
 
@@ -281,7 +300,10 @@ const visibleSlots = computed(() => {
     const rates = new Map()
     for (const price of line?.slotTotals || []) rates.set(price, (rates.get(price) || 0) + 1)
     const playersPerSlot = !selectMode.value && perPerson.value && count && players.value > 1 ? players.value : 0
-    return { ...s, count, limit, adjustable, total: line?.total, rates, playersPerSlot, remaining: Math.max(0, available - count) }
+    const limitReason = fullQuote.value.totalSlots >= MAX_ORDER_SLOTS ? '100 per order'
+      : count > limit ? 'Choose fewer slots' : available <= count ? 'No more left' : 'Maximum per time'
+    const overnight = toMinutes(s.end_time) <= toMinutes(s.start_time) || toMinutes(s.end_time) >= 1440
+    return { ...s, count, limit, adjustable, limitReason, overnight, total: line?.total, rates, playersPerSlot, remaining: Math.max(0, available - count) }
   })
 })
 const hasMultipleSlots = computed(() => !selectMode.value && visibleSlots.value.some(s => s.available && s.limit > 1))
@@ -323,7 +345,7 @@ const fullQuote = computed(() => {
     slotsTotal += q.slotsTotal; savings += q.savings; totalSlots += q.totalSlots; totalMinutes += q.totalMinutes
     // A continuous range becomes ambiguous when more than one reservation
     // starts at a particular time. Show each time and its own total instead.
-    return { date: d, blocks: q.blocks.flatMap(b => b.lines.some(line => line.count > 1) ? b.lines : [b]) }
+    return { date: d, subtotal: q.slotsTotal, lines: q.blocks.flatMap(b => b.lines), blocks: q.blocks.flatMap(b => b.lines.some(line => line.count > 1) ? b.lines : [b]) }
   })
   // Summed per slot: custom-slot listings mix lengths, so slots × slot_duration would be wrong.
   const totalHours = totalMinutes / 60
@@ -336,6 +358,9 @@ const fullQuote = computed(() => {
 // A restored checkout session or a bot deep-link arrives with slots already selected —
 // skip the details intro and land straight in the picker.
 watch(() => fullQuote.value.totalSlots, (n) => { if (n > 0) bookingOpen.value = true }, { immediate: true })
+watch([players, addonQty, date], () => {
+  if (holdActive.value && !saving.value && !selectionPending.value && !selectMode.value) writeCheckoutSession(holdExpiresAt.value)
+}, { deep: true })
 
 // ── Promo code ────────────────────────────────────────────────────────────────
 const promoInput = ref('')
@@ -543,22 +568,37 @@ async function load() {
   // date watcher so we don't fire two or three overlapping availability fetches (and a
   // loading flash) on one page open.
   suppressDateWatch = true
+  const confirmedId = Number(route.query.confirmed_booking)
+  if (!selectMode.value && Number.isSafeInteger(confirmedId) && confirmedId > 0) {
+    suppressDateWatch = false
+    success.value = { bookingIds: [confirmedId] }
+    return
+  }
   const sess = checkoutSession.value
   const active = sess && Number(sess.expiresAt) > Date.now()
-  // Resume an in-progress checkout for THIS listing (held slots survive navigation/refresh).
-  const resumed = !selectMode.value && active && sess.listingId === route.params.id
+  const sameListing = !selectMode.value && sess?.listingId === route.params.id
+  if (sameListing && sess.paymentSessionId) {
+    suppressDateWatch = false
+    return router.replace({ path: '/payment/cancel', query: { checkout_session: sess.paymentSessionId } })
+  }
+  const resumed = sameListing && (active || sess.recheck)
   if (resumed) {
     selectedByDate.value = JSON.parse(JSON.stringify(sess.selectionByDate || {}))
     players.value = perPerson.value ? Math.max(1, Math.min(maxPlayers.value, Number(sess.players) || 1)) : 1
     addonQty.value = { ...sess.addonQty }
-    const firstDate = Object.keys(selectedByDate.value).sort()[0]
-    if (firstDate) date.value = firstDate              // show the day their slots are on
-    startHoldTimer(Number(sess.expiresAt))             // resume the live countdown
+    const firstDate = sess.currentDate || Object.keys(selectedByDate.value).sort()[0]
+    if (firstDate) date.value = firstDate
+    if (active) startHoldTimer(Number(sess.expiresAt))
     selectionPending.value = true
     const held = await syncHolds()
     if (generation !== listingLoad) return
     selectionPending.value = false
-    if (!held.ok && !held.stale) err.value = held.reason || 'Availability changed. Review your selected slots.'
+    if (!held.ok && !held.stale) {
+      date.value = held.date || date.value
+      err.value = availabilityMessage(held)
+    } else if (sess.recheck) {
+      step.value = 'review'
+    }
   }
   // Deep link from the WhatsApp booking bot (…?d=YYYY-MM-DD&t=HH:MM): jump to that day and
   // pre-select the slot. Skipped for host-select mode, when resuming THIS listing, and — most
@@ -627,6 +667,11 @@ async function loadDay() {
   loadingSlots.value = false
 }
 onMounted(load)
+function checkBrowserReturn(event) {
+  if (event.persisted && checkoutSession.value?.paymentSessionId) window.location.reload()
+}
+onMounted(() => window.addEventListener('pageshow', checkBrowserReturn))
+onBeforeUnmount(() => window.removeEventListener('pageshow', checkBrowserReturn))
 // Switching between two listings REUSES this component (param-only route change), so clear
 // the previous listing's selection + local hold UI before load() restores any session for the new one.
 watch(() => route.params.id, () => {
@@ -666,6 +711,10 @@ useSeo(() => {
   }
 })
 
+function availabilityMessage(result) {
+  const when = result.date && result.start_time ? fmtDate(result.date) + ' · ' + fmtTime(result.start_time) + ' — ' : ''
+  return when + (result.reason || 'Availability changed. Choose fewer slots or another time.')
+}
 async function goCheckout() {
   if (selectionPending.value || saving.value) return
   err.value = ''
@@ -684,13 +733,27 @@ async function goCheckout() {
   const res = await syncHolds()
   saving.value = false
   if (res.stale) return
-  if (!res.ok) { err.value = res.reason || 'One of your times was just taken — please pick another slot.'; loadDay(); return }
-  step.value = 2
-  if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' })
+  if (!res.ok) {
+    err.value = availabilityMessage(res)
+    backToSelection(res.date)
+    return
+  }
+  step.value = step.value === 'review' ? 2 : 'review'
+  focusStage()
 }
-// Going back to selection keeps the slots held (countdown continues) so the customer
-// doesn't lose them — they're only released on expiry, an empty selection, or leaving.
-function backToSelection() { step.value = 1 }
+function backToSelection(day) {
+  if (saving.value || selectionPending.value) return
+  step.value = 1
+  bookingOpen.value = true
+  if (day && day !== date.value) date.value = day
+  else loadDay()
+  focusStage()
+}
+function backToReview() {
+  if (saving.value || selectionPending.value) return
+  step.value = 'review'
+  focusStage()
+}
 
 function setDay(day, arr) {
   const next = { ...selectedByDate.value }
@@ -730,7 +793,7 @@ function selectionUsesLastSpace(slot) {
   return !selectedSet.value.has(slot.start_time) && (slot.remaining ?? availableForTime(slot)) < 1
 }
 async function toggleSlot(s, userAction = true) {
-  if (!s.available || selectionPending.value || selectionUsesLastSpace(s)) return
+  if ((!s.available && !selectedSet.value.has(s.start_time)) || saving.value || selectionPending.value || selectionUsesLastSpace(s)) return
   if (bookingUnavailable.value) { err.value = unavailableMessage; return }
   if (!selectMode.value && !selectedSet.value.has(s.start_time) && fullQuote.value.totalSlots >= MAX_ORDER_SLOTS) {
     err.value = `You can book up to ${MAX_ORDER_SLOTS} slots in one order.`
@@ -873,30 +936,65 @@ async function confirm() {
   if (!base) { err.value = 'Please sign in to complete your booking.'; saving.value = false; return }
   let cust = base
   cust = { ...cust, phone: phone.value.trim() }   // book with the entered number (validated above)
-  const discount = promoDiscount.value
-  const snap = { perDay: fullQuote.value.perDay, gross: fullQuote.value.total, discount, total: customerTotal.value, loyaltyDiscount: rewardAmount.value, paidOnline: chargeNow.value, arrival: paySplit.value.arrival, method: payMethod.value }
   // The promo CODE (not the client-side discount) goes to the server — Laravel
   // re-validates it and applies the discount itself, so the charged amount always
   // matches what it computed, and usage_count is incremented there.
   const options = checkoutOptions()
-  const res = await createCustomerBookingsMulti({ ...options, customer: cust,
-    payment: { ...options.payment, tax_fingerprint: tax.value?.fingerprint, use_booking_credit: useBookingCredit.value,
-      booking_credit_quote_id: bookingCreditQuote.value },
-    siteCashEnabled: !!data.value?.paymentOptions?.site_cash_enabled })
+  const generation = listingLoad
+  let res
+  try {
+    res = await createCustomerBookingsMulti({ ...options, customer: cust,
+      payment: { ...options.payment, tax_fingerprint: tax.value?.fingerprint, use_booking_credit: useBookingCredit.value,
+        booking_credit_quote_id: bookingCreditQuote.value },
+      siteCashEnabled: !!data.value?.paymentOptions?.site_cash_enabled,
+      requestId: async payload => {
+        const attempt = await identifyAttempt(cust.id, payload, checkoutSession.value?.attempt)
+        if (generation !== listingLoad) throw new Error('Listing changed')
+        writeCheckoutSession(holdExpiresAt.value, { attempt })
+        return attempt.id
+      },
+      onRedirect: paymentSessionId => {
+        stopHoldTimer()
+        writeCheckoutSession(holdExpiresAt.value, { paymentSessionId, recoverUntil: Date.now() + 86400000 })
+      },
+    })
+  } catch {
+    res = { error: 'Could not verify the booking. Check your bookings before trying again.' }
+  }
+  if (generation !== listingLoad) return
+  if (res.redirect) {
+    if (res.verify) router.replace({ path: '/thank-you', query: { checkout_session: res.verify } })
+    return
+  }
   saving.value = false
-  if (res.error) { err.value = res.error; taxRetry.value++; loadDay(); return }   // e.g. "just taken" → refresh grid
-  if (res.redirect) return
+  if (res.error || !res.bookings?.length) {
+    err.value = res.error || 'Check your bookings before trying again.'
+    taxRetry.value++
+    loadDay()
+    return
+  }
   stopHoldTimer(); holdActive.value = false; holdExpiresAt.value = 0   // booked → holds released server-side
   clearCheckoutSession()   // checkout complete → dismiss the resume card
   saveCustomerPhone(selectedCountry.value?.id, phone.value)   // remember for this country
   // Points are credited by Laravel on confirmation (the country/global rewards policy) — nothing
   // to award from here. Refresh the cached balance so Rewards reflects the booking.
   clearCustomerLoyaltyCache()
-  success.value = { ...snap, currency: res.currency, bookingCredit: res.creditUsed || 0 }
+  success.value = { bookingIds: res.bookings }
+  const { d, t, ...existing } = route.query
+  router.replace({ query: { ...existing, confirmed_booking: res.bookings[0] } })
+  window.scrollTo({ top: 0 })
   promo.value = null; promoInput.value = ''
   selectedByDate.value = {}
 }
-function bookAnother() { success.value = null; addonQty.value = {}; players.value = 1; step.value = 1; loadDay() }
+function bookAnother() {
+  const { confirmed_booking, ...query } = route.query
+  router.replace({ query })
+  success.value = null
+  addonQty.value = {}
+  players.value = 1
+  step.value = 1
+  loadDay()
+}
 
 // Leaving the page no longer releases the hold — the resumable checkout session (bookingSession.js)
 // keeps it alive across navigation/refresh and owns its release (resume card Close, expiry, or
@@ -912,39 +1010,17 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
     <div v-if="loading" class="cmsg">Loading…</div>
     <div v-else-if="!data" class="cmsg">Listing not found. <router-link to="/facilities">Browse all listings</router-link></div>
 
-    <div v-else class="ld" :class="{ 'ld-checkout': step === 2 && !selectMode,
-      'ld-intro': step === 1 && !selectMode && !bookingOpen,
-      'ld-booking': step === 1 && (selectMode || bookingOpen) }">
-      <header v-if="!success && (step === 1 || selectMode)" class="listing-heading">
+    <div v-else class="ld" :class="{ 'ld-checkout': !success && step === 2 && !selectMode,
+      'ld-intro': !success && step === 1 && !selectMode && !bookingOpen,
+      'ld-booking': !success && step === 1 && (selectMode || bookingOpen) }">
+      <header v-if="!success && ((!bookingOpen && step === 1) || selectMode)" class="listing-heading">
         <span v-if="l.sport_category" class="ld-tag">{{ l.sport_category }}</span>
         <h1>{{ l.name }}</h1>
         <RewardHint v-if="!selectMode" :subject="l.id" kind="bookings" detail />
         <router-link v-if="loc" class="listing-venue-link" :to="{ path: facilityPath(loc.id, loc.name), query: { from: browseReturnPath(route.query.from) } }"><MapPin :size="16" /><span>{{ loc.name }}</span><ArrowRight :size="15" /></router-link>
       </header>
 
-      <!-- SUCCESS — full width, replaces the flow -->
-      <div v-if="success" class="ld-done">
-        <div class="ld-success">
-          <div class="ld-success-ico"><CalendarCheck :size="34" /></div>
-          <h3>You're booked!</h3>
-          <template v-for="day in success.perDay" :key="day.date">
-            <div class="ld-success-day">{{ fmtDate(day.date) }}</div>
-            <div v-for="(b, i) in day.blocks" :key="i" class="ld-success-line"><Clock :size="14" /> {{ fmtTime(b.start) }} – {{ fmtTime(b.end) }} <strong v-if="b.count > 1" dir="ltr">× {{ b.count }}</strong></div>
-          </template>
-          <div class="ld-success-total">
-            <template v-if="success.method === 'deposit'">Paid online <strong>{{ success.currency }} {{ Number(success.paidOnline).toLocaleString() }}</strong><span v-if="success.loyaltyDiscount"> + {{ success.currency }} {{ Number(success.loyaltyDiscount).toLocaleString() }} in rewards</span> <span class="ld-plan-nr">non-refundable deposit</span> · <strong>{{ success.currency }} {{ Number(success.arrival).toLocaleString() }}</strong> at the venue</template>
-            <template v-else-if="success.method === 'online'">Paid online <strong>{{ success.currency }} {{ Number(success.paidOnline).toLocaleString() }}</strong></template>
-            <template v-else>Pay <strong>{{ success.currency }} {{ Number(success.total).toLocaleString() }}</strong> at the venue</template>
-          </div>
-          <p v-if="success.bookingCredit" class="ld-success-total">Paid with booking credit <strong>{{ success.currency }} {{ Number(success.bookingCredit).toLocaleString() }}</strong></p>
-          <div class="ld-sim-note">A receipt has been emailed to you.</div>
-          <div class="ld-done-actions">
-            <router-link to="/my-bookings" class="ld-book-btn">My bookings</router-link>
-            <button type="button" class="ld-map-btn" @click="bookAnother">Book more</button>
-          </div>
-        </div>
-        <AppDownloadCard :account-id="customer?.id" audience="customer" :context="bookingAppContext" />
-      </div>
+      <BookingConfirmation v-if="success" :booking-ids="success.bookingIds" :listing-id="l.id" @book-more="bookAnother" />
 
       <template v-else>
         <!-- Host select-mode banner -->
@@ -953,18 +1029,10 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
           <button type="button" class="ld-selbar-cancel" @click="cancelSelect"><ArrowLeft :size="15" /> Back to venues</button>
         </div>
 
-        <!-- Step indicator (normal booking only) -->
-        <div v-if="!selectMode && step === 2" class="ld-steps">
-          <button type="button" class="ld-step" :class="{ on: step === 1, done: step > 1 }" @click="backToSelection()">
-            <span class="ld-step-n"><Check v-if="step > 1" :size="14" /><template v-else>1</template></span>
-            <span class="ld-step-t">Choose date &amp; time</span>
-          </button>
-          <span class="ld-step-bar" :class="{ done: step > 1 }"></span>
-          <div class="ld-step" :class="{ on: step === 2 }">
-            <span class="ld-step-n">2</span>
-            <span class="ld-step-t">Checkout</span>
-          </div>
-        </div>
+        <CheckoutHeader v-else-if="bookingOpen || step !== 1" :stage="stage" :count="fullQuote.totalSlots"
+          :listing="l.name" :venue="loc?.name" :busy="saving || selectionPending"
+          :payment="step === 2 && paymentSelected ? (payMethod === 'deposit' ? 'Deposit selected' : PAY_LABEL[payMethod]) : ''"
+          @back="$event === 0 ? backToSelection() : backToReview()" />
 
         <!-- A hold just expired while the customer was idle -->
         <div v-if="!selectMode && step === 1 && holdExpiredMsg" class="ld-hold-expired">
@@ -1018,12 +1086,12 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
               <ArrowLeft :size="14" /> Listing details
             </button>
             <section v-if="selectMode || bookingOpen" class="listing-availability" aria-label="Choose a date and time">
-            <h2 ref="bookingHeading" tabindex="-1" class="ld-h2">Choose a date &amp; time</h2>
-            <p class="listing-availability-help">Pick a date, then select one or more available times.</p>
+            <h2 ref="bookingHeading" tabindex="-1" class="ld-h2">{{ selectMode ? 'Choose a date & time' : 'Booking date' }}</h2>
+            <p v-if="selectMode" class="listing-availability-help">Pick a date, then select one or more available times.</p>
             <DateField v-model="date" :price-for="priceForDate" :currency="cur" @month="onCalMonth" />
 
             <div class="ld-time-label">
-              {{ selectMode ? `Pick the time(s) to book for your ${selectKind}` : 'Tap one or more times' }} <span class="ld-h2-sub">· {{ dateLabel }}</span>
+              {{ selectMode ? `Pick the time(s) to book for your ${selectKind}` : 'Available times' }} <span class="ld-h2-sub">· {{ dateLabel }}</span>
               <span v-if="canExtend && !selectMode" class="ld-ext-hint"><Sparkles :size="13" /> First adjacent slot discounted</span>
             </div>
             <div v-if="selectMode" class="ld-select-hint"><Info :size="13" /> Pick one or more times on this day — your {{ selectKind }}'s length is set by what you book (same day only).</div>
@@ -1043,10 +1111,10 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
             <div v-if="!loadingSlots && !daySched?.closed && visibleSlots.length" class="ld-slots">
               <div v-for="s in visibleSlots" :key="s.start_time" class="ld-slot-option" :class="{ adjustable: s.adjustable }">
                 <button type="button" class="ld-slot"
-                  :class="[{ on: selectedSet.has(s.start_time), taken: !s.available || selectionUsesLastSpace(s) }, s.available ? tierClass(s) : '']"
-                  :disabled="!s.available || saving || selectionUsesLastSpace(s)" :aria-disabled="selectionPending || undefined" :aria-pressed="selectedSet.has(s.start_time)" @click="toggleSlot(s)">
+                  :class="[{ on: selectedSet.has(s.start_time), taken: (!s.available && !s.count) || selectionUsesLastSpace(s) }, s.available ? tierClass(s) : '']"
+                  :disabled="(!s.available && !s.count) || saving || selectionUsesLastSpace(s)" :aria-disabled="selectionPending || undefined" :aria-pressed="selectedSet.has(s.start_time)" @click="toggleSlot(s)">
                   <span class="ld-slot-heading"><span class="ld-slot-time"><component :is="periodIcon(s.start_time)" :size="14" class="ld-slot-sun" :class="`p-${dayPeriod(s.start_time)}`" />{{ fmtTime(s.start_time) }}</span><span class="ld-slot-choice" aria-hidden="true"><Check v-if="selectedSet.has(s.start_time)" :size="13" /></span></span>
-                  <span class="ld-slot-endt">to {{ fmtTime(s.end_time) }}</span>
+                  <span class="ld-slot-endt">to {{ fmtTime(s.end_time) }}<template v-if="s.overnight"> · Next day</template></span>
                   <span v-if="selectionUsesLastSpace(s) && s.available" class="ld-slot-x">Overlaps your selection</span>
                   <template v-else-if="s.available">
                     <small v-if="s.last_minute_discount_pct" class="ld-last-minute">{{ s.last_minute_discount_pct }}% last-minute offer</small>
@@ -1060,7 +1128,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
                     <span v-else class="ld-slot-price" :class="{ disc: !selectMode && isDisc(s) }">{{ cur }} {{ Number(selectMode ? s.price : priceFor(s)).toLocaleString() }}<s v-if="s.last_minute_discount_pct || (!selectMode && isDisc(s))" class="ld-slot-was">{{ Number(s.original_price || s.price).toLocaleString() }}</s></span>
                     <span class="ld-slot-meta">
                       <span v-if="!selectMode && isDisc(s)" class="ld-slot-discount">↓ Extension</span>
-                      <span v-if="s.adjustable && s.count >= s.limit" class="ld-slot-left">Limit reached</span>
+                      <span v-if="s.adjustable && s.count >= s.limit" class="ld-slot-left">{{ s.limitReason || 'Limit reached' }}</span>
                       <template v-else><span v-if="showSpacesLeft && s.capacity > 1" class="ld-slot-left">{{ s.remaining }} left</span></template>
                     </span>
                   </template>
@@ -1080,6 +1148,11 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
             </div>
 
             <p v-if="err" class="ld-err" role="alert">{{ err }}</p>
+            <div v-for="gone in selected.filter(item => !loadingSlots && !visibleSlots.some(s => s.start_time === item.start_time))"
+              :key="gone.start_time" class="ld-err">
+              {{ fmtTime(gone.start_time) }} is no longer listed.
+              <button type="button" class="checkout-edit" :disabled="selectionPending || saving" @click="removeBlock(date, { slots: [gone] })">Remove time</button>
+            </div>
             <!-- Booking extras (offers / players / add-ons) — not shown when a host is just picking a court -->
             <template v-if="!selectMode">
             <!-- Extension offers (one per contiguous run) -->
@@ -1129,8 +1202,8 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
           </div>
 
           <!-- sidebar: host select (pick & use) OR normal running cart + continue -->
-          <aside v-if="selectMode || !bookingOpen || fullQuote.dates.length" class="ld-side">
-            <h2 class="booking-card-title">{{ selectMode ? 'Your event booking' : 'Book this listing' }}</h2>
+          <aside class="ld-side" :class="{ 'empty-cart': bookingOpen && !selectMode && !fullQuote.dates.length }">
+            <h2 class="booking-card-title">{{ selectMode ? 'Your event booking' : bookingOpen ? 'Your selection' : 'Book this listing' }}</h2>
             <template v-if="selectMode">
               <template v-if="selected.length">
                 <div class="ld-sum-h">Your {{ selectKind }} time</div>
@@ -1163,6 +1236,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
                 </div>
               </div>
             </div>
+            <div v-else-if="bookingOpen" class="empty-hint"><CalendarCheck :size="28" /><p>Select a time to start. Each slot gets its own booking reference.</p></div>
             <template v-else><p class="booking-card-help">Choose your date and time to see the total price.</p><button type="button" class="ld-book-btn booking-jump" @click="openBooking">Check availability <ArrowRight :size="17" /></button></template>
 
             <div v-if="bookingUnavailable || err" class="ld-err">{{ bookingUnavailable ? unavailableMessage : err }}</div>
@@ -1175,22 +1249,21 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
               <div class="ld-bk-row ld-bk-total"><span>Total</span><strong>{{ cur }} {{ Number(fullQuote.total).toLocaleString() }}</strong></div>
             </div>
 
-            <button type="button" class="ld-book-btn" :disabled="bookingUnavailable || selectionPending || saving" @click="goCheckout">Continue to checkout <ArrowRight :size="17" /></button>
+            <button type="button" class="ld-book-btn" :disabled="bookingUnavailable || selectionPending || saving" @click="goCheckout">{{ saving ? 'Checking…' : 'Review times' }} <ArrowRight :size="17" /></button>
             </div>
             </template>
           </aside>
         </div>
 
-        <!-- ===== STEP 2 — checkout ===== -->
+        <OrderReview v-else-if="step === 'review'" :quote="fullQuote" :currency="cur" :time-zone="loc?.timezone"
+          :busy="saving || selectionPending" :remaining="holdActive ? holdMMSS : ''"
+          @edit="backToSelection" @continue="goCheckout" />
+
+        <!-- Payment uses the same quote as review. -->
         <div v-else class="ld-grid checkout-grid">
           <div class="ld-main">
-            <div class="ld-co-head">
-              <img v-if="heroPhoto" :src="heroPhoto" :alt="l.name" class="checkout-photo" />
-              <div><h1>{{ l.name }}</h1><div v-if="loc" class="ld-co-venue"><MapPin :size="14" /> {{ loc.name }}</div></div>
-            </div>
-
             <section class="checkout-section" aria-labelledby="checkout-summary-title">
-            <div class="checkout-section-head"><h2 id="checkout-summary-title" class="ld-h2">Your booking</h2><button type="button" class="checkout-edit" @click="backToSelection()">Edit date &amp; time</button></div>
+            <div class="checkout-section-head"><h2 id="checkout-summary-title" class="ld-h2"><CalendarCheck :size="19" /> Your booking</h2><button type="button" class="checkout-edit" @click="backToSelection()">Edit date &amp; time</button></div>
             <p v-if="fullQuote.playersPerSlot > 1" class="ld-count-hint">{{ fullQuote.playersPerSlot }} players per slot</p>
             <div class="ld-cart">
               <div v-for="day in fullQuote.perDay" :key="day.date" class="ld-cart-day">
@@ -1214,7 +1287,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
 
             </section>
             <section class="checkout-section" aria-labelledby="checkout-details-title">
-            <div class="checkout-section-head"><h2 id="checkout-details-title" class="ld-h2">Contact details</h2></div>
+            <div class="checkout-section-head"><h2 id="checkout-details-title" class="ld-h2"><User :size="19" /> Contact details</h2></div>
             <div class="checkout-contact">
             <div v-if="isCustomer" class="ld-who">
               <div class="ld-who-ava">{{ (customer.full_name || customer.email || '?').slice(0,1).toUpperCase() }}</div>
@@ -1231,7 +1304,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
             </div></div></section>
 
             <section class="checkout-section checkout-payment" aria-labelledby="payment-method-title">
-            <div class="checkout-section-head"><h2 id="payment-method-title" class="ld-h2">How would you like to pay?</h2></div>
+            <div class="checkout-section-head"><h2 id="payment-method-title" class="ld-h2"><ShieldCheck :size="19" /> How would you like to pay?</h2></div>
             <fieldset ref="paymentMethods" class="ld-pay" :class="{ 'ld-pay-invalid': paymentError }" aria-labelledby="payment-method-title" :aria-describedby="paymentError ? 'payment-method-error' : plan.methods.length > 1 ? 'payment-method-help' : undefined" :aria-invalid="!!paymentError">
               <p v-if="plan.methods.length > 1" id="payment-method-help" class="ld-pay-help">Select an option to review what’s due now and on arrival.</p>
               <div v-if="plan.methods.length > 1" class="ld-pay-methods wrap">
@@ -1321,7 +1394,7 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
             <div v-if="err" class="ld-err">{{ err }}</div>
             <button type="button" class="ld-book-btn" :disabled="saving || selectionPending || bookingUnavailable || taxBusy || !!taxError" @click="confirm">{{ confirmLabel }}</button>
             <div v-if="paymentSelected && payMethod !== 'cash'" class="ld-pay-note"><ShieldCheck :size="14" /> Secure payment by Stripe. Cards are never seen by Bookboll.</div>
-            <button type="button" class="ld-map-btn" @click="step = 1"><ArrowLeft :size="16" /> Back to selection</button>
+            <button type="button" class="ld-map-btn" @click="backToReview"><ArrowLeft :size="16" /> Back to review</button>
           </aside>
         </div>
         <MoreVenueListings v-if="step === 1 && !selectMode && loc?.id" :venue="loc" :listing-id="l.id || route.params.id" :currency="cur" :return-to="browseReturnPath(route.query.from)" />
@@ -1493,26 +1566,6 @@ onBeforeRouteLeave(() => { stopHoldTimer(); teardownRealtime() })
 .ld-pay-note { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12.5px; color: var(--brand-ink, var(--brand)); margin-top: 10px; text-align: center; }
 .ld-map-btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 10px; background: var(--surface, #ffffff); border: 1.5px solid var(--border, #e2e8f0); color: var(--text-secondary, #334155); font-weight: 700; padding: 12px; border-radius: 12px; cursor: pointer; font-size: 14px; }
 .ld-map-btn:hover { border-color: var(--brand-accent); color: var(--brand-ink, var(--brand)); }
-.ld-success { text-align: center; }
-.ld-success-ico { width: 64px; height: 64px; margin: 0 auto 12px; border-radius: 50%; background: var(--success-bg, #dcfce7); color: var(--success-ink, #16a34a); display: flex; align-items: center; justify-content: center; }
-.ld-success h3 { font-size: 20px; font-weight: 900; color: var(--text, #0f172a); margin: 0 0 12px; }
-.ld-success-day { font-size: 12.5px; font-weight: 800; color: var(--brand-ink, var(--brand)); margin-top: 8px; }
-.ld-success-line { display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 14px; color: var(--text-secondary, #334155); font-weight: 600; margin-bottom: 4px; }
-.ld-success-total { font-size: 14.5px; color: var(--text, #0f172a); margin: 12px 0 6px; }
-.ld-sim-note { font-size: 11.5px; color: var(--text-light, #94a3b8); margin: 0 0 14px; font-style: italic; }
-.ld-success .ld-book-btn { margin-bottom: 10px; }
-
-/* ===== 2-step flow ===== */
-.ld-steps { display: flex; align-items: center; gap: 10px; margin: 20px 0 4px; }
-.ld-step { display: inline-flex; align-items: center; gap: 9px; background: none; border: none; padding: 0; cursor: default; font-size: 14.5px; font-weight: 800; color: var(--text-light, #94a3b8); }
-.ld-step.on { color: var(--text, #0f172a); }
-button.ld-step { cursor: pointer; }
-button.ld-step.done:hover .ld-step-t { text-decoration: underline; }
-.ld-step-n { width: 26px; height: 26px; flex-shrink: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--border, #e2e8f0); color: var(--text-muted, #64748b); font-size: 13px; font-weight: 900; }
-.ld-step.on .ld-step-n { background: var(--brand); color: #fff; }
-.ld-step.done .ld-step-n { background: #16a34a; color: #fff; }
-.ld-step-bar { flex: 1; max-width: 80px; height: 2px; border-radius: 2px; background: var(--border, #e2e8f0); }
-.ld-step-bar.done { background: #16a34a; }
 .ld-back2 { background: none; border: none; cursor: pointer; padding: 0; margin: 4px 0 4px; }
 .ld-co-head { margin-bottom: 6px; }
 .ld-co-head h1 { font-size: 24px; font-weight: 900; color: var(--text, #0f172a); margin: 0; }
@@ -1910,4 +1963,39 @@ button.ld-step.done:hover .ld-step-t { text-decoration: underline; }
 
 <style scoped>
 .ld-last-minute{display:block;color:var(--brand-ink,#2164ef);background:color-mix(in srgb,var(--brand-ink,#2164ef) 12%,var(--surface,#fff));font-size:11px;line-height:1.5;padding:3px 5px;border-radius:4px;margin:5px 0;font-weight:600}
+
+/* Keep the date grid in view when stepping into the booking flow. */
+.ld-booking .listing-gallery, .ld-booking .listing-facts, .ld-booking .listing-about { display:none; }
+.ld-booking .ld-backdetails { display:inline-flex; align-items:center; gap:6px; color:var(--brand-ink); font-weight:650; padding:0; min-height:38px; margin:0 0 8px; border:0; background:none; cursor:pointer; }
+.ld-booking .empty-hint { margin-top:16px; border:1px dashed var(--border-strong); padding:22px; color:var(--text-secondary); border-radius:14px; line-height:1.6; font-size:14px; }
+.ld-booking .empty-hint svg { color:var(--brand-ink); }
+.ld-booking .empty-hint p { margin:10px 0 0; }
+.ld-booking .ld-side-sel { border-color:color-mix(in srgb,var(--brand) 28%,var(--border)); }
+.ld-booking .ld-slot-option:not(.adjustable) .ld-slot { justify-content:center; }
+.ld-booking .ld-slot-option .ld-slot-meta { margin-block-start:auto; padding-block-start:6px; }
+@media (max-width:900px) { .ld-booking .empty-cart { display:none; } }
+.ld-booking .listing-availability { margin-top:0; }
+.ld-booking .ld-count-hint { background:var(--brand-tint); color:var(--brand-ink); border-radius:10px; padding:10px 14px; font-weight:600; }
+.ld-booking .listing-availability .ld-slot { border-color:var(--border); background:var(--surface); }
+.ld-booking .listing-availability .ld-slot.taken { background:var(--bg); }
+.ld-booking .listing-availability .ld-slot.on { background:var(--brand); border-color:var(--brand); }
+.ld-booking .ld-count-controls button { height:44px; }
+.ld-booking .ld-slot:not(.on) .ld-slot-left { background:var(--success-bg); color:var(--success-ink); padding:2px 7px; border-radius:6px; }
+.ld-booking .ld-slot:not(.on) .ld-slot-choice { border-color:var(--border-strong); border-radius:6px; }
+.ld-booking .ld-slot.on :is(.ld-slot-sun,.ld-slot-time,.ld-slot-endt,.ld-slot-price,.ld-slot-left,.ld-slot-discount) { color:var(--brand-on,#fff); }
+.ld-checkout .checkout-section-head h2 { display:flex; align-items:center; gap:8px; min-width:0; }
+.ld-checkout .checkout-section-head h2 svg { color:var(--brand-ink); flex:none; }
+.ld-checkout .checkout-section { background:var(--surface); border:1px solid var(--border); border-radius:18px; padding:clamp(14px,2vw,24px); margin:0 0 16px; }
+.ld-checkout .ld-cart-row { flex-wrap:wrap; }
+.ld-checkout .ld-cart-l { flex-wrap:wrap; }
+.ld-checkout .checkout-section-head { flex-wrap:wrap; }
+.ld-checkout .checkout-total { min-width:0; overflow-wrap:anywhere; }
+.ld-checkout .checkout-grid .checkout-total .ld-map-btn { display:flex; }
+@media (min-width: 901px) {
+  .ld-booking .ld-side,.ld-checkout .ld-side { top:142px; }
+}
+@media (max-width: 480px) {
+  .ld-booking .ld-side-action .ld-book-btn { font-size:13px; padding:12px 10px; }
+  .ld-booking .ld-side-action .ld-bk-total>strong { font-size:15px; white-space:normal; }
+}
 </style>

@@ -218,7 +218,7 @@ export async function quoteBookingTax(options) {
 
 export async function createCustomerBookingsMulti({
   listing, location, selectionByDate, addons = [], players = 1, customer,
-  payment = null, surface = 'marketplace', siteCashEnabled = false,
+  payment = null, surface = 'marketplace', siteCashEnabled = false, requestId, onRedirect,
 }) {
   if (!Object.hasOwn(PAY_MAP, payment?.method)) return { error: 'Please choose a payment method to continue.' }
   if (surface === 'site' && payment.method === 'cash' && !siteCashEnabled) return { error: 'Cash on arrival is unavailable for this listing.' }
@@ -230,6 +230,7 @@ export async function createCustomerBookingsMulti({
   catch (error) { return { error: error.message } }
   if (payload.error) return payload
 
+  if (requestId) payload.request_id = await requestId(payload)
   const method = payload.payment_method
   if (method === 'online_payment' || method === 'deposit_remaining_on_arrival') {
     const res = await apiFetch('/customer/payments/create-checkout-session', { method: 'POST', body: payload })
@@ -238,6 +239,10 @@ export async function createCustomerBookingsMulti({
       if (res.data.booking_conversion) await trackBookingConversion('Schedule', res.data.booking_conversion)
       await releaseHolds(listing)
       return { bookings: (res.data.bookings || []).map(b => b.id || b), currency: createdBookingCurrency(res.data.bookings, location), creditUsed: Number(res.data.credit_used || 0) }
+    }
+    if (res.data?.session_id) onRedirect?.(res.data.session_id)
+    if (res.data?.session_id && res.data.replayed) {
+      return { redirect: true, verify: res.data.session_id }
     }
     if (res.data?.url) {
       const tracked = await trackBookingConversion('InitiateCheckout', res.data.checkout_conversion)

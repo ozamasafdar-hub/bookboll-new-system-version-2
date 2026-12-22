@@ -5,6 +5,7 @@ import { parse, compileScript } from '@vue/compiler-sfc'
 import { parse as parseJs } from '@babel/parser'
 import * as vue from 'vue'
 import * as booking from '../src/customer/booking.js'
+import * as attempts from '../src/events/checkout/attempt.js'
 import * as money from '../src/lib/money.js'
 import * as slots from '../src/lib/slots.js'
 import * as slotSelection from '../src/lib/slotSelection.js'
@@ -49,7 +50,8 @@ function checkout(t, paymentOptions = options, {site = false, providerHasPayout 
     'vue-router': { useRoute: () => route, useRouter: () => ({ push: noop }), onBeforeRouteLeave: noop },
     '../../lib/customerSession.js': session,
     '../../lib/brand.js': { isWhiteLabel: vue.ref(site) },
-    '../../customer/bookingSession.js': { checkoutSession: vue.ref(null), ...sessionStore },
+    '../../events/checkout/attempt.js': attempts,
+    '../../customer/bookingSession.js': { checkoutSession: vue.ref(null), setCheckoutSession: noop, ...sessionStore },
     '../../customer/hostDraft.js': { hostDraft: {} },
     '../../customer/booking.js': booking,
     '../../lib/slots.js': slots,
@@ -198,6 +200,7 @@ test('listing checkout applies points only to online payment and blocks expired 
   assert.equal(s.chargeNow.value,5)
   assert.equal(s.paySplit.value.arrival,100)
   await confirmAfterQuote(s);assert.equal(calls[0].payment.rewards.quoteId,'confirmed')
+  s.saving.value = false // simulate returning from the first redirect
   s.rewardsControl.value={validate:()=>false}
   await confirmAfterQuote(s);assert.equal(calls.length,1)
   assert.match(s.err.value,/refreshed points/)
@@ -400,6 +403,12 @@ test('both surfaces hold the exact count, quote deposits and preserve the same d
     assert.equal(holds.at(-1).picks[0].slot_count, 2)
     await s.goCheckout()
     await vue.nextTick()
+    assert.equal(s.step.value, 'review')
+    assert.equal(s.fullQuote.value.perDay[0].lines[0].count, 2)
+    assert.equal(s.fullQuote.value.perDay[0].subtotal, 250)
+    await s.goCheckout()
+    await vue.nextTick()
+    assert.equal(s.step.value, 2)
     assert.equal(s.fullQuote.value.perDay[0].blocks[0].count, 2)
     assert.deepEqual(s.slotSubtotals.value, [135, 125])
     assert.equal(s.paySplit.value.online, 60)

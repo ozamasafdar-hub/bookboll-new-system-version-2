@@ -1,103 +1,112 @@
-<!--
-  PaymentCancelled — where Stripe sends the customer back when they abandon checkout.
-
-  Nothing was charged and no booking exists. The slot hold is deliberately LEFT in
-  place so they can pick up where they left off; it expires on its own, and the
-  floating resume card keeps counting it down.
--->
 <script setup>
-import { computed } from 'vue'
-import { useRouter } from 'vue-router'
-import { checkoutSession, checkoutRemaining, endCheckoutSession } from '../../customer/bookingSession.js'
+import { computed, ref, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ArrowRight, RefreshCw, MapPin, ShieldCheck } from 'lucide-vue-next'
+import { checkoutSession, endCheckoutSession, setCheckoutSession } from '../bookingSession.js'
+import { apiFetch } from '../../lib/api.js'
+import { activeBrand } from '../../lib/brand.js'
 import { useSeo } from '../../lib/seo.js'
-import { XCircle, RefreshCw, Home, MapPin } from 'lucide-vue-next'
+import { currentLocale } from '../../lib/i18n.js'
+import { fmt12 } from '../../lib/slots.js'
+import { paymentOutcome } from '../../events/checkout/attempt.js'
+import CheckoutArt from '../../events/checkout/CheckoutArt.vue'
 
-useSeo({ title: 'Payment cancelled', description: 'Your payment was not completed.', path: '/payment/cancel' })
-
+useSeo({ title: 'Payment status', description: 'Review your booking payment.', path: '/payment/cancel' })
 const router = useRouter()
-const held = computed(() => !!checkoutSession.value && checkoutRemaining.value > 0)
+const route = useRoute()
+const id = String(route.query.checkout_session || '')
+const draft = computed(() => id && checkoutSession.value?.paymentSessionId === id ? checkoutSession.value : null)
+const outcome = ref(id ? 'checking' : 'missing')
+const listing = ref(null)
+const arabic = computed(() => currentLocale() === 'ar')
+const t = (en, ar) => arabic.value ? ar : en
+const title = computed(() => ({
+  checking: t('Checking your payment', 'جارٍ التحقق من الدفع'),
+  unknown: t('Payment status unavailable', 'تعذّر التحقق من حالة الدفع'),
+  missing: t('Checkout closed', 'أُغلقت صفحة الدفع'),
+  retry: t('Payment cancelled', 'أُلغي الدفع'),
+  open: t('Checkout is still open', 'لا تزال جلسة الدفع مفتوحة'),
+})[outcome.value])
 
-const heldFor = computed(() => {
-  const s = Math.max(0, checkoutRemaining.value)
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+// Older drafts store an English summary. Use the venue-local selection
+// directly for Arabic, keeping the same first time and day count.
+const whenLabel = computed(() => {
+  const saved = draft.value
+  if (!saved || !arabic.value) return saved?.whenLabel
+  const dates = Object.keys(saved.selectionByDate || {}).filter(date => saved.selectionByDate[date]?.length).sort()
+  if (!dates.length) return saved.whenLabel
+  const first = new Date(dates[0] + 'T12:00:00').toLocaleDateString('ar', { weekday: 'short', day: 'numeric', month: 'short' })
+  const start = saved.selectionByDate[dates[0]].map(slot => slot.start_time).sort()[0]
+  const time = fmt12(start).replace('AM', 'ص').replace('PM', 'م')
+  return [first, time, dates.length > 1 && 'عدد الأيام ' + dates.length].filter(Boolean).join(' · ')
 })
 
+async function check(abandon = false) {
+  if (!id) return
+  outcome.value = 'checking'
+  try {
+    const result = await apiFetch('/customer/payments/checkout-session/' + encodeURIComponent(id) + (abandon ? '/abandon' : ''),
+      { method: abandon ? 'POST' : 'GET', query: { brand_owner: activeBrand.value?.ownerUserId }, timeout: 20000 })
+    const data = result.success && result.data
+    const state = paymentOutcome(data)
+    if (state === 'verify') return router.replace({ path: '/thank-you', query: { checkout_session: id } })
+    listing.value = data?.listing_id
+    outcome.value = state
+    if (state === 'retry' && abandon) retry()
+  } catch { outcome.value = 'unknown' }
+}
+
 function retry() {
-  const id = checkoutSession.value?.listingId
-  router.push(id ? `/listings/${id}` : '/venues')
+  if (outcome.value !== 'retry') return
+  const saved = draft.value
+  if (saved) {
+    setCheckoutSession({ ...saved, paymentSessionId: null, attempt: null, recheck: true })
+    return router.replace('/listings/' + encodeURIComponent(saved.listingId))
+  }
+  router.replace(listing.value ? '/listings/' + encodeURIComponent(listing.value) : '/venues')
 }
 
 async function release() {
-  await endCheckoutSession()
-  router.push('/venues')
+  if (draft.value && outcome.value === 'retry') await endCheckoutSession()
+  router.replace('/venues')
 }
+onMounted(() => check())
 </script>
 
 <template>
-  <div class="pc">
-    <div class="pc-head">
-      <div class="pc-x"><XCircle :size="30" /></div>
-      <h1>Payment cancelled</h1>
-      <p>Nothing was charged and no booking was made.</p>
+  <section class="payment-return" aria-live="polite" :dir="arabic ? 'rtl' : undefined" :data-no-translate="arabic ? '' : undefined">
+    <CheckoutArt scene="02C" class="card-art" />
+    <h1>{{ title }}</h1>
+    <p v-if="outcome === 'checking'">{{ t('Please wait while we check the original checkout.', 'يُرجى الانتظار ريثما نتحقق من عملية الدفع الأصلية.') }}</p>
+    <p v-else-if="outcome === 'open'">{{ t('Close the original payment session before changing your times. We’ll verify its status first.', 'أغلق جلسة الدفع الأصلية قبل تعديل المواعيد. سنتحقق من حالتها أولاً.') }}</p>
+    <p v-else-if="outcome === 'retry'">{{ draft ? t('We saved your times and quantities. We’ll check availability again before you continue.', 'حفظنا مواعيدك وعدد الحجوزات. سنتحقق من توفرها مجددًا قبل المتابعة.') : t('This payment session has expired.', 'انتهت مهلة جلسة الدفع هذه.') }}</p>
+    <p v-else>{{ t('Check your bookings before starting another payment.', 'راجع حجوزاتك قبل بدء عملية دفع أخرى.') }}</p>
+    <div v-if="draft" class="draft">
+      <strong><bdi>{{ draft.listingName }}</bdi></strong>
+      <span><MapPin :size="15" /> <bdi>{{ draft.locationName }}</bdi></span>
+      <span>{{ whenLabel }}</span>
+      <strong><template v-if="arabic">عدد الحجوزات {{ draft.slotCount }}</template><template v-else>{{ draft.slotCount }} {{ draft.slotCount === 1 ? 'slot' : 'slots' }}</template> · <bdi dir="ltr">{{ draft.currency }} {{ draft.total.toLocaleString() }}</bdi></strong>
     </div>
-
-    <div class="pc-card">
-      <template v-if="held">
-        <div class="pc-h">Your slots are still held</div>
-        <div class="pc-name">{{ checkoutSession.listingName }}</div>
-        <div v-if="checkoutSession.locationName" class="pc-meta">
-          <MapPin :size="12" /> {{ checkoutSession.locationName }}
-        </div>
-        <div class="pc-meta">
-          {{ checkoutSession.slotCount }} slot{{ checkoutSession.slotCount === 1 ? '' : 's' }}
-          <span v-if="checkoutSession.whenLabel"> · {{ checkoutSession.whenLabel }}</span>
-          · {{ checkoutSession.currency }} {{ Number(checkoutSession.total).toLocaleString() }}
-        </div>
-        <div class="pc-hold">Held for another <b>{{ heldFor }}</b> — finish checkout before it runs out.</div>
-      </template>
-      <template v-else>
-        <div class="pc-h">What happened?</div>
-        <p class="pc-body">
-          You cancelled at the payment step, so nothing was booked. Any slots you had
-          on hold have been released and are available again.
-        </p>
-      </template>
-    </div>
-
-    <div class="pc-actions">
-      <button type="button" class="pc-btn pc-btn-primary" @click="retry">
-        <RefreshCw :size="15" /> {{ held ? 'Finish checkout' : 'Try again' }}
-      </button>
-      <button v-if="held" type="button" class="pc-btn" @click="release">Release my slots</button>
-      <button type="button" class="pc-btn" @click="router.push('/')"><Home :size="15" /> Home</button>
-    </div>
-  </div>
+    <button v-if="outcome === 'open'" @click="check(true)"><ShieldCheck :size="18" /> {{ t('Close checkout and review times', 'إغلاق جلسة الدفع ومراجعة المواعيد') }}</button>
+    <button v-else-if="outcome === 'retry'" @click="retry">{{ draft ? t('Recheck my times', 'التحقق من مواعيدي مجددًا') : t('Choose times', 'اختيار المواعيد') }} <ArrowRight class="next" :size="18" /></button>
+    <button v-if="['open', 'unknown'].includes(outcome)" :class="{ quiet: outcome === 'open' }" @click="check()"><RefreshCw :size="17" /> {{ t('Check status', 'تحقق من الحالة') }}</button>
+    <button v-if="outcome === 'retry' && draft" class="quiet" @click="release">{{ t('Release my slots', 'التخلي عن مواعيدي المحجوزة مؤقتًا') }}</button>
+    <router-link v-if="outcome !== 'checking'" to="/my-bookings">{{ t('My bookings', 'حجوزاتي') }}</router-link>
+  </section>
 </template>
 
 <style scoped>
-.pc { max-width: 560px; margin: 0 auto; padding: 28px 16px 56px; }
-
-.pc-head { text-align: center; margin-bottom: 22px; }
-.pc-x {
-  width: 60px; height: 60px; margin: 0 auto 14px; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  background: var(--danger-bg, #fee2e2); color: var(--danger-ink, #dc2626);
-}
-.pc-head h1 { font-size: 23px; font-weight: 800; margin: 0 0 6px; }
-.pc-head p { margin: 0; opacity: .75; font-size: 14px; }
-
-.pc-card { border: 1px solid var(--line, #e5e7eb); border-radius: 12px; padding: 16px; }
-.pc-h { font-weight: 700; font-size: 14px; margin-bottom: 8px; }
-.pc-name { font-weight: 700; font-size: 15px; }
-.pc-meta { display: flex; align-items: center; gap: 5px; font-size: 12.5px; opacity: .7; margin-top: 4px; }
-.pc-hold { margin-top: 10px; font-size: 13px; }
-.pc-body { margin: 0; font-size: 13.5px; opacity: .75; line-height: 1.55; }
-
-.pc-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 22px; }
-.pc-btn {
-  display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600;
-  padding: 9px 14px; border-radius: 9px; cursor: pointer;
-  border: 1px solid var(--line, #e5e7eb); background: transparent; color: inherit;
-}
-.pc-btn-primary { background: var(--brand, #0f766e); border-color: var(--brand, #0f766e); color: #fff; }
+.payment-return { width:100%; max-width:500px; margin:24px auto 120px; border:1px solid var(--border); border-radius:24px; padding:24px; background:linear-gradient(var(--brand-tint),var(--surface) 44%); color:var(--text); text-align:center; }
+.payment-return[dir=rtl] h1 { letter-spacing:normal; }
+.payment-return[dir=rtl] .next { transform:scaleX(-1); }
+.card-art { width:154px; margin:auto; }
+h1 { margin:14px 0 8px; font-size:25px; letter-spacing:-.04em; }
+p,.draft { font-size:14px; color:var(--text-secondary); line-height:1.55; margin:0 0 18px; }
+.draft { display:grid; text-align:start; gap:6px; padding:16px; background:var(--bg); border:1px solid var(--border); border-radius:14px; overflow-wrap:anywhere; }
+strong { color:var(--text); }
+span,button,a { display:flex; gap:8px; align-items:center; }
+button,a { width:100%; justify-content:center; min-height:46px; margin-top:10px; border:none; cursor:pointer; font:inherit; font-size:14px; font-weight:700; border-radius:12px; padding:10px; }
+button { background:var(--brand); color:var(--brand-on,#fff); }
+.quiet { color:var(--brand-ink); background:var(--brand-tint); }
+a { color:var(--brand-ink); }
 </style>
