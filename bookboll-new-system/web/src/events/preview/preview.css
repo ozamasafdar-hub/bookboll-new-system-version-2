@@ -52,7 +52,7 @@ main.frame { padding-block: 32px; }
 .guidance p { font-size: .8125rem; color: var(--ev-ink); }
 .ticket-head { padding-bottom: 20px; border-bottom: 1px solid var(--ev-border); }
 .ticket-head h2 { margin-bottom: 8px; }
-.ticket-head > div { flex: 1; min-width: 9rem; }
+.ticket-head > div { flex: 1; min-width: min(9rem, 100%); }
 .spot { width: 92px; max-width: 100%; border-radius: 12px; }
 .ticket-head .spot { width: 28%; max-width: 110px; }
 .counter,.price,.pay-row { margin-top: 18px; font-weight: 600; }
@@ -107,7 +107,7 @@ p.caption { margin-top: 14px; }
 @media (max-width: 920px) {
   .top-inner { grid-template-columns: 1fr auto; padding-block: 8px 12px; gap: 5px; }
   .top nav { grid-row: 2; grid-column: span 2; }
-  .top nav button { flex: 1; min-width: 0; }
+  .top nav button { flex: 1; min-width: 0; flex-wrap: wrap; }
   .spread { gap: 15px; margin-top: 16px; grid-template-columns: 1.1fr 1fr; }
   .ev-card { padding: 18px; }
   .perforation::before { left: -20px; }
@@ -131,7 +131,10 @@ p.caption { margin-top: 14px; }
 }
 @media (max-width: 540px) {
   .frame { width: calc(100% - 28px); }
-  .brand { font-size: 1.125rem; gap: 2px; }
+  .brand { font-size: 18px; gap: 2px; }
+  .top-inner { grid-template-columns: minmax(112px, 1fr) auto; }
+  .settings-link { max-width: calc(100vw - 235px); }
+  .ev-root .venue-booking, .ev-root .extra { flex-wrap: wrap; }
   .brand img { width: 29px; }
   .ev-root .settings-link { margin: 0; gap: 4px; }
   .settings-link svg:last-child { display: none; }
@@ -155,7 +158,8 @@ p.caption { margin-top: 14px; }
   .pitch-mini { display: none; }
   .slot-info .slot-title { margin-inline-end: auto; }
   .ev-root .settings-link svg { display: none; }
-  .top nav button { gap: 4px; }
+  .top nav button { gap: 4px; padding-inline: 1px; }
+  .ev-root .ev-btn { flex-wrap: wrap; }
   .ev-root .schedule header h2 svg { display: none; }
   .ev-root .schedule header .event-tag { padding-inline: 7px; }
   .hero-copy { padding-inline: 15px; }

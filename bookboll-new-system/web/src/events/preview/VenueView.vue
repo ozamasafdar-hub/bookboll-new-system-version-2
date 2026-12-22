@@ -49,7 +49,7 @@ function showWallet(open, i) {
       </header>
       <p class="description">{{ t('Select a booking to see its payment and participants.', 'اختر حجزًا لمعرفة تفاصيل الدفع والمشاركين.') }}</p>
       <button v-for="(booking,i) in game.bookings" :key="booking.id" class="venue-booking"
-        :aria-pressed="selected === i" :data-booking="booking.id" @click="showWallet(false, i)">
+        :aria-pressed="selected === i && !wallet" :data-booking="booking.id" @click="showWallet(false, i)">
         <span class="slot-title"><bdi>{{ booking.id }}</bdi>
           <bdi dir="ltr">{{ booking.hour - 12 }}:00 – {{ booking.hour - 11 }}:00 {{ t('PM','م') }}</bdi>
         </span>
