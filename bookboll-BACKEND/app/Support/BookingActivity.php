@@ -124,18 +124,38 @@ final class BookingActivity
         $buckets = [1=>0,2=>0,3=>0,5=>0];
         foreach ($distribution as $row) $buckets[$row->n >= 5 ? 5 : ($row->n >= 3 ? 3 : (int)$row->n)] += (int)$row->customers;
         $dateColumn = ($filters['date_basis'] ?? 'booking') === 'created' ? 'created_at' : 'date';
-        $bounds = $eligible()->selectRaw("MIN(DATE($dateColumn)) AS first_date, MAX(DATE($dateColumn)) AS last_date")->first();
-        $monthly = $bounds->first_date && $bounds->last_date && (strtotime($bounds->last_date)-strtotime($bounds->first_date))/86400 > 120;
-        $bucket = $monthly ? "DATE_FORMAT($dateColumn, '%Y-%m')" : "DATE($dateColumn)";
-        $series = $eligible()->whereNotNull($dateColumn)->selectRaw("$bucket AS bucket, COUNT(*) AS bookings")
-            ->groupBy('bucket')->orderBy('bucket')->get()->map(fn ($r)=>['label'=>$r->bucket,'value'=>(int)$r->bookings])->all();
+        if ($dateColumn === 'created_at') {
+            // Match the venue-local record date used by the table, filters and export.
+            // MySQL installations may not have named time zone tables available.
+            $zone = new \DateTimeZone(config('app.timezone'));
+            $zones = [];
+            $days = [];
+            $records = $eligible()->whereNotNull('activity.created_at')
+                ->leftJoinSub(DB::table('venues')->select('id','timezone_override'), 'v','v.id','=','activity.venue_id')
+                ->select('activity.created_at','v.timezone_override')->cursor();
+            foreach ($records as $record) {
+                $key = $record->timezone_override ?: $zone->getName();
+                $zones[$key] ??= new \DateTimeZone($key);
+                $day = (new \DateTimeImmutable($record->created_at, $zone))->setTimezone($zones[$key])->format('Y-m-d');
+                $days[$day] = ($days[$day] ?? 0) + 1;
+            }
+            ksort($days);
+        } else {
+            $days = $eligible()->whereNotNull('date')->selectRaw('DATE(date) AS day, COUNT(*) AS bookings')
+                ->groupBy('day')->orderBy('day')->pluck('bookings','day')->all();
+        }
+        $monthly = $days && (strtotime(array_key_last($days))-strtotime(array_key_first($days)))/86400 > 120;
+        $series = [];
         // Fill missing dates without truncating any part of history.
-        if ($series) {
-            $indexed = array_column($series,'value','label');
-            $first = \Carbon\CarbonImmutable::parse($bounds->first_date)->startOfDay();
-            $last = \Carbon\CarbonImmutable::parse($bounds->last_date)->startOfDay();
+        if ($days) {
+            $indexed = [];
+            foreach ($days as $date=>$countForDay) {
+                $label = $monthly ? substr($date,0,7) : $date;
+                $indexed[$label] = ($indexed[$label] ?? 0) + (int)$countForDay;
+            }
+            $first = \Carbon\CarbonImmutable::parse(array_key_first($days))->startOfDay();
+            $last = \Carbon\CarbonImmutable::parse(array_key_last($days))->startOfDay();
             if ($monthly) { $first=$first->startOfMonth(); $last=$last->startOfMonth(); }
-            $series=[];
             for ($day=$first; $day <= $last; $day=$monthly ? $day->addMonth() : $day->addDay()) {
                 $label=$day->format($monthly ? 'Y-m' : 'Y-m-d');
                 $series[]=['label'=>$label,'value'=>$indexed[$label] ?? 0];

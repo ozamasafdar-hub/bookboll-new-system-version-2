@@ -50,6 +50,70 @@ function reportBooking($test, array $extra = []) {
         'status'=>'confirmed','payment_status'=>'fully_paid','origin'=>'bookboll_web']);
 }
 
+it('intersects venue-local record dates with booked dates in the table, totals and export', function () {
+    $this->venue->forceFill(['timezone_override'=>'America/New_York'])->saveQuietly();
+    $booking = reportBooking($this);
+    $next = reportBooking($this);
+    $other = reportBooking($this,['date'=>'2026-12-11']);
+    foreach ([[$booking,'23:59:45'],[$other,'23:59:45'],[$next,'00:00:00']] as [$row,$time]) {
+        $day = $row===$next ? '2026-12-10' : '2026-12-09';
+        $recorded = \Carbon\CarbonImmutable::parse("$day $time",'America/New_York')->setTimezone(config('app.timezone'));
+        $row->forceFill(['created_at'=>$recorded])->saveQuietly();
+    }
+    $url = '/api/admin/bookings/dashboard?';
+    $this->getJson($url.http_build_query(['analytics_only'=>1,'date_basis'=>'created','date_to'=>'2026-12-09']))
+        ->assertOk()->assertJsonPath('data.activity.series.0.label','2026-12-09')
+        ->assertJsonPath('data.activity.series.0.value',2);
+    $filters = ['date_from'=>'2026-12-10','date_to'=>'2026-12-10','created_from'=>'2026-12-09','created_to'=>'2026-12-09'];
+    $this->getJson($url.http_build_query($filters+['with_activity'=>1]))->assertOk()
+        ->assertJsonPath('data.pagination.total',1)->assertJsonPath('data.activity.matched',1)->assertJsonPath('data.bookings.0.id',(string)$booking->id)
+        ->assertJsonPath('data.bookings.0.created_date','2026-12-09')->assertJsonPath('data.bookings.0.created_time','23:59:45')
+        ->assertJsonPath('data.bookings.0.created_zone','America/New_York');
+    $this->postJson($this->base.'options',['scope'=>'filtered','filters'=>$filters])->assertOk()->assertJsonPath('data.count',1);
+    $this->getJson($url.'date_basis=created&date_from=2026-12-09&date_to=2026-12-09')->assertOk()->assertJsonPath('data.pagination.total',2);
+    $this->getJson($url.'sort=created_at&sort_dir=desc')->assertOk()->assertJsonPath('data.bookings.0.id',(string)$next->id);
+    $this->getJson($url.'created_from=2026-12-30')->assertOk()->assertJsonPath('data.pagination.total',0)
+        ->assertJsonPath('data.filter_groups.Date and time.created_date','Creation date');
+});
+
+it('filters the complete booking projection including receipt and resource values without duplicating bookings', function () {
+    $booking = reportBooking($this);
+    reportBooking($this);
+    $resource = Resource::create(['name'=>'Side_%','unit_type'=>'court','total_quantity'=>1,'status'=>'active']);
+    $booking->resourcesAllocated()->attach($resource->id,['quantity'=>1]);
+    $payment = \App\Models\Payment::create(['booking_id'=>$booking->id,'user_id'=>$booking->user_id,'payment_id'=>'QA-'.Str::uuid(),
+        'status'=>'paid','method'=>'online','currency'=>'QAR','amount'=>100,'type'=>'full']);
+    $booking->forceFill(['payment_method'=>'paid_cash','payment_breakdown'=>['tax'=>['tax_minor'=>850],'addon_total'=>2.5]])->saveQuietly();
+    $report = app(\App\Services\BookingReport::class);
+    $columns = array_keys(array_merge(...array_values($report->groups())));
+    $row = $report->rows($report->query([]),[$booking->id],$columns)[0];
+    $rules = [];
+    foreach (array_combine($columns,$row) as $field=>$value) {
+        if ((string)$value!=='') $rules[] = ['field'=>$field,'op'=>'eq','value'=>(string)$value];
+    }
+    $filters = ['field_filters'=>json_encode($rules)];
+    $this->getJson('/api/admin/bookings/dashboard?'.http_build_query($filters))->assertOk()
+        ->assertJsonPath('data.filters.field_filters',$filters['field_filters'])
+        ->assertJsonPath('data.pagination.total',1)->assertJsonPath('data.bookings.0.id',(string)$booking->id)
+        ->assertJsonPath('data.filter_groups',$report->groups());
+    $ticket = $this->postJson($this->base.'prepare',['filters'=>$filters,'columns'=>['id','payment_refs']]+$this->payload)
+        ->assertOk()->json('data');
+    $csv = $this->postJson($this->base.'download',$ticket)->assertOk()->streamedContent();
+    expect(trim($csv))->toEndWith($booking->id.','.sprintf('PAY-%06d',$payment->id));
+    foreach ([['method','eq','paid_cash'],['resources','contains','%%'],['paid','min','101'],['tax','max','8.49'],['extras_total','min','3']] as [$field,$op,$value]) {
+        expect($report->query(['field_filters'=>json_encode([compact('field','op','value')])])->count())->toBe(0);
+    }
+});
+
+it('rejects malformed booking conditions and unsupported comparisons', function () {
+    foreach (['{}','invalid','[null]', '[{"field":"date","op":"min","value":"2026-02-31"}]',
+        '[{"field":"reference","op":"min","value":"123"}]', '[{"field":"start","op":"eq","value":"11:99"}]',
+        '[{"field":"price","op":"max","value":"false"}]', '[{"field":"id","op":"contains","value":"3"}]',
+        json_encode(array_fill(0,49,['field'=>'status','op'=>'eq','value'=>'pending']))] as $input) {
+        $this->postJson($this->base.'options',['scope'=>'filtered','filters'=>['field_filters'=>$input]])->assertStatus(422);
+    }
+});
+
 it('matches filtered totals, masks previews and streams one safe row per booking', function () {
     DB::table('user_venue')->insert(['user_id'=>$this->admin->id,'venue_id'=>$this->venue->id]);
     $this->postJson($this->base.'options',['scope'=>'all'])->assertOk()->assertJsonStructure(['data'=>['groups'=>['Wallets'=>['treasury']]]]);
@@ -103,6 +167,9 @@ it('prevents cross-business selection, forged treasury fields, expired plans and
     $data = $this->postJson($this->base.'options',['scope'=>'all'])->assertOk()->json('data');
     expect($data['count'])->toBe(1);
     expect(json_encode($data))->not->toContain('treasury');
+    $this->getJson('/api/admin/bookings/dashboard?'.http_build_query([
+        'field_filters'=>'[{"field":"treasury","op":"eq","value":"1"}]',
+    ]))->assertForbidden();
     $this->postJson($this->base.'prepare',['columns'=>['treasury']]+$this->payload)->assertForbidden();
     $this->postJson($this->base.'prepare',['scope'=>'selected','ids'=>[$outside->id]]+$this->payload)->assertForbidden();
     $ticket = $this->postJson($this->base.'prepare',$this->payload)->assertOk()->json('data');
@@ -118,6 +185,9 @@ it('prevents cross-business selection, forged treasury fields, expired plans and
         'columns'=>['id','total','paid','payments']]+$this->payload)->assertOk()->json('data');
     $csv = $this->postJson($this->base.'download',$handover)->assertOk()->streamedContent();
     expect(trim($csv))->toEndWith($transfer->id.',,,');
+    $this->postJson($this->base.'options',['scope'=>'filtered','filters'=>[
+        'field_filters'=>'[{"field":"total","op":"min","value":"0"}]',
+    ]])->assertOk()->assertJsonPath('data.count',1);
     $ticket = $this->postJson($this->base.'prepare',['expected'=>2]+$this->payload)->assertOk()->json('data');
     $business->forceFill(['plan'=>'premium','plan_override'=>'premium','plan_override_expires_on'=>now()->subDay()->toDateString()])->saveQuietly();
     $this->postJson($this->base.'download',$ticket)->assertStatus(402);

@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import DataRoomAnalytics from '../components/DataRoomAnalytics.vue'
+import OperationsBanner from '../components/OperationsBanner.vue'
 import PaymentAnalytics from '../components/PaymentAnalytics.vue'
 import ProgramActivity from '../components/ProgramActivity.vue'
 import Bookings from './Bookings.vue'
@@ -39,7 +40,8 @@ function setAnalyticsTab(tab){ router.replace({query:{...route.query,tab:tab==='
   <DataRoomAnalytics v-if="['data_room','platform_viewer'].includes(currentUser?.role) || (['admin','country_admin'].includes(currentUser?.role) && !currentUser?.platform_scope_all)"
     :key="[currentUser?.id,dateKey].join('-')" :initial-dates="initialDates" />
   <div v-else class="page" :key="dateKey">
-    <div class="page-header"><div><h1 class="page-title">Business analytics</h1><div class="page-subtitle">{{ canViewEvents ? 'Bookings, payments, memberships and events across your business.' : 'Bookings, payments and memberships across your business.' }}</div></div></div>
+    <OperationsBanner kind="analytics" title="Business analytics"
+      :summary="canViewEvents ? 'Track bookings, revenue, memberships and events.' : 'Track bookings, revenue and memberships.'" />
     <nav class="analytics-tabs" aria-label="Analytics views"><button :aria-pressed="analyticsTab==='activity'" :class="{active:analyticsTab==='activity'}" @click="setAnalyticsTab('activity')">Bookings &amp; activity</button><button v-if="can(CAP.MANAGE_CUSTOMERS)" :aria-pressed="analyticsTab==='customers'" :class="{active:analyticsTab==='customers'}" @click="setAnalyticsTab('customers')">Customers</button><button v-if="can(CAP.ACCEPT_PAYMENTS)" :aria-pressed="analyticsTab==='payments'" :class="{active:analyticsTab==='payments'}" @click="setAnalyticsTab('payments')">Payments &amp; revenue</button>
       <button v-if="canViewFees" :aria-pressed="analyticsTab==='fees'" :class="{active:analyticsTab==='fees'}" @click="setAnalyticsTab('fees')">Bookboll fees</button>
       <button :aria-pressed="analyticsTab==='programs'" :class="{active:analyticsTab==='programs'}" @click="setAnalyticsTab('programs')">Memberships</button><button v-if="canViewEvents" :aria-pressed="analyticsTab==='events'" :class="{active:analyticsTab==='events'}" @click="setAnalyticsTab('events')">Events</button></nav>

@@ -126,7 +126,8 @@ final class ReportController extends Controller
         abort_if(array_diff($columns,array_keys($labels)),403);
         $chunks = array_chunk($job['ids'],self::SIZE);
         $wanted = count($chunks)===1 ? $chunks[0] : ($step==='next' ? ($chunks[$r->integer('batch')] ?? []) : []);
-        if ($step!=='next') $query = $report->query($job['filters'],$job['selected'],$wanted);
+        // Final booking verification must still detect new matches outside a prepared batch.
+        if ($step!=='next') $query = $report->query($job['filters'],$job['selected'],$report instanceof BookingReport ? [] : $wanted);
         // The open drawer drives the queue one bounded batch at a time. Repeating a step is safe.
         if ($step==='next') {
             $index = $r->validate(['batch'=>'required|integer|min:0'])['batch'];

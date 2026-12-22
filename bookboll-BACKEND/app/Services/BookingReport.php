@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\{Business, BusinessWalletEntry, BookbollTreasuryAccount, BookbollTreasuryEntry};
+use App\Models\{Booking, Business, BusinessWalletEntry, BookbollTreasuryAccount, BookbollTreasuryEntry};
 use App\Support\{AccessScope, BookingActivity, BookingPaymentSummary, BusinessSupport, Capabilities as C, ComplimentaryPlanExpiry, Money, ReceiptRefundEvidence, PremiumPlan, RoleGrantGuard};
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -74,12 +74,13 @@ final class BookingReport extends BookingService
         return array_map(fn($row)=>Arr::only($row,$keys), $rows);
     }
 
-    public function query(array $filters, array $selected = [])
+    public function query(array $filters, array $selected = [], array $batch = [])
     {
         $r = Request::create('/', 'GET', $filters);
         $r->validate(['currency.*'=>'string','payment_method.*'=>'string']);
-        $q = $this->dashboardBookingQuery($this->validatedDashboardFilters($r));
-        if ($selected) $q->whereIntegerInRaw('bookings.id',$selected);
+        // Narrow the candidates before evaluating receipt and time calculations.
+        $q = $this->dashboardBookingQuery($this->validatedDashboardFilters($r), $batch ?: $selected);
+        if ($batch && $selected) $q->whereIntegerInRaw('bookings.id',$selected);
         return $q;
     }
 
@@ -89,6 +90,39 @@ final class BookingReport extends BookingService
         $q = clone $query;
         $this->applyDashboardScope($q,false);
         return hash('sha256',$q->reorder('bookings.id')->select('bookings.id')->toBase()->pluck('id')->implode(','));
+    }
+
+    /** Shared by the export and its filters. Receipt allocation and currency
+     * rules cannot be inferred from a booking's stored payment status. */
+    public static function calculatedValues(Booking $b, array $columns): array
+    {
+        $values = [];
+        if (array_intersect($columns, ['paid','payment_status'])) {
+            $summary = BookingPaymentSummary::fromBooking($b);
+            $values['payment_status'] = $summary['status'] ?? ($b->refunded_at ? 'Refunded' : match($b->payment_status) {
+                'fully_paid'=>'Paid','payment_skipped'=>'Skipped',default=>ucfirst(str_replace('_',' ',(string)$b->payment_status))
+            });
+            $values['paid'] = $summary ? ($summary['currency']===$b->currency ? $summary['paid'] : null) :
+                ($b->payments->isEmpty() ? ($b->payment_status==='fully_paid' ? $b->total_price : 0) : null);
+        }
+        if (in_array('refund', $columns)) {
+            $refund = $b->payments->where('method','online')->where('currency',$b->currency)
+                ->whereIn('type',['full','remaining','deposit','commission'])
+                ->sum(fn($p)=>Money::toMinor(ReceiptRefundEvidence::forPayment($p)['amount'] ?? 0,$b->currency));
+            $values['refund'] = $refund ? Money::toMajor($refund,$b->currency) : ($b->refunded_amount ?? 0);
+        }
+        if (in_array('tax', $columns)) {
+            $tax = $b->payment_breakdown['tax']['tax_minor'] ?? null;
+            $values['tax'] = $tax===null ? null : Money::toMajor($tax,$b->currency);
+        }
+        if (in_array('extras_total', $columns)) {
+            $values['extras_total'] = $b->payment_breakdown['addon_total'] ?? $b->addOns->sum('pivot.subtotal');
+        }
+        if (in_array('discount_type', $columns)) {
+            $values['discount_type'] = implode(' + ',array_filter([$b->promocode?->discount_type, $b->loyalty_discount>0 ? 'Loyalty' : null,
+                $b->discount_amount>0 && !$b->promocode && !$b->loyalty_discount ? 'Other' : null]));
+        }
+        return $values;
     }
 
     public function rows($query, array $ids, array $columns): array
@@ -158,26 +192,13 @@ final class BookingReport extends BookingService
             if ($platform || isset($readable[$id])) {
                 $facts = $b->financial_context ?? [];
                 $business = $facts['business_id'] ?? (!$facts ? $b->venue?->business_id : null);
-                $summary = array_intersect($columns,['paid','payment_status']) ? BookingPaymentSummary::fromBooking($b) : null;
-                $tax = $b->payment_breakdown['tax']['tax_minor'] ?? null;
-                $refund = in_array('refund',$columns) ? $b->payments->where('method','online')
-                    ->where('currency',$b->currency)->whereIn('type',['full','remaining','deposit','commission'])
-                    ->sum(fn($p)=>Money::toMinor(ReceiptRefundEvidence::forPayment($p)['amount'] ?? 0,$b->currency)) : 0;
-                $row += [
+                $row += self::calculatedValues($b, $columns) + [
                     'business_id'=>$business,'business'=>$facts['business_name'] ?? $names[$business] ?? (($facts['operator'] ?? $b->venue?->operator_type)==='bookboll' ? 'Bookboll' : ''),
-                    'price'=>$b->subtotal,'extras_total'=>$b->payment_breakdown['addon_total'] ?? ($b->relationLoaded('addOns') ? $b->addOns->sum('pivot.subtotal') : 0),
+                    'price'=>$b->subtotal,
                     'total'=>$b->total_price,'discount'=>$b->discount_amount,'loyalty'=>$b->loyalty_discount,
-                    'discount_type'=>implode(' + ',array_filter([$b->promocode?->discount_type, $b->loyalty_discount>0 ? 'Loyalty' : null,
-                        $b->discount_amount>0 && !$b->promocode && !$b->loyalty_discount ? 'Other' : null])),
-                    'promo'=>$b->promocode?->code,'tax'=>$tax===null ? null : Money::toMajor($tax,$b->currency),'currency'=>$b->currency,
-                    'payment_status'=>$summary['status'] ?? ($b->refunded_at ? 'Refunded' : match($b->payment_status) {
-                        'fully_paid'=>'Paid','payment_skipped'=>'Skipped',default=>ucfirst(str_replace('_',' ',(string)$b->payment_status))
-                    }),
+                    'promo'=>$b->promocode?->code,'currency'=>$b->currency,
                     'method'=>$join($b->payments,'method') ?: $b->payment_method,
                     'payments'=>$join($b->payments,'id'),'payment_refs'=>$b->payments->map(fn($p)=>sprintf('PAY-%06d',$p->id))->implode(' | '),'payer'=>$join($b->payments,'user_id'),
-                    'paid'=>$summary ? ($summary['currency']===$b->currency ? $summary['paid'] : null) :
-                        ($b->payments->isEmpty() ? ($b->payment_status==='fully_paid' ? $b->total_price : 0) : null),
-                    'refund'=>$refund ? Money::toMajor($refund,$b->currency) : ($b->refunded_amount ?? 0),
                     'wallet'=>$join($entries[$id] ?? collect(),'wallet_id'),'entries'=>$join($entries[$id] ?? collect(),'id'),
                     'treasury_refs'=>($receipts[$id] ?? collect())->map(fn($p)=>'payment:'.$p->id)
                         ->concat(($treasury[$id] ?? collect())->map(fn($e)=>'entry:'.$e->id))->implode(' | '),

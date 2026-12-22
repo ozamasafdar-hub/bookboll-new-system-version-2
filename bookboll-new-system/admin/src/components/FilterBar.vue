@@ -127,9 +127,11 @@ defineExpose({ open })
         :aria-label="`Remove ${chip.group} ${chip.label}`" @click="chip.remove()">
         <span class="lf-active-group">{{ chip.group }}</span>{{ chip.label }}<X :size="13" aria-hidden="true" />
       </button>
-      <button v-if="extra" type="button" class="lf-active-chip lf-active-more" @click="open = true">
-        +{{ extra }} more {{ extra === 1 ? 'filter' : 'filters' }}
-      </button>
+      <slot name="active">
+        <button v-if="extra" type="button" class="lf-active-chip lf-active-more" @click="open = true">
+          +{{ extra }} more {{ extra === 1 ? 'filter' : 'filters' }}
+        </button>
+      </slot>
       <button type="button" class="lf-clear" @click="clearAll">Clear all</button>
     </div>
 

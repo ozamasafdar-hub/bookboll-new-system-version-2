@@ -4,6 +4,7 @@ import { usePremium } from '../lib/premium.js'
 import { supportSession } from '../lib/businessSupport.js'
 import { tr } from '../lib/noticeLanguage.js'
 import MembershipWorkspaceNav from '../components/MembershipWorkspaceNav.vue'
+import OperationsBanner from '../components/OperationsBanner.vue'
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Download, Plus, X, Search, RefreshCw, ArrowUpRight, CalendarDays, Wallet, ClipboardCheck, History, UserRound, Check, ChevronRight, CreditCard, ReceiptText, SlidersHorizontal, Link, Clock3, ShieldCheck, ArrowLeft, Banknote, Landmark } from 'lucide-vue-next'
@@ -334,14 +335,13 @@ function activityNote(a) {
 <template>
   <ReportDrawer v-if="report && canExport" path="/admin/provider-members/export" title="Export members" v-bind="report" @close="report=null"/>
   <div class="page pm-page">
-    <header class="pm-header">
-      <div>
-        <h1>Membership management</h1>
-        <p>Manage member access, attendance and payments across your listings.</p>
-      </div>
-      <button v-if="manage" class="btn btn-primary" @click="edit()">
-        <Plus :size="16"/> Add member</button>
-    </header>
+    <OperationsBanner kind="members" title="Membership management" summary="Manage access, attendance and payments.">
+      <template v-if="manage" #actions>
+        <button type="button" class="btn btn-primary" @click="edit()">
+          <Plus :size="17" /> Add member
+        </button>
+      </template>
+    </OperationsBanner>
     <MembershipWorkspaceNav/>
     <p v-if="message && !detail && !editing" role="status" class="pm-success">{{ message }}</p>
     <p v-if="error && !detail && !editing" role="alert" class="pm-error">{{ error }}</p>

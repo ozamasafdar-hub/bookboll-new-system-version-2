@@ -16,7 +16,7 @@ import {
   fetchBookingsDashboard, cancelDashboardBooking, firstError,
 } from '../lib/bookings.js'
 import { pushToast } from '../lib/toast.js'
-import { Search, Plus, Download, Eye, Pencil, X, TriangleAlert as AlertTriangle, SlidersHorizontal, ChevronUp, ChevronDown, ChevronsUpDown, ChevronLeft, ChevronRight, FileDown, ListFilter as Filter, RotateCcw, BookOpen, Loader, History, CalendarDays } from 'lucide-vue-next'
+import { Search, Plus, Download, Eye, Pencil, X, TriangleAlert as AlertTriangle, SlidersHorizontal, ChevronUp, ChevronDown, ChevronsUpDown, ChevronLeft, ChevronRight, FileDown, ListFilter as Filter, RotateCcw, BookOpen, Loader, History, CalendarDays, CircleCheck, CircleX, CircleDashed, Clock3, Undo2, Ban, CircleMinus, CircleDot } from 'lucide-vue-next'
 import EmptyState from '../components/EmptyState.vue'
 import { openCustomer } from '../lib/customerModal.js'
 import { useCurrentUser } from '../lib/currentUser.js'
@@ -26,7 +26,9 @@ import { CAP } from '../lib/permissions.js'
 import { kindOptions, channelOptions, matchKind, matchChannel, kindLabel, channelLabel } from '../lib/bookingMeta.js'
 import BookingDetailModal from '../components/BookingDetailModal.vue'
 import NewBookingDrawer from '../components/NewBookingDrawer.vue'
-import MultiSelect from '../components/MultiSelect.vue'
+import BookingFilterPanel from '../components/BookingFilterPanel.vue'
+import OperationsBanner from '../components/OperationsBanner.vue'
+import { appliedRules, bookingRanges, operators, paymentTone, readRules, ruleError } from '../lib/bookingFilters.js'
 import FilterBar from '../components/FilterBar.vue'
 import { idIn } from '../lib/geoFilter.js'
 import PaginationBar from '../components/PaginationBar.vue'
@@ -38,7 +40,13 @@ const route=useRoute(), router=useRouter()
 const activity=ref(null), loadError=ref(''), period=ref('all'), dateBasis=ref('booking')
 const activityError = ref('')
 const filterPurpose=ref([]), filterBusiness=ref([]), businessOptions=ref([])
-const invalidDates=computed(()=>dateError(filterDateFrom.value,filterDateTo.value) || dateError(filterCreatedFrom.value,filterCreatedTo.value))
+const rules=ref([]), filterGroups=ref({}), invalidLink=ref(false)
+const filterTab=ref(props.analytics ? 'booking' : 'dates'), recordPeriod=ref('all')
+const fieldFilters=computed(() => {
+  const applied=appliedRules(rules.value)
+  return applied.length ? JSON.stringify(applied) : ''
+})
+const invalidDates=computed(()=>invalidLink.value ? 'Invalid report filter. Clear filters to continue.' : ruleError(rules.value) || dateError(filterDateFrom.value,filterDateTo.value) || dateError(filterCreatedFrom.value,filterCreatedTo.value))
 function setPeriod() { if(period.value !== 'custom') [filterDateFrom.value,filterDateTo.value]=periodDates(period.value) }
 function openRecords() {
   const params=queryParams(), query={}
@@ -96,12 +104,12 @@ const jCities = computed(() => scopeCities(cities.value))
 // see — a single-country provider gets just their country, not the whole platform
 // list. Falls back to the jurisdiction lists while data loads.
 const fbCountries = computed(() => {
-  const used = new Set([...countryOpts.value,...locations.value.map(l=>l.country_id)].filter(Boolean))
+  const used = new Set([...countryOpts.value,...locations.value.map(l=>l.country_id)].filter(Boolean).map(String))
   const rows = jCountries.value.filter(c => used.has(String(c.id)))
   return rows
 })
 const fbCities = computed(() => {
-  const used = new Set(cityOpts.value)
+  const used = new Set(cityOpts.value.map(String))
   const rows = jCities.value.filter(c => used.has(String(c.id)))
   return rows.length ? rows : jCities.value
 })
@@ -129,8 +137,8 @@ const filterCreatedTo   = ref('')
 // contradictory venue+listing pair can never silently return zero rows.
 const cascadedListingOptions = computed(() => scopedListings.value
   .filter(l=>scopedLocations.value.some(v=>v.id===l.location_id))
-  .filter(l => !filterVenue.value.length || filterVenue.value.includes(l.location_id))
-  .map(l => ({ value: l.id, label: l.name })))
+  .filter(l => !filterVenue.value.length || filterVenue.value.includes(String(l.location_id)))
+  .map(l => ({ value: String(l.id), label: l.name })))
 const comparisonVenues = computed(() => scopedLocations.value.filter(v =>
   (!filterCountry.value.length || filterCountry.value.includes(v.country_id)) &&
   (!filterCity.value.length || filterCity.value.includes(v.city_id)) &&
@@ -149,9 +157,9 @@ watch(filterVenue, () => {
 })
 watch(filterBusiness,()=>{
   if (!locations.value.length) return
-  const allowed=new Set(scopedLocations.value.map(v=>v.id))
+  const allowed=new Set(scopedLocations.value.map(v=>String(v.id)))
   filterVenue.value=filterVenue.value.filter(id=>allowed.has(id))
-  filterListing.value=filterListing.value.filter(id=>listings.value.some(l=>l.id===id && allowed.has(l.location_id)))
+  filterListing.value=filterListing.value.filter(id=>listings.value.some(l=>String(l.id)===String(id) && allowed.has(String(l.location_id))))
 })
 
 // Currency + payment-method filters (currency only shown to multi-currency viewers)
@@ -223,6 +231,7 @@ const cancelling        = ref(false)
 function queryParams() {
   return {
     with_activity:1,
+    field_filters:fieldFilters.value,
     activity_summary:props.analytics ? undefined : 1,
     with_directory_count:props.customerAnalytics ? 1 : undefined,
     analytics_only:props.analytics ? 1 : undefined,
@@ -292,6 +301,7 @@ async function load() {
     return
   }
   const d = res.data || {}
+  filterGroups.value = d.filter_groups || {}
   activity.value=d.activity
   activityError.value = res.activityError || ''
   businessOptions.value=d.business_options || []
@@ -315,10 +325,18 @@ function cityOfBooking(bk)    { return bk?.city_id || null }
 
 onMounted(()=>{
   if(route.query.record_view==='upcoming') selectRecordView('upcoming')
-  const arrays={status:filterStatus,payment_status:filterPayment,payment_method:filterMethod,currency:filterCurrency,kind:filterKind,channel:filterChannel,listing_id:filterListing,venue_id:filterVenue,country_id:filterCountry,city_id:filterCity,purpose:filterPurpose,business_id:filterBusiness}
-  for(const [key,target] of Object.entries(arrays)) if(route.query[key]) target.value=String(route.query[key]).split(',').filter(Boolean)
+  const parsed = readRules(route.query.field_filters)
+  invalidLink.value = parsed === null
+  rules.value = parsed || []
+  for(const [key,target] of Object.entries(selections)) if(route.query[key]) target.value=String(route.query[key]).split(',').filter(Boolean)
   for(const [key,target] of Object.entries({search,date_from:filterDateFrom,date_to:filterDateTo,created_from:filterCreatedFrom,created_to:filterCreatedTo,date_basis:dateBasis})) if(route.query[key]) target.value=String(route.query[key])
+  if (!props.analytics && dateBasis.value === 'created') {
+    const dates = bookingRanges(filterDateFrom.value,filterDateTo.value,filterCreatedFrom.value,filterCreatedTo.value,dateBasis.value)
+    ;[filterDateFrom.value,filterDateTo.value,filterCreatedFrom.value,filterCreatedTo.value] = dates
+    dateBasis.value = 'booking'
+  }
   if(filterDateFrom.value || filterDateTo.value) period.value='custom'
+  if(filterCreatedFrom.value || filterCreatedTo.value) recordPeriod.value='custom'
   load()
 })
 onBeforeUnmount(()=>{ ++loadSeq; loadAbort?.abort(); clearTimeout(searchTimer) })
@@ -334,27 +352,69 @@ const locationName = (b) => b?.location_name || '—'
 // exists"; only the filter state can tell them apart.
 const isFiltering = computed(() => activeFilterCount.value > 0 || search.value.trim() !== '')
 
-// ── Active filter count badge ─────────────────────────────────────────────────
-const activeFilterCount = computed(() => {
-  let n = 0
-  if (filterStatus.value.length)  n++
-  if (filterPayment.value.length) n++
-  if (filterKind.value.length)    n++
-  if (filterChannel.value.length) n++
-  if (filterMethod.value.length)  n++
-  if (filterCurrency.value.length) n++
-  if (filterListing.value.length) n++
-  if (filterVenue.value.length)   n++
-  if (filterCountry.value.length) n++
-  if (filterCity.value.length)    n++
-  if (filterDateFrom.value)       n++
-  if (filterDateTo.value)         n++
-  if (filterCreatedFrom.value)    n++
-  if (filterCreatedTo.value)      n++
-  if (filterPurpose.value.length) n++
-  if (filterBusiness.value.length) n++
-  return n
+const selections = {
+  status:filterStatus, payment_status:filterPayment, payment_method:filterMethod, currency:filterCurrency,
+  kind:filterKind, channel:filterChannel, listing_id:filterListing, venue_id:filterVenue,
+  country_id:filterCountry, city_id:filterCity, purpose:filterPurpose, business_id:filterBusiness,
+}
+const field = (key, name, options, placeholder) => ({ key, name, value:selections[key].value, options, placeholder })
+const byId = rows => rows.map(row => ({value:String(row.id), label:row.name}))
+const options = values => Object.entries(values).map(([value,label]) => ({value,label}))
+const citiesInScope = computed(() => fbCities.value.filter(city => !filterCountry.value.length || filterCountry.value.includes(String(city.country_id))))
+const sections = computed(() => ({
+  booking: {name:'Booking', fields:[
+    field('purpose','Record type',purposes,'Bookings and slot blocks'),
+    field('status','Booking status',options({confirmed:'Confirmed / completed',completed:'Completed',cancelled:'Cancelled',no_show:'No show',pending:'Pending'}),'All statuses'),
+    field('kind','Booking type',kindOptions(['venue','event']),'All types'),
+    field('channel','Booked via',channelOptions(['marketplace','provider_site','manual','auto','unknown']),'All channels'),
+  ]},
+  venue: {name:'Location', fields:[
+    field('country_id','Country',byId(fbCountries.value),'All countries'),
+    field('city_id','City',byId(citiesInScope.value),'All cities'),
+    ...(isPlatformAdmin.value ? [field('business_id','Business',businessOptions.value,'All businesses')] : []),
+    field('venue_id','Venue',byId(scopedLocations.value),'All venues'),
+    field('listing_id','Listing',cascadedListingOptions.value,'All listings'),
+  ]},
+  payment: {name:'Payment', fields:[
+    field('payment_status','Booking payment status',options({paid:'Paid',pending:'Pending',unpaid:'Unpaid',deposit_paid:'Deposit paid',skipped:'Skipped',refunded:'Refunded',cancelled:'Cancelled'}),'All payment statuses'),
+    field('payment_method','Booking payment method',METHOD_OPTIONS,'All methods'),
+    field('currency','Currency',currencyOptions.value,'All currencies'),
+  ]},
+}))
+function setSelection(key, value) {
+  selections[key].value = value
+  if (key === 'country_id' && value.length) {
+    const allowed = new Set(citiesInScope.value.map(city => String(city.id)))
+    filterCity.value = filterCity.value.filter(id => allowed.has(id))
+  }
+}
+
+const activeChips = computed(() => {
+  const chips = []
+  function range(name, start, end, preset) {
+    if (!start.value && !end.value) return
+    const label = start.value && end.value ? [start.value,end.value].join(' – ') : start.value ? 'From ' + start.value : 'Until ' + end.value
+    chips.push({name,label,clear:() => { start.value = end.value = ''; preset.value = 'all' }})
+  }
+  range(dateBasis.value === 'created' ? 'Date booked' : 'Booking date', filterDateFrom, filterDateTo, period)
+  range('Record date', filterCreatedFrom, filterCreatedTo, recordPeriod)
+  for (const {fields} of Object.values(sections.value)) {
+    for (const {key,name,options,value} of fields) {
+      if (!value.length) continue
+      const label = value.map(id => options.find(o => String(o.value) === String(id))?.label || id).join(', ')
+      chips.push({name,label,clear:() => setSelection(key,[])})
+    }
+  }
+  const labels = Object.assign({}, ...Object.values(filterGroups.value))
+  rules.value.forEach(({field,op,value},index) => {
+    if (!String(value).trim()) return
+    chips.push({name:labels[field] || field,label:operators(field)[op] + ' ' + value,
+      clear:() => { rules.value = rules.value.filter((_,i) => i !== index) }})
+  })
+  if (invalidLink.value) chips.push({name:'Invalid filter',label:'Remove',clear:() => { invalidLink.value = false }})
+  return chips
 })
+const activeFilterCount = computed(() => activeChips.value.length)
 
 function resetFilters(options={}) {
   if(customerFilter.value && !options.keepCustomer) clearCustomer()
@@ -364,6 +424,9 @@ function resetFilters(options={}) {
   filterCountry.value = []; filterCity.value = []
   filterDateFrom.value = filterDateTo.value = ''
   filterCreatedFrom.value = filterCreatedTo.value = ''
+  rules.value = []
+  invalidLink.value = false
+  recordPeriod.value = 'all'
   search.value = ''
   selectRecordView('latest')
   filterPurpose.value=[]; filterBusiness.value=[]; period.value='all'; dateBasis.value='booking'
@@ -400,7 +463,7 @@ function goPage(p) {
 // so typing does not fire a request per keystroke.
 let searchTimer = null
 watch([
-  search,customerFilter,filterPurpose,filterBusiness,dateBasis,
+  search,customerFilter,filterPurpose,filterBusiness,dateBasis,fieldFilters,invalidLink,
   filterStatus, filterPayment, filterKind, filterChannel, filterMethod, filterCurrency,
   filterListing, filterVenue, filterCountry, filterCity,
   filterDateFrom, filterDateTo, filterCreatedFrom, filterCreatedTo,
@@ -417,11 +480,19 @@ function fmtDateTime(iso) {
 }
 
 // ── Status helpers ────────────────────────────────────────────────────────────
-const statusBadge = (s) => ({
-  confirmed: 'badge-info', completed: 'badge-success', cancelled: 'badge-neutral',
-  pending: 'badge-warning', paid: 'badge-success', deposit_paid: 'badge-info',
-  no_show: 'badge-error', skipped: 'badge-neutral', refunded: 'badge-error'
-}[s] || 'badge-neutral')
+const stateIcons = {
+  paid:CircleCheck, completed:CircleCheck, confirmed:CircleCheck, pending:Clock3, refund:Undo2,
+  partial:CircleDashed, cancelled:CircleX, no_show:Ban, neutral:CircleMinus,
+}
+function bookingState(b) {
+  return bookingReservationLabel(b) === 'Awaiting payment' ? 'pending' : b.booking_status
+}
+function ariaSort(key) {
+  return sortCol.value === key ? (sortDir.value === 'asc' ? 'ascending' : 'descending') : 'none'
+}
+function sortIcon(key) {
+  return sortCol.value !== key ? ChevronsUpDown : sortDir.value === 'asc' ? ChevronUp : ChevronDown
+}
 
 // ── Edit shortcut ─────────────────────────────────────────────────────────────
 function openEdit(e, booking) {
@@ -479,20 +550,16 @@ function openExport() {
 <template>
   <ReportDrawer v-if="showExportModal && canExport" path="/admin/bookings/export" title="Export bookings" v-bind="report" @close="showExportModal = false" />
   <div :class="['booking-workspace',{'page':!analytics}]">
-    <div v-if="!analytics" class="page-header">
-      <div>
-        <h1 class="page-title">Bookings</h1>
-        <div class="page-subtitle">Reservations, customers and who created each booking.</div>
-      </div>
-      <div class="bk-head-actions">
+    <OperationsBanner v-if="!analytics" kind="bookings" title="Bookings" summary="Find reservations and track payments.">
+      <template #actions>
         <AdminAppDownloadButton />
         <button v-if="canExport" class="btn btn-primary report-trigger" :disabled="loading || !!invalidDates || !!loadError" @click="openExport"><Download :size="16" />Export<span v-if="!isPremium" class="prem-lock">Premium</span></button>
         <button v-if="can(CAP.MANAGE_BOOKINGS)" class="btn btn-primary" @click="showNewBooking = true"><Plus :size="16" />New Booking</button>
-      </div>
-    </div>
+      </template>
+    </OperationsBanner>
 
     <p v-if="customerFilter" class="bk-customer-filter">Bookings for {{route.query.customer || 'this customer'}} <button class="btn btn-sm" @click="clearCustomer">Show all customers</button></p>
-    <section class="bk-period" aria-label="Booking report filters">
+    <section v-if="analytics" class="bk-period" aria-label="Booking report filters">
       <label>Period<select v-model="period" aria-label="Booking period" @change="setPeriod"><option v-for="[value,label] in periods" :key="value" :value="value">{{ label }}</option></select></label>
       <label>Date basis<select v-model="dateBasis" aria-label="Booking date basis"><option value="booking">{{ customerAnalytics ? 'Service date' : 'Reservation date' }}</option><option value="created">{{ customerAnalytics ? 'Date created' : 'Date booked' }}</option></select></label>
       <template v-if="period === 'custom'"><label>From<input type="date" v-model="filterDateFrom" aria-label="Booking date from" /></label><label>To<input type="date" v-model="filterDateTo" :min="filterDateFrom || undefined" aria-label="Booking date to" /></label></template>
@@ -501,103 +568,30 @@ function openExport() {
       <p v-else>Every total follows your filters.<br />One record per reserved slot.</p>
     </section>
     <p v-if="activityError && !loading && !invalidDates" class="bk-error" role="alert">{{ activityError }} <button class="btn" @click="load">Try again</button></p>
-    <BookingActivitySummary v-else-if="!customerAnalytics" :data="activity" :busy="loading || !!loadError || !!invalidDates" />
+    <BookingActivitySummary :analytics="analytics" v-else-if="!customerAnalytics" :data="activity" :busy="loading || !!loadError || !!invalidDates" />
     <template v-if="customerAnalytics">
       <CustomerServices v-if="activity && !loading && !invalidDates && !loadError" :data="activity" />
       <div class="booking-focus"><h2>Venue booking customers</h2><p>Dates, locations and businesses apply to all services. Search and booking filters only affect venue bookings.</p></div>
     </template>
-    <FilterBar
-      v-model:search="search"
-      v-model:country="filterCountry"
-      v-model:city="filterCity"
-      :countries="fbCountries"
-      :cities="fbCities"
-      :extra-count="activeFilterCount - (filterCountry.length ? 1 : 0) - (filterCity.length ? 1 : 0)"
-      search-placeholder="Search booking, customer, staff, venue or listing…"
-      @clear="resetFilters"
-    >
-        <div class="bk-filter-grid">
-          <div class="bk-filter-field"><label>Record type</label><MultiSelect v-model="filterPurpose" :options="purposes" placeholder="Bookings and slot blocks" /></div>
-          <div v-if="isPlatformAdmin" class="bk-filter-field"><label>Business</label><MultiSelect v-model="filterBusiness" :options="businessOptions" placeholder="All businesses" /></div>
-          <div class="bk-filter-field">
-            <label>Booking Status</label>
-            <MultiSelect
-              v-model="filterStatus"
-              placeholder="All statuses"
-              :options="[
-                { value: 'confirmed',    label: 'Confirmed / completed' },
-                { value: 'cancelled',    label: 'Cancelled' },
-                { value: 'no_show',      label: 'No Show' },
-                { value: 'pending',      label: 'Pending' },
-              ]"
-            />
-          </div>
-          <div class="bk-filter-field">
-            <label>Payment Status</label>
-            <MultiSelect
-              v-model="filterPayment"
-              placeholder="All payment statuses"
-              :options="[
-                { value: 'skipped',      label: 'Skipped' },
-                { value: 'pending',      label: 'Pending' },
-                { value: 'paid',         label: 'Paid' },
-                { value: 'deposit_paid', label: 'Deposit Paid' },
-                { value: 'refunded',     label: 'Refunded' },
-              ]"
-            />
-          </div>
-          <div class="bk-filter-field">
-            <label>Type</label>
-            <!-- This table shows venue bookings + event seats only (membership
-                 calendar blocks are excluded on load), so no membership option. -->
-            <MultiSelect
-              v-model="filterKind"
-              placeholder="All types"
-              :options="kindOptions(['venue', 'event'])"
-            />
-          </div>
-          <div class="bk-filter-field">
-            <label>Booked via</label>
-            <MultiSelect
-              v-model="filterChannel"
-              placeholder="All channels"
-              :options="channelOptions(['marketplace', 'provider_site', 'manual','unknown'])"
-            />
-          </div>
-          <div class="bk-filter-field">
-            <label>Payment Method</label>
-            <MultiSelect v-model="filterMethod" placeholder="All methods" :options="METHOD_OPTIONS" />
-          </div>
-          <div v-if="currencyOptions.length > 1" class="bk-filter-field">
-            <label>Currency</label>
-            <MultiSelect v-model="filterCurrency" placeholder="All currencies" :options="currencyOptions" />
-          </div>
-          <div class="bk-filter-field">
-            <label>Venue</label>
-            <MultiSelect
-              v-model="filterVenue"
-              placeholder="All venues"
-              :options="scopedLocations.map(l => ({ value: l.id, label: l.name }))"
-            />
-          </div>
-          <div class="bk-filter-field">
-            <label>Listing</label>
-            <!-- Cascades with Venue: only listings of the picked venues are offered. -->
-            <MultiSelect
-              v-model="filterListing"
-              placeholder="All listings"
-              :options="cascadedListingOptions"
-            />
-          </div>
-          <div class="bk-filter-field">
-            <label>Record Date From</label>
-            <input type="date" v-model="filterCreatedFrom" aria-label="Record date from" />
-          </div>
-          <div class="bk-filter-field">
-            <label>Record Date To</label>
-            <input type="date" v-model="filterCreatedTo" aria-label="Record date to" />
-          </div>
-        </div>
+    <FilterBar v-model:search="search" :extra-count="activeFilterCount"
+      search-placeholder="Search bookings, people or venues…" @clear="resetFilters">
+      <template v-if="!analytics" #actions>
+        <button class="btn btn-secondary bk-refresh" aria-label="Refresh bookings" :disabled="loading" @click="load">
+          <RotateCcw :size="15" /><span>Refresh</span>
+        </button>
+      </template>
+      <template #active>
+        <button v-for="(chip,index) in activeChips" :key="index" type="button" class="lf-active-chip bk-chip"
+          :aria-label="'Remove '+chip.name+' '+chip.label" :title="chip.label" @click="chip.clear()">
+          <span class="lf-active-group">{{ chip.name }}</span><span>{{ chip.label }}</span><X :size="13" aria-hidden="true" />
+        </button>
+      </template>
+      <template #default>
+        <BookingFilterPanel v-model:tab="filterTab" v-model:rules="rules" :sections="sections"
+          v-model:from="filterDateFrom" v-model:to="filterDateTo" v-model:created-from="filterCreatedFrom" v-model:created-to="filterCreatedTo"
+          v-model:period="period" v-model:record-period="recordPeriod" :analytics="analytics"
+          :groups="filterGroups" :error="invalidDates" @change="setSelection" />
+      </template>
     </FilterBar>
     <div class="bk-quick" aria-label="Quick booking filters">
       <button :class="{on:!filterPurpose.length && !filterChannel.length && !filterPayment.length}" @click="filterPurpose=[]; filterChannel=[]; filterPayment=[]">All records</button>
@@ -630,21 +624,35 @@ function openExport() {
         <table class="bk-table">
 
           <thead><tr>
-            <th><button class="bk-sort" @click="toggleSort('created_at')">Booking <ChevronsUpDown :size="12"/></button></th>
-            <th><button class="bk-sort" @click="toggleSort('booking_date')">Reservation <ChevronsUpDown :size="12"/></button></th>
+            <th>Booking</th>
+            <th :aria-sort="ariaSort('created_at')"><button class="bk-sort" @click="toggleSort('created_at')">Record date <component :is="sortIcon('created_at')" :size="14" /></button></th>
+            <th :aria-sort="ariaSort('booking_date')"><button class="bk-sort" @click="toggleSort('booking_date')">Booking date <component :is="sortIcon('booking_date')" :size="14" /></button></th>
             <th>Venue / listing</th>
-            <th><button class="bk-sort" @click="toggleSort('total')">Amount <ChevronsUpDown :size="12"/></button></th>
+            <th :aria-sort="ariaSort('total')"><button class="bk-sort" @click="toggleSort('total')">Amount <component :is="sortIcon('total')" :size="14" /></button></th>
             <th>Status</th><th><span class="sr-only">Details</span></th>
           </tr></thead>
           <tbody>
-            <tr v-if="loading"><td colspan="6" class="empty"><Loader :size="18" class="spin"/> Loading bookings…</td></tr>
-            <tr v-else-if="!paginated.length"><td colspan="6"><EmptyState :icon="BookOpen" :title="isFiltering?'No matching bookings':'No bookings yet'" :message="isFiltering?'Try another search or clear the filters.':'Bookings will appear here once created.'"/></td></tr>
+            <tr v-if="loading"><td colspan="7" class="empty"><Loader :size="18" class="spin"/> Loading bookings…</td></tr>
+            <tr v-else-if="!paginated.length"><td colspan="7"><EmptyState :icon="BookOpen" :title="isFiltering?'No matching bookings':'No bookings yet'" :message="isFiltering?'Try another search or clear the filters.':'Bookings will appear here once created.'"/></td></tr>
             <tr v-for="b in (loading?[]:paginated)" :key="b.id" class="bk-statement-row">
               <td class="bs-booking"><button class="bk-ref" @click="viewingId=b.id">{{bookingRefLabel(b)}}</button><div class="bk-customer-name">{{customerName(b)}}</div><small class="cell-sub">{{activityChannelLabel(b.report_channel)}}</small><small v-if="b.record_purpose==='provider_slot_block'" class="cell-sub">Schedule block</small></td>
-              <td class="bs-date"><div class="bk-reservation-date">{{b.booking_date}}</div><small class="cell-sub">{{fmtRange12(b.start_time,b.end_time)}}</small></td>
+              <td class="bs-created" :title="b.created_zone">
+                <span class="bk-date-label"><History :size="13" />Record date</span>
+                <time v-if="b.created_date" :datetime="b.created_date" class="bk-reservation-date">{{ b.created_date }}</time>
+                <span v-else>{{ fmtDateTime(b.created_at) }}</span>
+                <small v-if="b.created_time" class="cell-sub">{{ fmt12(b.created_time) }}</small>
+              </td>
+              <td class="bs-date"><span class="bk-date-label"><CalendarDays :size="13" />Booking date</span><div class="bk-reservation-date">{{b.booking_date}}</div><small class="cell-sub">{{fmtRange12(b.start_time,b.end_time)}}</small></td>
               <td class="bs-listing"><div class="bk-listing">{{listingName(b)}}</div><small class="cell-sub">{{locationName(b)}}</small></td>
-              <td class="bs-amount"><div class="bk-amount">{{b.record_purpose==='provider_slot_block'||b.fulfillment_only?'—':money(b.total,currencyOf(b))}}</div><small class="cell-sub">{{b.fulfillment_only?'Previous operator’s contract':bookingPaymentLabel(b)}}</small></td>
-              <td class="bs-status"><span class="badge" :class="statusBadge(b.payment_deadline?'pending':b.booking_status)">{{bookingReservationLabel(b)}}</span><small v-if="b.payment_deadline" class="bk-payment-deadline">{{bookingDeadlineLabel(b.payment_deadline)}}</small></td>
+              <td class="bs-amount"><div class="bk-amount">{{b.record_purpose==='provider_slot_block'||b.fulfillment_only?'—':money(b.total,currencyOf(b))}}</div>
+                <small v-if="b.fulfillment_only" class="cell-sub">Previous operator’s contract</small>
+                <span v-else class="bk-state" :data-tone="paymentTone(bookingPaymentLabel(b))">
+                  <component :is="stateIcons[paymentTone(bookingPaymentLabel(b))]" :size="13" />{{ bookingPaymentLabel(b) }}
+                </span>
+              </td>
+              <td class="bs-status"><span class="bk-state" :data-tone="bookingState(b)">
+                <component :is="stateIcons[bookingState(b)] || CircleDot" :size="13" />{{ bookingReservationLabel(b) }}
+              </span><small v-if="b.payment_deadline" class="bk-payment-deadline">{{bookingDeadlineLabel(b.payment_deadline)}}</small></td>
               <td class="bs-details"><button class="bk-view-details" :aria-label="'View details for '+bookingRefLabel(b)" @click="viewingId=b.id">View details</button><details v-if="can(CAP.MANAGE_BOOKINGS)&&b.booking_status!=='cancelled'" class="bs-more"><summary>More <ChevronDown :size="12"/></summary><div><button @click="openEdit($event,b)">Edit booking</button><button @click="promptCancel($event,b)">Cancel booking</button></div></details></td>
             </tr>
           </tbody>
@@ -746,71 +754,6 @@ function openExport() {
 .bk-period{display:flex;align-items:end;flex-wrap:wrap;gap:14px;padding:20px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
 .bk-period label{display:grid;gap:7px;font-size:12px;font-weight:600}.bk-period select,.bk-period input{min-height:38px;padding:8px 12px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:7px;font:inherit}.bk-period p{margin:0 0 2px auto;text-align:right;font-size:11px;line-height:1.6;color:var(--muted)}.bk-period-actions{display:flex;gap:10px}.bk-error{padding:16px;background:var(--surface);border:1px solid #d65b62;border-radius:8px}.bk-report-state{padding:35px;text-align:center;color:var(--muted)}.bk-records-head{display:flex;align-items:center;justify-content:space-between;padding:20px;border-bottom:1px solid var(--border)}.bk-records-head h2{margin:0 0 5px;font-size:16px}.bk-records-head p{margin:0;font-size:12px;color:var(--muted)}.bk-records-head a,.bk-ref{font-size:12px;color:var(--primary);background:none;border:0;cursor:pointer;text-align:left;padding:0}.bk-ref{font-weight:650;text-decoration:underline;text-underline-offset:3px}.bk-records small.cell-sub{display:block;max-width:190px;line-height:1.5;margin-top:5px}.bk-channel{font-size:12px;font-weight:600}.bk-amount{white-space:nowrap;font-weight:650;font-variant-numeric:tabular-nums}.bk-block{color:var(--muted)}.booking-workspace :focus-visible{outline:2px solid var(--primary);outline-offset:3px}.bk-records .row-clickable:hover{background:color-mix(in srgb,var(--primary) 5%,var(--surface))}.bk-records .badge{font-size:11px;white-space:nowrap}.bk-records .table-wrap table{min-width:940px}
 @media(max-width:800px){.bk-period p{text-align:left;margin-left:0}.bk-period{padding:16px}.bk-period-actions{flex-wrap:wrap}.bk-records-head{gap:14px;align-items:start}.bk-records-head a{flex-shrink:0}}
-/* ── Page header actions ──────────────────────────────────────────────────── */
-.bk-head-actions { display: flex; gap: 10px; }
-
-/* ── Toolbar ──────────────────────────────────────────────────────────────── */
-.bk-toolbar {
-  display: flex; align-items: center; gap: 10px;
-  padding: 14px 18px; border-bottom: 1px solid var(--border, #f1f5f9);
-}
-.bk-search {
-  flex: 1; display: flex; align-items: center; gap: 8px;
-  background: var(--surface-hover, #f8fafc); border: 1px solid var(--border, #e2e8f0); border-radius: 8px;
-  padding: 7px 12px; max-width: 360px;
-}
-.bk-search input { border: none; background: transparent; font-size: 13.5px; color: var(--text, #0f172a); outline: none; width: 100%; }
-.bk-search input::placeholder { color: var(--text-light, #94a3b8); }
-.bk-search svg  { color: var(--text-light, #94a3b8); flex-shrink: 0; }
-.bk-toolbar-right { display: flex; align-items: center; gap: 6px; margin-left: auto; }
-.bk-filter-btn {
-  display: flex; align-items: center; gap: 6px;
-  padding: 7px 13px; border-radius: 8px; border: 1px solid var(--border, #e2e8f0);
-  background: var(--surface, #ffffff); color: var(--text-secondary, #475569); font-size: 13px; font-weight: 500; cursor: pointer;
-  transition: all .15s;
-}
-.bk-filter-btn:hover, .bk-filter-btn.active { background: var(--bg, #f1f5f9); border-color: var(--border-strong, #cbd5e1); color: var(--text, #0f172a); }
-.bk-filter-count {
-  background: #0f172a; color: #fff;
-  font-size: 11px; font-weight: 700; border-radius: 999px;
-  min-width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; padding: 0 5px;
-}
-.bk-reset-btn {
-  padding: 7px 8px; border-radius: 8px; border: 1px solid var(--border, #e2e8f0);
-  background: var(--surface, #ffffff); color: var(--text-light, #94a3b8); cursor: pointer; display: flex; align-items: center;
-  transition: all .15s;
-}
-.bk-reset-btn:hover { background: var(--danger-bg, #fee2e2); color: var(--danger-ink, #dc2626); border-color: var(--danger-border, #fca5a5); }
-
-/* ── Filter panel ─────────────────────────────────────────────────────────── */
-.bk-filter-panel {
-  padding: 16px 18px 12px; border-bottom: 1px solid var(--border, #f1f5f9);
-  background: var(--bg); animation: filterSlide .15s ease;
-}
-@keyframes filterSlide { from { opacity: 0; transform: translateY(-6px); } }
-.bk-filter-grid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px;
-}
-.bk-filter-field { display: flex; flex-direction: column; gap: 4px; }
-.bk-filter-field label { font-size: 11px; font-weight: 600; color: var(--text-light, #94a3b8); text-transform: uppercase; letter-spacing: .05em; }
-.bk-filter-field select,
-.bk-filter-field input {
-  padding: 7px 10px; border: 1px solid var(--border, #e2e8f0); border-radius: 7px;
-  font-size: 12.5px; color: var(--text, #0f172a); background: var(--surface, #ffffff); appearance: none;
-  transition: border-color .15s;
-}
-.bk-filter-field select:focus, .bk-filter-field input:focus { outline: none; border-color: #3b82f6; }
-.bk-filter-footer {
-  display: flex; align-items: center; justify-content: space-between;
-  margin-top: 12px;
-}
-.bk-filter-count-label { font-size: 12px; color: var(--text-light, #94a3b8); }
-.bk-reset-link {
-  display: flex; align-items: center; gap: 5px;
-  font-size: 12px; color: var(--text-muted, #64748b); background: none; border: none; cursor: pointer;
-}
-.bk-reset-link:hover { color: var(--danger-ink, #dc2626); }
-
 /* ── Table ────────────────────────────────────────────────────────────────── */
 .bk-table{width:100%;min-width:940px;table-layout:fixed}.bk-table th,.bk-table td{padding:16px 14px;vertical-align:top;white-space:normal;overflow-wrap:anywhere}.bk-table th{font-size:11px}.bk-sort{display:flex;align-items:center;gap:5px;background:none;border:0;padding:0;color:inherit;font:inherit;font-weight:600;text-align:left;cursor:pointer}.bk-sort.secondary{margin-top:6px;font-weight:400}.bk-sort:hover{color:var(--text)}.bk-sort:focus-visible{outline:2px solid var(--primary);outline-offset:3px}.bk-table .bk-ref{font-size:11px;color:var(--primary-ink);overflow-wrap:anywhere}.bk-table .cell-sub{display:block;font-size:11px;line-height:1.5;margin-top:5px}.bk-listing{font-size:12px;margin-top:8px;line-height:1.5}.bk-reservation-date{white-space:nowrap;font-weight:600;font-size:12px}.bk-table .bk-amount{font-size:13px;white-space:nowrap;margin-bottom:8px}.bk-table .bk-cust-link{font-size:12px;font-weight:600}.bk-table .row-actions{margin-top:10px}.bk-table .badge{max-width:100%;font-size:10px}.bk-table .bk-channel{font-size:12px}
 .th-sort { cursor: pointer; user-select: none; white-space: nowrap; }
@@ -918,18 +861,6 @@ function openExport() {
 
 /* ── Phone (≤600px) ───────────────────────────────────────────────────────── */
 @media (max-width: 600px) {
-  /* Filter fields: 16px font kills iOS auto-zoom, 44px min tap target */
-  .bk-filter-field select,
-  .bk-filter-field input {
-    font-size: 16px;
-    padding: 10px 12px;
-    min-height: 44px;
-  }
-
-  /* Header action cluster can wrap instead of overflowing on narrow phones */
-  .bk-head-actions { flex-wrap: wrap; width: 100%; }
-  .bk-head-actions .btn { flex: 1 1 auto; justify-content: center; }
-
   /* Teleported modals become bottom sheets */
   .bk-modal-backdrop { padding: 0; align-items: flex-end; }
   .bk-modal {
@@ -952,9 +883,39 @@ function openExport() {
   .export-option-btn { min-height: 44px; }
 }
 
-.bk-table{table-layout:auto;min-width:780px}.bk-table th,.bk-table td{padding:16px 18px}.bk-table .bk-listing{margin-top:0;max-width:250px}.bk-customer-name{font-size:13px;margin-top:8px;font-weight:550}.bk-view-details,.bk-edit-link{border:0;background:none;color:var(--primary);font-size:12px;cursor:pointer;padding:5px 0;white-space:nowrap}.bk-view-details{font-weight:600}.bk-edit-link{display:block;color:var(--text-muted);margin-top:6px}.bk-table .bk-ref{text-decoration:none;font-size:12px}.bk-statement-row:hover{background:var(--bg)}.bk-records .table-wrap table{min-width:780px}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
-@media(max-width:700px){.bk-records .table-wrap table{display:block;min-width:0}.bk-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}.bk-table tbody{display:block}.bk-table tr.bk-statement-row{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'booking amount' 'listing status' 'date details';gap:14px;padding:18px 14px;border-bottom:1px solid var(--border)}.bk-table .bk-statement-row td{padding:0;border:0;min-width:0}.bs-booking{grid-area:booking}.bs-amount{grid-area:amount;text-align:right}.bs-listing{grid-area:listing}.bs-status{grid-area:status;text-align:right}.bs-date{grid-area:date}.bs-details{grid-area:details;text-align:right}.bk-table .bs-details .bk-edit-link{margin-left:auto}.bk-table .bk-listing{font-size:11px}}
-@media(max-width:480px){.bk-table tr.bk-statement-row{grid-template-areas:'booking booking' 'listing listing' 'amount status' 'date details';gap:12px}.bk-table .bs-amount{text-align:start}.bk-table .bk-view-details,.bs-more summary{min-height:44px;display:inline-flex;align-items:center;justify-content:center}.bk-table .bk-listing{font-size:12px}}
+.bk-table{table-layout:auto;min-width:780px}.bk-table th,.bk-table td{padding:16px 12px}.bk-table .bk-listing{margin-top:0;max-width:250px}.bk-customer-name{font-size:13px;margin-top:8px;font-weight:550}.bk-view-details,.bk-edit-link{border:0;background:none;color:var(--primary);font-size:12px;cursor:pointer;padding:5px 0;white-space:nowrap}.bk-view-details{font-weight:600}.bk-edit-link{display:block;color:var(--text-muted);margin-top:6px}.bk-table .bk-ref{text-decoration:none;font-size:12px}.bk-statement-row:hover{background:var(--bg)}.bk-records .table-wrap table{min-width:780px}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+@media(max-width:700px){.bk-records .table-wrap table{display:block;min-width:0}.bk-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}.bk-table tbody{display:block}.bk-table tr.bk-statement-row{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'booking amount' 'listing status' 'created date' 'details details';gap:14px;padding:18px 14px;border-bottom:1px solid var(--border)}.bk-table .bk-statement-row td{padding:0;border:0;min-width:0}.bs-booking{grid-area:booking}.bs-amount{grid-area:amount;text-align:right}.bs-listing{grid-area:listing}.bs-status{grid-area:status;text-align:right}.bs-date{grid-area:date}.bs-details{grid-area:details;text-align:right}.bk-table .bs-details .bk-edit-link{margin-left:auto}.bk-table .bk-listing{font-size:11px}}
+@media(max-width:480px){.bk-table tr.bk-statement-row{grid-template-areas:'booking booking' 'listing listing' 'created date' 'amount status' 'details details';gap:12px}.bk-table .bs-amount{text-align:start}.bk-table .bk-view-details,.bs-more summary{min-height:44px;display:inline-flex;align-items:center;justify-content:center}.bk-table .bk-listing{font-size:12px}}
 .bs-more{font-size:11px;margin-top:8px}.bs-more summary{display:flex;gap:4px;align-items:center;cursor:pointer;color:var(--text-muted);list-style:none}.bs-more summary::-webkit-details-marker{display:none}.bs-more>div{display:flex;flex-direction:column;gap:7px;margin-top:10px}.bs-more button{border:0;padding:0;background:none;text-align:left;color:var(--primary);font:inherit;cursor:pointer}.bs-more button:last-child{color:var(--danger-ink)}
 .bk-customer-filter{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:12px 16px;border:1px solid var(--border);border-radius:8px;background:var(--primary-soft);font-size:13px}.bk-customer-filter button{border:0;background:none;color:var(--primary);cursor:pointer;text-decoration:underline}
+
+.bk-chip { max-width:100%; min-width:0; }
+.bk-chip span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.bk-chip .lf-active-group { flex-shrink:0; max-width:52%; }
+.bk-date-label { display:none; }
+.bk-sort { white-space:nowrap; }
+.bk-table th:is([aria-sort=descending],[aria-sort=ascending]) { color:var(--primary-ink); }
+.bk-table .bs-created { font-variant-numeric:tabular-nums; }
+.bk-table .bs-date .cell-sub { white-space:nowrap; }
+.bk-state {
+  display:inline-flex; align-items:center; gap:5px; padding:4px 8px;
+  font-size:11px; line-height:1.35; font-weight:650; border-radius:7px;
+  color:var(--text-muted); background:var(--bg); white-space:nowrap;
+}
+.bk-state svg { flex-shrink:0; }
+.bk-state[data-tone=confirmed] { color:var(--primary-ink); background:var(--primary-soft); }
+.bk-state:is([data-tone=paid],[data-tone=completed]) { color:var(--positive-ink); background:var(--positive-bg); }
+.bk-state:is([data-tone=cancelled],[data-tone=no_show]) { color:var(--danger-ink); background:var(--danger-bg); }
+.bk-state:is([data-tone=pending],[data-tone=partial]) { color:var(--warning-ink); background:var(--warning-bg); }
+.bk-state[data-tone=refund] { color:var(--purple-ink); background:var(--purple-bg); }
+@media (max-width:700px) {
+  .bk-records-head { flex-wrap:wrap; padding:16px; }
+  .bk-date-label { display:flex; align-items:center; gap:5px; font-size:11px; color:var(--text-muted); margin-bottom:5px; }
+  .bk-table tr.bk-statement-row { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .bk-table .bs-created { grid-area:created; }
+  .bk-table .bs-date .cell-sub,.bk-state { white-space:normal; overflow-wrap:normal; }
+  .bk-table .bs-details { display:flex; align-items:baseline; justify-content:space-between; text-align:start; border-top:1px solid var(--border); }
+  .bk-table .bs-more { margin-top:0; }
+  .bk-refresh span { display:none; }
+}
 </style>

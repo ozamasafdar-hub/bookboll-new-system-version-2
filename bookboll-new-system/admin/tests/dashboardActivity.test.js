@@ -5,6 +5,7 @@ import { createServer } from 'vite'
 import { renderToString } from 'vue/server-renderer'
 import { setupComponent } from './helpers/componentSetup.mjs'
 import * as bookingFrequency from '../src/lib/bookingFrequency.js'
+import * as bookingFilters from '../src/lib/bookingFilters.js'
 import * as bookingActivity from '../src/lib/bookingActivity.js'
 
 const vite = await createServer({ server:{ middlewareMode:true, hmr:false }, appType:'custom' })
@@ -22,6 +23,7 @@ function mount(t, fetchBookingsDashboard) {
     'vue-router': { useRoute: () => ({ query: {} }), useRouter: () => ({}) },
     '../lib/bookings.js': { fetchBookingsDashboard, firstError: res => res.message },
     '../lib/bookingActivity.js': bookingActivity,
+    '../lib/bookingFilters.js': bookingFilters,
     '../lib/currentUser.js': { useCurrentUser: () => user },
     '../lib/jurisdiction.js': { useJurisdiction: () => ({ scopeCountries: x => x, scopeCities: x => x }) },
     '../lib/premium.js': { usePremium: () => ({}) },
@@ -50,6 +52,23 @@ test('venue and inclusive date selections request scoped server frequency for th
   const html = await summaryHtml(page.activity.value)
   assert.match(html, /1\.50×/)
   assert.match(html, /50% booked more than once/)
+})
+
+test('record dates and export field rules intersect the booking range and reset together', async t => {
+  const queries = []
+  const page = mount(t, async query => { queries.push(query); return response({matched:1}) })
+  page.filterDateFrom.value = '2026-12-01'
+  page.filterCreatedTo.value = '2026-11-30'
+  page.rules.value = [{field:'total', op:'min', value:'50'}, bookingFilters.newRule('venue')]
+  await page.load()
+  assert.equal(queries[0].date_from, '2026-12-01')
+  assert.equal(queries[0].created_to, '2026-11-30')
+  assert.deepEqual(JSON.parse(queries[0].field_filters), [{field:'total', op:'min', value:'50'}])
+  assert.equal(page.activeFilterCount.value, 3)
+  page.resetFilters()
+  await page.load()
+  assert.equal(page.activeFilterCount.value, 0)
+  for (const key of ['date_from','created_to','field_filters']) assert.equal(queries[1][key], '')
 })
 
 test('invalid custom dates clear the report, open-ended dates work, and presets replace previous boundaries', async t => {

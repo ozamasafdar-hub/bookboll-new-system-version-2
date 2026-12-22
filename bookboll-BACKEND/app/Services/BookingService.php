@@ -4489,11 +4489,13 @@ class BookingService
             'created_from'=>'nullable|date_format:Y-m-d', 'created_to'=>'nullable|date_format:Y-m-d'.($request->filled('created_from') ? '|after_or_equal:created_from' : ''),
             'date_basis'=>'nullable|in:booking,created', 'search'=>'nullable|string|max:200', 'customer_id'=>'nullable|integer|min:1',
             'record_view'=>'nullable|in:latest,upcoming',
+            'field_filters'=>'nullable|string|max:16384',
+            'payment_method.*'=>'string|max:100', 'currency.*'=>'string|max:20',
         ]);
         $filters = $this->dashboardFilters($request);
         \Illuminate\Support\Facades\Validator::make($filters,[
             'status.*'=>'in:confirmed,completed,pending,cancelled,no_show',
-            'payment_status.*'=>'in:paid,fully_paid,pending,deposit_paid,skipped,refunded,unpaid',
+            'payment_status.*'=>'in:paid,fully_paid,pending,deposit_paid,skipped,refunded,unpaid,cancelled',
             'channel.*'=>'in:marketplace,provider_site,manual,site,admin,unknown,auto',
             'kind.*'=>'in:venue,event,membership', 'purpose.*'=>'in:booking,provider_slot_block,needs_review',
             'business_id.*'=>['regex:/^(bookboll|[1-9][0-9]*)$/'],
@@ -4563,6 +4565,7 @@ class BookingService
         $lookups = $this->dashboardLookups($request->boolean('with_customers'));
         $metadata = [
             'activity'=>$activity, 'filters'=>$filters,
+            'filter_groups'=>app(BookingReport::class)->groups(),
             'perspective'=>AccessScope::isPlatform($request->user()) ? 'platform' : 'provider',
             'business_options'=>$this->bookingBusinessOptions($lookups['locations']),
             'currency_options'=>$this->bookingCurrencyOptions(),
@@ -4643,16 +4646,17 @@ class BookingService
             'date_to'        => (string) $request->input('date_to', ''),
             'created_from'   => (string) $request->input('created_from', ''),
             'created_to'     => (string) $request->input('created_to', ''),
+            'field_filters'  => (string) $request->input('field_filters', ''),
             'sort'           => (string) $request->input('sort', $request->input('record_view') === 'upcoming' ? 'booking_date' : 'created_at'),
             'sort_dir'       => strtolower((string) $request->input('sort_dir', $request->input('record_view') === 'upcoming' ? 'asc' : 'desc')) === 'asc' ? 'asc' : 'desc',
         ];
     }
 
     /** The scoped, filtered, sorted query behind the bookings table. */
-    protected function dashboardBookingQuery(array $f)
+    protected function dashboardBookingQuery(array $f, array $ids = [])
     {
         $query = $this->bookingModel::query()
-            ->with(['claimInvitation', 'user:id,name,email,phone', 'listing:id,name,venue_id', 'venue:id,name,city_id,country_id,currency_override,owner_user_id', 'payments.ownedAllocations', 'promocode']);
+            ->with(['claimInvitation', 'user:id,name,email,phone', 'listing:id,name,venue_id', 'venue:id,name,city_id,country_id,currency_override,owner_user_id,timezone_override', 'payments.ownedAllocations', 'promocode']);
 
         // Membership calendar blocks are reservations, not customer bookings.
         if (Schema::hasColumn('bookings', 'origin')) {
@@ -4661,6 +4665,7 @@ class BookingService
         $query->where(fn($q)=>$q->whereNull('bookings.record_purpose')->orWhere('bookings.record_purpose','!=','membership_session'));
 
         $this->applyDashboardScope($query);
+        if ($ids) $query->whereIntegerInRaw('bookings.id',$ids);
         $this->applyDashboardFilters($query, $f);
         $this->applyDashboardSort($query, $f['sort'], $f['sort_dir']);
         $query->select('bookings.*')->selectRaw(BookingActivity::channelSql().' AS activity_channel')
@@ -4791,11 +4796,14 @@ class BookingService
         }
 
         if ($f['currency']) $query->whereIn(DB::raw("COALESCE(NULLIF(bookings.currency,''),'Unknown')"),$f['currency']);
-        $dateColumn=$f['date_basis'] === 'created' ? 'bookings.created_at' : 'bookings.date';
-        if ($f['date_from'] !== '')    { $query->whereDate($dateColumn, '>=', $f['date_from']); }
-        if ($f['date_to'] !== '')      { $query->whereDate($dateColumn, '<=', $f['date_to']); }
-        if ($f['created_from'] !== '') { $query->whereDate('bookings.created_at', '>=', $f['created_from']); }
-        if ($f['created_to'] !== '')   { $query->whereDate('bookings.created_at', '<=', $f['created_to']); }
+        $fields = BookingFieldFilters::fromDashboard($f);
+        // A transferred booking may be visible for fulfilment only. Even a count
+        // after applying a financial condition would reveal the former owner's data.
+        if (($fields->needsFinancialAccess() || $f['payment_status'] || $f['payment_method'] || $f['currency'])
+            && !AccessScope::isPlatform(auth()->user())) {
+            $this->applyDashboardScope($query, false);
+        }
+        $fields->apply($query);
         if (($f['record_view'] ?? 'latest') === 'upcoming') {
             $query->whereIn(DB::raw(BookingActivity::statusSql()), ['pending','confirmed']);
             $venues = Venue::whereIn('id', (clone $query)->reorder()->select('bookings.venue_id'))
@@ -5034,9 +5042,16 @@ class BookingService
 
         return collect($rows)->map(function (Booking $b) use ($venues) {
             $venue = $b->relationLoaded('venue') ? $b->venue : ($venues[$b->venue_id] ?? null);
+            $zone = $venue?->timezone_override ?: config('app.timezone');
+            $recorded = $b->created_at?->copy()->setTimezone($zone);
+            $creation = [
+                'created_date'=>$recorded?->format('Y-m-d'),
+                'created_time'=>$recorded?->format('H:i:s'),
+                'created_zone'=>$zone,
+            ];
 
             if (!AccessScope::canReadBooking(auth()->user(), $b)) {
-                return \App\Support\BookingFulfillment::summary($b) + [
+                return \App\Support\BookingFulfillment::summary($b) + $creation + [
                     'customer_email'=>$b->user?->email, 'customer_phone'=>$b->user?->phone,
                     'listing_name'=>$b->listing?->name, 'location_name'=>$venue?->name,
                 ];
@@ -5044,7 +5059,7 @@ class BookingService
 
             $currency = $b->currency ?: '';
 
-            return array_merge($this->mapDashboardBooking($b, $currency), [
+            return array_merge($this->mapDashboardBooking($b, $currency), $creation, [
                 'customer_name'  => $b->user?->name,
                 'customer_email' => $b->user?->email,
                 'customer_phone' => $b->user?->phone,

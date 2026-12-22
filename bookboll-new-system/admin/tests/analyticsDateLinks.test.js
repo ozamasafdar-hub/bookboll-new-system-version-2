@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as vue from 'vue'
 import { setupComponent } from './helpers/componentSetup.mjs'
+import * as bookingFilters from '../src/lib/bookingFilters.js'
 import * as bookingActivity from '../src/lib/bookingActivity.js'
 import * as paymentReport from '../src/lib/paymentReport.js'
 import * as paymentControls from '../src/lib/paymentFilterControls.js'
@@ -18,6 +19,7 @@ function mount(t, name, props, route = { query }) {
     'vue-router':{ useRoute:() => route, useRouter:() => ({ replace:next => {route.query = next.query} }) },
     '../lib/currentUser.js':{ useCurrentUser:() => user },
     '../lib/bookingActivity.js':bookingActivity,
+    '../lib/bookingFilters.js':bookingFilters,
     '../lib/jurisdiction.js':{ useJurisdiction:() => ({}) },
     '../lib/premium.js':{ usePremium:() => ({}) },
     '../lib/paymentReport.js':paymentReport,
@@ -59,6 +61,20 @@ test('Bookings and Customers use the linked service dates on the first request',
     assert.equal(requests[0].date_from,initialDates.from)
     assert.equal(requests[0].date_to,initialDates.to)
   }
+})
+
+test('Bookings preserves a legacy record-date link when opening the separate date filters', t => {
+  const { state, requests, start } = mount(t,'../pages/Bookings',{}, { query:{
+    date_basis:'created', date_from:'2026-12-01', date_to:'2026-12-10', created_to:'2026-12-07',
+    field_filters:'[{"field":"players","op":"min","value":"2"}]',
+  } })
+  start()
+  assert.equal(state.recordPeriod.value,'custom')
+  assert.equal(requests[0].date_basis,'booking')
+  assert.equal(requests[0].date_from,'')
+  assert.equal(requests[0].created_from,'2026-12-01')
+  assert.equal(requests[0].created_to,'2026-12-07')
+  assert.equal(JSON.parse(requests[0].field_filters)[0].value,'2')
 })
 
 test('Payments and fees request the linked date range and allow local reset', async t => {
