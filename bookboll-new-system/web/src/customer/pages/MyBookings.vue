@@ -12,6 +12,7 @@ import PersonalPage from '../components/PersonalPage.vue'
 import BookingCancellation from '../../events/account/BookingCancellation.vue'
 import ActivityList from '../../events/account/ActivityList.vue'
 import OrderDetails from '../../events/account/OrderDetails.vue'
+import JoinedBooking from '../../events/invitations/JoinedBooking.vue'
 import EventDetails from '../../events/account/EventDetails.vue'
 import { buildAccount } from '../../events/account/activities.js'
 import { t, arabic } from '../../events/account/labels.js'
@@ -65,7 +66,7 @@ watch([identity,retry], async (_,previous,invalidate)=>{
       !scopedSite.value && isPreviewEnvironment(location.hostname) ? apiFetch('/customer/booking-invitations/joined') : null,
     ])
     if (expired) return
-    if(!orders.success || !Array.isArray(orders.data?.bookings) || (!scopedSite.value &&
+    if((guests && !guests.success && guests.status!==404) || !orders.success || !Array.isArray(orders.data?.bookings) || (!scopedSite.value &&
       (!hosts?.success || !requests?.success || !feed?.success))) throw Error('Incomplete activity')
     source.value={visits:guests?.data?.visits,bookings:orders.data.bookings,hosted:hosts?.data.games,joined:requests?.data.requests,refunds:feed?.data.refundRequests || []}
     now.value=Date.now()
@@ -73,9 +74,14 @@ watch([identity,retry], async (_,previous,invalidate)=>{
   finally { if(!expired) loading.value=false }
 },{immediate:true,flush:'sync'})
 
-const keys=['order','booking','balance','event','pass','booking_id','game','game_id','request']
+const keys=['visit','order','booking','balance','event','pass','booking_id','game','game_id','request']
 const detail=computed(()=>keys.find(k=>route.query[k]!=null))
 const target=computed(()=>String(route.query[detail.value] || ''))
+const visit=computed(()=>!scopedSite.value && source.value?.visits?.find(v=>v.visit_id && v.visit_id===target.value))
+function left(){
+  router.replace({path:route.path,query:listQuery()})
+  retry.value++
+}
 const row=computed(()=>account.value.units.find(b=>String(b.id)===target.value||b.bookingRef===target.value||
   (detail.value==='order' && b.checkoutReference && b.checkoutReference===target.value)))
 const eventOnly=computed(()=>['event','pass','game','game_id','request'].includes(detail.value))
@@ -118,8 +124,9 @@ watch([()=>detail.value+':'+target.value,loading,signedIn],async ([,busy,auth],p
         <button class="action solid" @click="retry++"><RefreshCw :size="17"/>{{t('Try again','حاول مجددًا')}}</button>
       </section>
       <ActivityList v-else-if="!detail" :account="account" :refunds="source?.refunds || []" :scoped-site="scopedSite" :title="title" @open="open" @refresh="retry++"/>
+      <JoinedBooking v-else-if="detail==='visit' && visit" :key="target" :visit="visit" @left="left"/>
       <EventDetails v-else-if="eventOnly && event" :key="target" :event="event" :show-pass="detail==='pass'" @open="open"/>
-      <OrderDetails v-else-if="!eventOnly && row" :key="detail+target" :rows="account.orders.get(row.orderKey)" :booking="detail==='order'?null:row" :balance="detail==='balance'" :scoped-site="scopedSite" @open="open" @cancel="cancel.reviewCancellation($event)"/>
+      <OrderDetails v-else-if="detail!=='visit' && !eventOnly && row" :key="detail+target" :rows="account.orders.get(row.orderKey)" :booking="detail==='order'?null:row" :balance="detail==='balance'" :scoped-site="scopedSite" @open="open" @cancel="cancel.reviewCancellation($event)"/>
       <section v-else class="vacant" role="alert"><CircleAlert :size="34"/><h1 tabindex="-1">{{t('This visit isn’t available in this account','هذه الزيارة غير متاحة في هذا الحساب')}}</h1>
         <button class="action solid" @click="router.replace({path:route.path,query:listQuery()})">{{title}}</button>
       </section>

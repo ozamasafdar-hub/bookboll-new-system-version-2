@@ -44,10 +44,32 @@ final class BookingInvitationController extends Controller
 
     public function join(Request $request): JsonResponse
     {
-        abort_if($request->query->count(), 422);
-        $data = $this->validated($request, ['token' => 'required|string|size:64|regex:/^[a-f0-9]+$/D']);
+        return $this->response($this->invitations->join($this->credential($request)));
+    }
 
-        return $this->response($this->invitations->join($data['token']));
+    public function status(Request $request): JsonResponse
+    {
+        return $this->response($this->invitations->status($this->credential($request)));
+    }
+
+    private function credential(Request $request): string
+    {
+        abort_if($request->query->count(), 422);
+
+        return $this->validated($request, ['token' => 'required|string|size:64|regex:/^[a-f0-9]+$/D'])['token'];
+    }
+
+    public function roster(Request $request): JsonResponse
+    {
+        return $this->response($this->invitations->roster($this->validated($request, self::ORDER)));
+    }
+
+    public function leave(Request $request): JsonResponse
+    {
+        abort_if($request->query->count(), 422);
+        $data = $this->validated($request, ['visit_id' => 'required|uuid']);
+
+        return $this->response($this->invitations->leave($data['visit_id']));
     }
 
     public function joined(): JsonResponse
@@ -72,7 +94,13 @@ final class BookingInvitationController extends Controller
         $data = ! $request->query->count() && array_keys($body) === ['token']
             ? $this->invitations->inspect($body['token']) : null;
 
-        return $data ? $this->response($data)
-            : sendError('This invitation is unavailable.', [], 404)->header('Cache-Control', 'private, no-store');
+        if (isset($data['windows'])) {
+            return $this->response($data);
+        }
+
+        return response()->json([
+            'success' => false, 'code' => 404, 'message' => 'This invitation is unavailable.',
+            'data' => ['reason' => $data['status'] ?? 'unavailable'],
+        ], 404)->header('Cache-Control', 'private, no-store');
     }
 }

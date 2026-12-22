@@ -46,3 +46,24 @@ test('a guest visit counts as a joined booking, with no host actions or payment 
   assert.deepEqual(items[0].rows,[])
   assert.equal(buildAccount([],[],[],Date.parse('2027-01-08T17:00Z'),visits).items[0].period,'past')
 })
+test('rehearsal credentials are removed before routing and never reused as free invitations',()=>{
+  const secret='ab'.repeat(32)
+  const history={state:{invitation:secret},replaceState(value,_,path){this.state=value;this.path=path}}
+  const url=new URL('https://preview.invalid/ar/invitation#trial=12.'+secret)
+  takeInvitation(url,history)
+  assert.equal(history.path,'/ar/invitation')
+  assert.equal(history.state.invitation,null)
+  assert.equal(history.state.trial,'12.'+secret)
+  url.hash='invite='+secret
+  takeInvitation(url,history)
+  assert.equal(history.state.invitation,secret)
+  assert.equal(history.state.trial,null)
+})
+test('a guest with two parallel visits can reopen the right one without exposing the owner receipt',()=>{
+  const visits=['free','paid'].map(admission=>({host:'Ali',admission,visit_id:'opaque-'+admission,
+    windows:[{venue:'Al Sadd',listing:'Padel',date:'2027-01-08',start_time:'18:00',end_time:'20:00',timezone:'Asia/Qatar'}]}))
+  const {items,orders}=buildAccount([],[],[],Date.parse('2027-01-08T15:05Z'),visits)
+  assert.equal(orders.size,0)
+  assert.equal(new Set(items.map(i=>i.key)).size,2)
+  assert.equal(items.find(i=>i.visitId==='opaque-paid').admission,'paid')
+})

@@ -1026,10 +1026,15 @@ Route::prefix('customer')->group(function () {
 
     Route::middleware(['auth:sanctum', \App\Http\Middleware\RequirePolicyAgreement::class])->group(function () {
         Route::get('preferences', [UserController::class, 'customerPreferences'])->name('customer.preferences');
+        Route::post('booking-invitations/rehearsal/{operation}', \App\Http\Controllers\InvitationRehearsalController::class)
+            ->whereIn('operation', ['offer', 'review', 'pay'])->middleware('throttle:30,1');
         Route::prefix('booking-invitations')->controller(BookingInvitationController::class)->group(function () {
             Route::post('free', 'free')->middleware('throttle:60,1');
             Route::post('paid-draft', 'paidDraft')->middleware('throttle:30,1');
             Route::post('join', 'join')->middleware('throttle:30,1');
+            Route::post('status', 'status')->middleware('throttle:60,1');
+            Route::post('roster', 'roster')->middleware('throttle:60,1');
+            Route::post('leave', 'leave')->middleware('throttle:30,1');
             Route::get('joined', 'joined');
             Route::post('{id}/{action}', 'manage')->whereNumber('id')
                 ->whereIn('action', ['pause', 'resume', 'replace'])->middleware('throttle:30,1');

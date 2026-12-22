@@ -10,12 +10,22 @@ final class BookingInvitationSchedule
 {
     public function __construct(private readonly BookingEventSchedules $schedules) {}
 
-    public function booking(int $owner, int $id, mixed $brandOwner): array
+    public function booking(int $owner, int $id, mixed $brandOwner, bool $existingGuest = false): array
     {
         $rows = CustomerBookingOrder::owned($owner, $brandOwner)->whereKey($id)->lockForUpdate()->get();
         abort_if($rows->isEmpty(), 404);
 
-        return $this->units($rows, true);
+        return $this->units($rows, true, $existingGuest);
+    }
+
+    /** Load a participant's visits together, rechecking each link's original booker. */
+    public function joinedUnits(Collection $links): array
+    {
+        $owners = $links->pluck('owner_id', 'anchor_booking_id');
+        $bookings = Booking::whereKey($owners->keys()->all())->get()
+            ->filter(fn ($booking) => $owners[$booking->id] === (int) $booking->user_id);
+
+        return $this->units($bookings, false, true);
     }
 
     /** Re-open exactly the saved units. New reservations never change an existing offer. */
@@ -91,6 +101,9 @@ final class BookingInvitationSchedule
 
     public function current(BookingInvitation $link, array $units): bool
     {
+        if ($link->bookingIds() !== [$link->anchor_booking_id]) {
+            return false;
+        }
         foreach ($link->schedule as $original) {
             $unit = $units[$original['id']] ?? null;
             // Native JSON columns may reorder object keys on storage.
@@ -103,11 +116,10 @@ final class BookingInvitationSchedule
         return true;
     }
 
-    /** Shared public allowlist for host review and anonymous inspection. */
-    public function recipient(BookingInvitation $link, ?string $hostName): array
+    public function windows(array $slots): array
     {
         $windows = [];
-        foreach ($link->schedule as $slot) {
+        foreach ($slots as $slot) {
             $key = implode('|', [$slot['date'], $slot['start_time'], $slot['end_time'], $slot['timezone'],
                 $slot['venue']['id'], $slot['listing']['id']]);
             $windows[$key] ??= Arr::only($slot, ['date', 'start_time', 'end_date', 'end_time', 'timezone']) + [
@@ -118,11 +130,17 @@ final class BookingInvitationSchedule
             $windows[$key]['units']++;
         }
 
+        return array_values($windows);
+    }
+
+    /** Shared public allowlist for host review and anonymous inspection. */
+    public function recipient(BookingInvitation $link, ?string $hostName): array
+    {
         // Use the same first name in review and on the guest ticket. Never show contact details.
         $first = preg_split('/\s+/u', trim((string) $hostName), 2)[0] ?? '';
         $host = preg_match("/^[\p{L}\p{M}'’.-]{1,48}$/u", $first) ? $first : null;
 
-        return ['host' => $host, 'approval' => 'automatic', 'windows' => array_values($windows)];
+        return ['host' => $host, 'approval' => 'automatic', 'windows' => $this->windows($link->schedule)];
     }
 
     public function owner(BookingInvitation $link, array $units): array

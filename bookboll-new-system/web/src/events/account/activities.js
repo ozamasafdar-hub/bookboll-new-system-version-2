@@ -107,10 +107,10 @@ export function buildAccount(bookings, hosted, joined, now = Date.now(), visits 
   }
   // A guest visit belongs in counts, sorting and search. Never create an
   // owner row for it, which would expose booking actions to a participant.
-  visits.forEach(({host,windows}, index) => {
+  visits.forEach(({host,windows,visit_id,admission}, index) => {
     for (const w of windows) {
       items.push({
-        key: JSON.stringify(['guest',index,w.date,w.start_time]), date:w.date,
+        visitId:visit_id, admission, key: JSON.stringify(['guest',visit_id||index,w.date,w.start_time]), date:w.date,
         guest:w, host, rows:[], roles:['joined'], title:w.listing, venue:w.venue,
         period:period(w.date,w.start_time,w.end_time,w.timezone), sort:w.date+' '+w.start_time,
         search:[w.listing,w.venue,w.date,host].join(' ').toLowerCase(),

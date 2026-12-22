@@ -115,7 +115,9 @@ function go(item){
     <article v-for="item in result.visible" :key="item.key" class="activity-card" :class="{'joined-visits':item.guest}">
       <div class="date-stub" aria-hidden="true"><span>{{when(item.date,'weekday')}}</span><strong>{{when(item.date,'day')}}</strong><span>{{when(item.date,'month')}}</span></div>
       <div v-if="item.guest" class="fixture-info">
-        <div class="tags"><span class="tag green"><CheckCircle2 :size="14"/>{{label('joined')}}</span></div>
+        <div class="tags"><span class="tag green"><CheckCircle2 :size="14"/>{{label('joined')}}</span>
+          <span v-if="item.admission" class="tag blue"><TicketCheck :size="14"/>{{item.admission==='paid'?t('Paid','مدفوع'):t('Free','مجاني')}}</span>
+        </div>
         <h2><bdi>{{item.title}}</bdi></h2>
         <p><MapPin :size="15"/><bdi>{{item.venue}}</bdi></p>
         <p class="fixture-times"><Clock3 :size="15"/>{{venueDay(item.date,arabic)}} <bdi dir="ltr">{{venueTime(item.guest,arabic)}}</bdi></p>
@@ -136,7 +138,10 @@ function go(item){
           <bdi v-else-if="item.event.game.start_time" dir="ltr">{{venueTime(item.event.game,arabic)}}</bdi>
         </p>
       </div>
-      <div v-if="!item.guest" class="fixture-end">
+      <div v-if="item.guest && item.visitId" class="fixture-end">
+        <button class="action soft" :data-focus="item.key" @click="emit('open',{visit:item.visitId})">{{t('View booking','عرض الحجز')}}<ArrowRight class="flip" :size="16"/></button>
+      </div>
+      <div v-else-if="!item.guest" class="fixture-end">
         <template v-if="item.rows.length">
           <strong><bdi dir="ltr">{{sum(item.rows,'total')}}</bdi></strong>
           <small>{{item.rows.length===1?paymentLabel(item.rows[0]):item.rows.length+' '+t('bookings','حجوزات')}}</small>

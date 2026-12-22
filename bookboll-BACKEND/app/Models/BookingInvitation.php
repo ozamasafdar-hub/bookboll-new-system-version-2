@@ -9,6 +9,8 @@ final class BookingInvitation extends Model
     protected $hidden = ['token', 'token_hash', 'schedule', 'owner_id'];
 
     protected $casts = [
+        'owner_id' => 'integer',
+        'anchor_booking_id' => 'integer',
         'schedule' => 'array',
         'paused' => 'boolean',
         'token' => 'encrypted',

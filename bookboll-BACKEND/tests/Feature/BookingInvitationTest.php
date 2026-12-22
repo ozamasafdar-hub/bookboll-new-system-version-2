@@ -52,6 +52,8 @@ beforeEach(function () {
         $table->id();
         $table->string('name');
         $table->integer('business_id');
+        $table->decimal('latitude', 10, 7)->nullable();
+        $table->decimal('longitude', 10, 7)->nullable();
     });
     Schema::create('listings', function (Blueprint $table) {
         $table->id();
@@ -85,6 +87,7 @@ beforeEach(function () {
         $table->string('action');
     });
     (require database_path('migrations/2026_12_22_000003_create_booking_invitations.php'))->up();
+    (require database_path('migrations/2026_12_22_000004_add_visit_identity_to_booking_guests.php'))->up();
     DB::table('users')->insert([['id' => 10, 'status' => 'active'], ['id' => 11, 'status' => 'active']]);
     DB::table('venues')->insert(['id' => 20, 'name' => 'Al Sadd', 'business_id' => 40]);
     DB::table('listings')->insert(['id' => 30, 'name' => 'Football', 'venue_id' => 20]);
@@ -236,4 +239,223 @@ it('keeps the joined visit in the guest account at the door and after play, but 
     $this->getJson(INVITATIONS.'/joined')->assertOk()->assertJsonCount(1, 'data.visits');
     DB::table('bookings')->where('id', 1)->update(['status' => 'cancelled']);
     $this->getJson(INVITATIONS.'/joined')->assertOk()->assertJsonCount(0, 'data.visits');
+});
+
+it('keeps guests who joined before visit identifiers were introduced', function () {
+    $migration = require database_path('migrations/2026_12_22_000004_add_visit_identity_to_booking_guests.php');
+    $migration->down();
+    $link = privateBooking();
+    DB::table('booking_invitation_guests')->insert([
+        'invitation_id' => $link['id'], 'user_id' => 11, 'joined_at' => now(),
+    ]);
+    DB::table('booking_invitations')->where('id', $link['id'])->update(['claimed' => 1]);
+    $migration->up();
+    $this->actingAs(User::findOrFail(11), 'sanctum');
+    $visit = $this->getJson(INVITATIONS.'/joined')->assertOk()->assertJsonCount(1, 'data.visits')
+        ->assertJsonPath('data.visits.0.admission', 'free')->json('data.visits.0.visit_id');
+    expect(Str::isUuid($visit))->toBeTrue();
+    $this->postJson(INVITATIONS.'/status', ['token' => $link['token']])->assertJsonPath('data.visit_id', $visit);
+    $this->postJson(INVITATIONS.'/leave', ['visit_id' => $visit])->assertOk();
+    $this->getJson(INVITATIONS.'/joined')->assertOk()->assertJsonCount(0, 'data.visits');
+});
+
+it('serves one private roster per booking only to its owner and never creates a link on read', function () {
+    $roster = INVITATIONS.'/roster';
+    $this->postJson($roster, ['booking_id' => 1])->assertOk()
+        ->assertJsonCount(0, 'data.players')->assertJsonPath('data.counts.total', 0);
+    expect(DB::table('booking_invitations')->count())->toBe(0);
+    $link = privateBooking();
+    $this->postJson(INVITATIONS.'/status', ['token' => $link['token']])->assertJsonPath('data.status', 'owner')
+        ->assertDontSee('players')->assertDontSee('RES-1');
+    $this->postJson($roster, ['booking_id' => 1, 'brand_owner' => '81'])->assertNotFound();
+    $this->postJson($roster, ['booking_id' => 1, 'user_id' => 10])->assertUnprocessable();
+    DB::table('users')->where('id', 11)->update(['name' => 'Maya Guest']);
+    $this->actingAs(User::findOrFail(11), 'sanctum');
+    $this->postJson($roster, ['booking_id' => 1])->assertNotFound();
+    $this->postJson(INVITATIONS.'/join', ['token' => $link['token']])->assertOk();
+    $this->postJson($roster, ['booking_id' => 1])->assertNotFound()->assertDontSee('Maya');
+    $this->actingAs(User::findOrFail(10), 'sanctum');
+    $this->postJson($roster, ['booking_id' => 2])->assertOk()->assertJsonCount(0, 'data.players');
+    $payload = $this->postJson($roster, ['booking_id' => 1, 'brand_owner' => '80'])->assertOk()
+        ->assertJsonPath('data.players.0.name', 'Maya Guest')->assertJsonPath('data.players.0.admission', 'free')
+        ->assertJsonPath('data.counts.free', 1)->assertJsonPath('data.counts.paid', 0)
+        ->assertDontSee('QAR')->assertDontSee('token')->assertDontSee('RES-1')->json('data');
+    expect(array_keys($payload['players'][0]))->toBe(['name', 'admission', 'joined_at']);
+    DB::table('users')->where('id', 11)->update(['name' => 'player@example.org']);
+    $this->postJson($roster, ['booking_id' => 1])->assertOk()->assertJsonPath('data.players.0.name', '');
+    DB::table('users')->where('id', 11)->update(['status' => 'inactive']);
+    $this->postJson($roster, ['booking_id' => 1])->assertOk()->assertJsonCount(0, 'data.players');
+    DB::table('bookings')->where('id', 1)->update(['user_id' => 11]);
+    $this->postJson($roster, ['booking_id' => 1])->assertNotFound();
+    DB::table('users')->where('id', 11)->update(['status' => 'active']);
+    $this->actingAs(User::findOrFail(11), 'sanctum');
+    $this->postJson($roster, ['booking_id' => 1])->assertConflict();
+    $this->getJson(INVITATIONS.'/joined')->assertJsonCount(0, 'data.visits');
+});
+
+it('returns the signed-in guest to the same visit and hides unavailable details', function () {
+    $link = privateBooking();
+    $inspect = INVITATIONS.'/inspect';
+    $status = INVITATIONS.'/status';
+    $join = INVITATIONS.'/join';
+    $credential = ['token' => $link['token']];
+    $guest = User::findOrFail(11);
+    DB::table('venues')->where('id', 20)->update(['latitude' => 25.28, 'longitude' => 51.52]);
+    $this->postJson($inspect, $credential)->assertOk()->assertDontSee('directions_url');
+    $this->postJson($status.'?token='.$link['token'])->assertUnprocessable();
+    $this->postJson($status, $credential + ['user_id' => 11])->assertUnprocessable();
+    $this->actingAs($guest, 'sanctum');
+    $this->postJson($status, $credential)->assertOk()->assertJsonPath('data.status', 'open')
+        ->assertDontSee('directions_url')->assertDontSee('visit_id')->assertDontSee('players');
+    $visit = $this->postJson($join, $credential)->assertOk()->assertJsonPath('data.can_leave', true)
+        ->assertJsonPath('data.directions_url', 'https://www.google.com/maps/search/?api=1&query=25.2800000,51.5200000')
+        ->assertDontSee('booking_id')->assertDontSee('RES-1')->assertDontSee('token')->json('data.visit_id');
+    expect(Str::isUuid($visit))->toBeTrue();
+    $this->postJson($join, $credential)->assertOk()->assertJsonPath('data.visit_id', $visit);
+    $this->postJson($status, $credential)->assertOk()->assertJsonPath('data.status', 'joined')
+        ->assertJsonPath('data.visit_id', $visit);
+    $this->actingAs(User::findOrFail(10), 'sanctum');
+    $path = INVITATIONS.'/'.$link['id'];
+    $this->postJson($path.'/pause', ['version' => 1, 'retry_key' => (string) Str::uuid()])->assertOk();
+    $this->postJson($inspect, $credential)->assertNotFound()->assertJsonPath('data.reason', 'paused')
+        ->assertDontSee('Sam')->assertDontSee('Al Sadd');
+    $this->actingAs($guest, 'sanctum');
+    $this->postJson($status, $credential)->assertOk()->assertJsonPath('data.status', 'joined')
+        ->assertJsonPath('data.visit_id', $visit);
+    DB::table('users')->insert(['id' => 12, 'status' => 'active']);
+    $this->actingAs(User::findOrFail(12), 'sanctum');
+    $this->postJson($status, $credential)->assertJsonPath('data.status', 'paused')
+        ->assertDontSee('Sam')->assertDontSee('Al Sadd')->assertDontSee($visit);
+    $this->actingAs(User::findOrFail(10), 'sanctum');
+    $this->postJson($path.'/resume', ['version' => 2, 'retry_key' => (string) Str::uuid()])->assertOk();
+    $next = $this->postJson($path.'/replace', ['version' => 3, 'retry_key' => (string) Str::uuid()])
+        ->assertOk()->json('data.link.token');
+    $this->actingAs($guest, 'sanctum');
+    $this->postJson($status, $credential)->assertJsonPath('data.status', 'unavailable')
+        ->assertDontSee('Sam')->assertDontSee('Al Sadd')->assertDontSee($visit);
+    $this->postJson($status, ['token' => $next])->assertJsonPath('data.visit_id', $visit);
+    $this->getJson(INVITATIONS.'/joined')->assertJsonPath('data.visits.0.visit_id', $visit);
+    $this->travelTo(now('Asia/Qatar')->setDate(2027, 1, 8)->setTime(18, 0));
+    $this->postJson($inspect, ['token' => $next])->assertNotFound()->assertJsonPath('data.reason', 'expired')
+        ->assertDontSee('Sam')->assertDontSee('Al Sadd');
+    $this->postJson($status, ['token' => $next])->assertJsonPath('data.status', 'joined')
+        ->assertJsonPath('data.can_leave', false);
+    $this->postJson(INVITATIONS.'/leave', ['visit_id' => $visit])->assertConflict();
+    $this->actingAs(User::findOrFail(12), 'sanctum');
+    $this->postJson($status, ['token' => $next])->assertJsonPath('data.status', 'expired')->assertDontSee('Sam');
+    $this->actingAs(User::findOrFail(10), 'sanctum');
+    $this->postJson(INVITATIONS.'/roster', ['booking_id' => 1])->assertOk()->assertJsonPath('data.counts.free', 1);
+    $this->postJson(INVITATIONS.'/free', ['booking_id' => 1])->assertConflict();
+});
+
+it('withdraws only the signed-in free participant and protects a subsequent rejoin against stale retries', function () {
+    $link = privateBooking();
+    $secondCourt = privateBooking(2);
+    $join = INVITATIONS.'/join';
+    $leave = INVITATIONS.'/leave';
+    $guest = User::findOrFail(11);
+    $host = User::findOrFail(10);
+    $this->actingAs($guest, 'sanctum');
+    $first = $this->postJson($join, ['token' => $link['token']])->json('data.visit_id');
+    $other = $this->postJson($join, ['token' => $secondCourt['token']])->json('data.visit_id');
+    expect($first)->not->toBe($other);
+    $data = ['visit_id' => $first];
+    $this->actingAs($host, 'sanctum');
+    $this->postJson($leave, $data)->assertNotFound();
+    $this->actingAs($guest, 'sanctum');
+    $this->postJson($leave, $data + ['user_id' => 10])->assertUnprocessable();
+    $this->postJson($leave, $data)->assertOk()->assertJsonPath('data.left', true);
+    $this->postJson($leave, $data)->assertOk();
+    $this->getJson(INVITATIONS.'/joined')->assertJsonCount(1, 'data.visits')->assertJsonPath('data.visits.0.visit_id', $other);
+    $this->actingAs($host, 'sanctum');
+    expect(privateBooking()['claimed'])->toBe(0)->and(privateBooking(2)['claimed'])->toBe(1);
+    $this->postJson(INVITATIONS.'/roster', ['booking_id' => 1])->assertJsonCount(0, 'data.players');
+    $this->actingAs($guest, 'sanctum');
+    $new = $this->postJson($join, ['token' => $link['token']])->assertOk()->json('data.visit_id');
+    expect($new)->not->toBe($first);
+    $this->postJson($leave, $data)->assertNotFound();
+    $this->getJson(INVITATIONS.'/joined')->assertJsonCount(2, 'data.visits');
+    expect(DB::table('booking_invitation_guests')->count())->toBe(2)
+        ->and(DB::table('payments')->count())->toBe(0);
+});
+
+it('does not downgrade a protected paid participant or disclose the roster to a paid player', function () {
+    $link = privateBooking();
+    // This is the handoff from a verified rehearsal. The guest cannot supply admission.
+    $visit = DB::transaction(fn () => app(BookingInvitations::class)->admitLocked(
+        \App\Models\BookingInvitation::lockForUpdate()->findOrFail($link['id']), 11, 'paid'
+    ));
+    expect($visit['admission'])->toBe('paid')->and($visit['can_leave'])->toBeFalse()
+        ->and(privateBooking()['claimed'])->toBe(0);
+    $this->postJson(INVITATIONS.'/roster', ['booking_id' => 1])->assertOk()
+        ->assertJsonPath('data.counts.paid', 1)->assertJsonPath('data.counts.free', 0);
+    $data = ['visit_id' => $visit['visit_id']];
+    $this->postJson(INVITATIONS.'/leave', $data)->assertNotFound();
+    $this->actingAs(User::findOrFail(11), 'sanctum');
+    $this->postJson(INVITATIONS.'/leave', $data)->assertConflict();
+    $this->postJson(INVITATIONS.'/roster', ['booking_id' => 1])->assertNotFound();
+    $this->postJson(INVITATIONS.'/join', ['token' => $link['token'], 'admission' => 'paid'])->assertUnprocessable();
+    $this->postJson(INVITATIONS.'/join', ['token' => $link['token']])->assertConflict();
+    $this->postJson(INVITATIONS.'/status', ['token' => $link['token']])
+        ->assertJsonPath('data.status', 'joined')->assertJsonPath('data.admission', 'paid');
+    $this->getJson(INVITATIONS.'/joined')->assertJsonCount(1, 'data.visits')
+        ->assertJsonPath('data.visits.0.admission', 'paid')->assertJsonPath('data.visits.0.can_leave', false);
+});
+
+it('preserves paid places when a host edits the draft after admission', function () {
+    DB::table('users')->insert(['id' => 12, 'status' => 'active']);
+    $this->postJson(INVITATIONS.'/paid-draft', ['booking_id' => 1, 'paid_places' => 3])->assertOk();
+    $link = privateBooking();
+    DB::transaction(function () use ($link) {
+        $locked = \App\Models\BookingInvitation::lockForUpdate()->findOrFail($link['id']);
+        foreach ([11, 12] as $id) {
+            app(BookingInvitations::class)->admitLocked($locked, $id, 'paid');
+        }
+    });
+    $this->postJson(INVITATIONS.'/paid-draft', ['booking_id' => 1, 'paid_places' => 1])->assertConflict();
+    expect(privateBooking()['paid_places'])->toBe(3);
+    $this->postJson(INVITATIONS.'/paid-draft', ['booking_id' => 1, 'paid_places' => 2])->assertOk();
+    $this->postJson(INVITATIONS.'/roster', ['booking_id' => 1])->assertJsonPath('data.counts.paid', 2);
+});
+
+it('charges only isolated test funds, protects paid places and admits exactly one winner independently of free visits', function () {
+    (require database_path('migrations/2026_12_22_000005_create_invitation_rehearsal_payments.php'))->up();
+    DB::table('listings')->update(['name' => 'QA Invitation Courts abcdef12']);
+    DB::table('users')->insert([['id'=>12, 'status'=>'active'], ['id'=>13, 'status'=>'active']]);
+    $api = INVITATIONS.'/rehearsal/';
+    $this->postJson($api.'offer',['booking_id'=>1])->assertNotFound();
+    $this->postJson(INVITATIONS.'/paid-draft',['booking_id'=>1,'paid_places'=>1])->assertOk();
+    $private = privateBooking();
+    $offer = $this->postJson($api.'offer',['booking_id'=>1])->assertOk()->json('data.offer');
+    $this->actingAs(User::find(11), 'sanctum');
+    $this->postJson($api.'review', compact('offer'))->assertNotFound();
+    $this->postJson(INVITATIONS.'/join',['token'=>$private['token']])->assertOk();
+    $qa = function ($id) {
+        $player = User::find($id);
+        $player->email = 'qa-b05-'.str_repeat('a', 24).'@example.org';
+        $this->actingAs($player, 'sanctum');
+    };
+    $charge = ['offer'=>$offer, 'accepted'=>true,'amount_minor'=>5000,'currency'=>'QAR'];
+    foreach ([12,13] as $id) {
+        $qa($id);
+        $this->postJson($api.'pay',$charge)->assertConflict();
+        $this->postJson($api.'review', compact('offer'))->assertOk()->assertJsonPath('data.balance_minor',5000);
+    }
+    foreach ([['accepted'=>false],['amount_minor'=>10],['currency'=>'AUD'],['user_id'=>10]] as $change) {
+        $this->postJson($api.'pay',$change+$charge)->assertUnprocessable();
+    }
+    $paid = $this->postJson($api.'pay',$charge)->assertOk()->assertJsonPath('data.admission','paid')
+        ->assertJsonPath('data.balance_minor',0)->json('data');
+    $this->postJson($api.'pay',$charge)->assertOk()->assertJsonPath('data.receipt',$paid['receipt']);
+    $this->postJson(INVITATIONS.'/leave',['visit_id'=>$paid['visit_id']])->assertConflict();
+    $qa(12);
+    $this->postJson($api.'pay',$charge)->assertConflict();
+    expect(DB::table('invitation_test_receipts')->count())->toBe(1)
+        ->and((int)DB::table('invitation_test_funds')->sum('balance_minor'))->toBe(5000)
+        ->and(DB::table('payments')->count())->toBe(0);
+    $this->actingAs(User::find(10), 'sanctum');
+    $this->postJson(INVITATIONS.'/roster',['booking_id'=>1])->assertJsonPath('data.counts',['free'=>1,'paid'=>1,'total'=>2]);
+    DB::table('bookings')->where('id',1)->delete();
+    expect(DB::table('invitation_test_receipts')->count())->toBe(0)
+        ->and(DB::table('invitation_test_funds')->count())->toBe(0);
 });
