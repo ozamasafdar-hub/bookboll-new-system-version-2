@@ -335,3 +335,40 @@ it('aligns slots across midnight and never sells a continuation through a next-d
         'slots'=>[['date'=>$this->date,'start_time'=>'23:30','end_time'=>'00:30','quantity'=>1]],
     ])->assertUnprocessable();
 });
+
+it('persists one bill and one booking reference per continuing court on preview', function () {
+    config(['preview.enabled' => true, 'preview.workspace' => true, 'booking_events.invitations' => true]);
+    $this->venue->forceFill(['currency_override' => 'QAR'])->saveQuietly();
+    $this->listing->update(['base_price' => 100, 'extension_pricing' => 'percent', 'extension_value' => 20, 'listing_type' => 'per_space']);
+    $days = [$this->date, \Carbon\Carbon::parse($this->date)->addWeek()->toDateString()];
+    $slots = [];
+    foreach ($days as $i => $day) {
+        $slots[] = ['date' => $day, 'start_time' => '20:00', 'end_time' => '21:00', 'quantity' => 1, 'slot_count' => 2];
+        $slots[] = ['date' => $day, 'start_time' => '21:00', 'end_time' => '22:00', 'quantity' => 1, 'slot_count' => 2 - $i];
+    }
+    $this->actingAs($this->customer)
+        ->postJson('/api/customer/bookings/create', [
+            'venue_id' => $this->venue->id, 'listing_id' => $this->listing->id, 'slots' => $slots,
+            'payment_method' => 'cash_on_arrival',
+            'request_id' => (string) \Illuminate\Support\Str::uuid(),
+        ])->assertSuccessful();
+    $rows = Booking::where('user_id', $this->customer->id)->get();
+    expect($rows->count())->toBe(4);
+    expect($rows->pluck('booking_id')->unique()->count())->toBe(4);
+    expect((float) $rows->sum('total_price'))->toEqual(640);
+    $saved = 0;
+    foreach ($rows as $row) {
+        expect($row->currency)->toBe('QAR');
+        expect($row->payments()->count())->toBe(1);
+        expect(substr($row->start_time, 0, 5))->toBe('20:00');
+        if (substr($row->end_time, 0, 5) === '22:00') {
+            expect((float) $row->total_price)->toEqual(180);
+            expect($row->payment_breakdown['session_pricing']['saved'])->toEqual(20);
+            $saved += 20;
+        } else {
+            expect(substr($row->end_time, 0, 5))->toBe('21:00');
+            expect((float) $row->total_price)->toEqual(100);
+        }
+    }
+    expect($saved)->toBe(60);
+});

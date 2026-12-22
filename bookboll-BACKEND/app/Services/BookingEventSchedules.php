@@ -130,7 +130,7 @@ final class BookingEventSchedules
     }
 
     /** Exclude reservations with uncertain history from the available windows. */
-    public function window(Booking $booking, bool $includePaidDeposits = false): array|string
+    public function window(Booking $booking, bool $includePaidDeposits = false, bool $existingGuest = false): array|string
     {
         if ($booking->status === \BookingStatus::CANCELLED || $booking->cancelled_at
             || $booking->payment_status === \BookingPaymentStatus::CANCELLED) {
@@ -141,7 +141,7 @@ final class BookingEventSchedules
             return 'not_reservation';
         }
         $status = $includePaidDeposits ? $booking->customer_status : $booking->status;
-        if ($status !== \BookingStatus::CONFIRMED) {
+        if ($status !== \BookingStatus::CONFIRMED && ! ($existingGuest && $booking->status === \BookingStatus::COMPLETED)) {
             return match ($booking->status) {
                 \BookingStatus::PENDING => 'pending',
                 \BookingStatus::COMPLETED => 'past',
@@ -185,7 +185,7 @@ final class BookingEventSchedules
             || $to->lte($from)) {
             return 'needs_review';
         }
-        if (! $from->isFuture()) {
+        if (! $existingGuest && ! $from->isFuture()) {
             return 'past';
         }
 

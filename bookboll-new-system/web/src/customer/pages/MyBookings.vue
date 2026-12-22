@@ -3,7 +3,7 @@ import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, CalendarDays, RefreshCw, CircleAlert, LogIn } from 'lucide-vue-next'
 import { customer, isCustomer, customerTheme } from '../../lib/customerSession.js'
-import { isWhiteLabel, activeBrand } from '../../lib/brand.js'
+import { isWhiteLabel, activeBrand, isPreviewEnvironment } from '../../lib/brand.js'
 import { isEmbedded } from '../../lib/embed.js'
 import { apiFetch, getCustomerToken, CUSTOMER_TOKEN_KEY } from '../../lib/api.js'
 import { ensureSignedIn } from '../../lib/authGate.js'
@@ -48,7 +48,7 @@ onBeforeUnmount(()=>{
   window.removeEventListener('storage',resetSession)
   window.removeEventListener('pageshow',resetSession)
 })
-const account=computed(()=>buildAccount(source.value?.bookings || [],source.value?.hosted || [],source.value?.joined || [],now.value))
+const account=computed(()=>buildAccount(source.value?.bookings || [],source.value?.hosted || [],source.value?.joined || [],now.value,source.value?.visits || []))
 watch([identity,retry], async (_,previous,invalidate)=>{
   let expired=false
   invalidate(()=>{expired=true})
@@ -59,14 +59,15 @@ watch([identity,retry], async (_,previous,invalidate)=>{
   try {
     const brand=activeBrand.value?.ownerUserId
     if(isWhiteLabel.value && !brand) throw Error('Brand unavailable')
-    const [orders,hosts,requests,feed]=await Promise.all([
+    const [orders,hosts,requests,feed,guests]=await Promise.all([
       apiFetch('/customer/bookings/activity',{query:brand?{brand_owner:brand}:{}}),
       ...(!scopedSite.value ? ['/customer/games/mine/hosted','/customer/games/mine/joined','/customer/notifications/feed'].map(path=>apiFetch(path)) : []),
+      !scopedSite.value && isPreviewEnvironment(location.hostname) ? apiFetch('/customer/booking-invitations/joined') : null,
     ])
     if (expired) return
     if(!orders.success || !Array.isArray(orders.data?.bookings) || (!scopedSite.value &&
       (!hosts?.success || !requests?.success || !feed?.success))) throw Error('Incomplete activity')
-    source.value={bookings:orders.data.bookings,hosted:hosts?.data.games,joined:requests?.data.requests,refunds:feed?.data.refundRequests || []}
+    source.value={visits:guests?.data?.visits,bookings:orders.data.bookings,hosted:hosts?.data.games,joined:requests?.data.requests,refunds:feed?.data.refundRequests || []}
     now.value=Date.now()
   } catch { if (!expired) error.value=true }
   finally { if(!expired) loading.value=false }

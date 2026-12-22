@@ -19,7 +19,7 @@ final class BookingInvitationSchedule
     }
 
     /** Re-open exactly the saved units. New reservations never change an existing offer. */
-    public function forLink(BookingInvitation $link, mixed $brandOwner = null, bool $lock = false): array
+    public function forLink(BookingInvitation $link, mixed $brandOwner = null, bool $lock = false, bool $existingGuest = false): array
     {
         $query = CustomerBookingOrder::owned($link->owner_id, $brandOwner)
             ->whereKey($link->bookingIds())->orderBy('id');
@@ -27,10 +27,10 @@ final class BookingInvitationSchedule
             $query->lockForUpdate();
         }
 
-        return $this->units($query->get(), $lock);
+        return $this->units($query->get(), $lock, $existingGuest);
     }
 
-    private function units(Collection $rows, bool $lock): array
+    private function units(Collection $rows, bool $lock, bool $existingGuest = false): array
     {
         $rows->load([
             'venue:id,name,business_id',
@@ -46,7 +46,7 @@ final class BookingInvitationSchedule
 
         $units = [];
         foreach ($rows->sortBy([['date'], ['start_time'], ['end_time'], ['id']]) as $row) {
-            $slot = $this->slot($row);
+            $slot = $this->slot($row, $existingGuest);
             $reason = is_string($slot) ? $slot : null;
             $units[$row->id] = [
                 'id' => $row->id,
@@ -67,7 +67,7 @@ final class BookingInvitationSchedule
         return $units;
     }
 
-    private function slot(Booking $row): array|string
+    private function slot(Booking $row, bool $existingGuest): array|string
     {
         if (! $row->venue || ! $row->listing || $row->listing->venue_id != $row->venue_id) {
             return 'needs_review';
@@ -80,7 +80,7 @@ final class BookingInvitationSchedule
             return 'not_reservation';
         }
 
-        $window = $this->schedules->window($row, includePaidDeposits: true);
+        $window = $this->schedules->window($row, includePaidDeposits: true, existingGuest: $existingGuest);
         // An end boundary at midnight occupies only the selected day.
         if (is_array($window) && $window['date'] !== $window['end_date'] && $window['end_time'] !== '00:00:00') {
             return 'overnight';

@@ -40,7 +40,7 @@ export function participation(request, now) {
   return request.status
 }
 
-export function buildAccount(bookings, hosted, joined, now = Date.now()) {
+export function buildAccount(bookings, hosted, joined, now = Date.now(), visits = []) {
   const activities = new Map(), orders = new Map(), events = new Map(), links = new Map(), clocks = new Map()
   function period(day, start, end, zone) {
     if (!day) return 'upcoming'
@@ -105,6 +105,18 @@ export function buildAccount(bookings, hosted, joined, now = Date.now()) {
     item.venue = first?.locationName || (game?.hide_location && !event?.playing && !event?.host ? '' : game?.locationName || game?.custom_location_name)
     item.search = [item.title,item.venue,game?.sport,item.date, ...rows.flatMap(r=>[r.listingName,r.bookingRef,r.checkoutReference])].join(' ').toLowerCase()
   }
+  // A guest visit belongs in counts, sorting and search. Never create an
+  // owner row for it, which would expose booking actions to a participant.
+  visits.forEach(({host,windows}, index) => {
+    for (const w of windows) {
+      items.push({
+        key: JSON.stringify(['guest',index,w.date,w.start_time]), date:w.date,
+        guest:w, host, rows:[], roles:['joined'], title:w.listing, venue:w.venue,
+        period:period(w.date,w.start_time,w.end_time,w.timezone), sort:w.date+' '+w.start_time,
+        search:[w.listing,w.venue,w.date,host].join(' ').toLowerCase(),
+      })
+    }
+  })
   return {items,units,orders,events}
 }
 
@@ -112,7 +124,7 @@ export function filterActivities(items,{role='all',type='all',q='',period='upcom
   const counts = {upcoming:0,past:0,cancelled:0}
   const text = q.trim().toLowerCase()
   const matched = items.filter(item => (role==='all'||item.roles.includes(role)) &&
-    (type==='all'|| (type==='events' ? !!item.event : !!item.rows.length)) && item.search.includes(text))
+    (type==='all'|| (type==='events' ? !!item.event : !!item.guest || !!item.rows.length)) && item.search.includes(text))
   for (const item of matched) counts[item.period]++
   const list = matched.filter(x=>x.period===period).sort((a,b)=>
     (period==='upcoming'?1:-1)*a.sort.localeCompare(b.sort) || a.key.localeCompare(b.key))

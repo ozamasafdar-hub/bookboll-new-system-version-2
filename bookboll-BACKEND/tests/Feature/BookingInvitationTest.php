@@ -223,3 +223,17 @@ it('prices one booking for every uninterrupted court, applying each extension in
 })->with([
     [[2,2],[180,180]], [[2,1],[180,100]], [[1,2],[180,100]], [[1,1,1],[280]], [[1,0,1],[100,100]],
 ]);
+
+it('keeps the joined visit in the guest account at the door and after play, but closes new joins', function () {
+    $link = privateBooking();
+    $this->actingAs(User::findOrFail(11), 'sanctum');
+    $this->postJson(INVITATIONS.'/join', ['token' => $link['token']])->assertOk();
+    $this->travelTo(now('Asia/Qatar')->setDate(2027, 1, 8)->setTime(18, 5));
+    $this->postJson(INVITATIONS.'/inspect', ['token' => $link['token']])->assertNotFound();
+    $this->getJson(INVITATIONS.'/joined')->assertOk()->assertJsonCount(1, 'data.visits');
+    $this->travelTo(now('Asia/Qatar')->setDate(2027, 1, 9)->startOfDay());
+    DB::table('bookings')->where('id', 1)->update(['status' => 'completed']);
+    $this->getJson(INVITATIONS.'/joined')->assertOk()->assertJsonCount(1, 'data.visits');
+    DB::table('bookings')->where('id', 1)->update(['status' => 'cancelled']);
+    $this->getJson(INVITATIONS.'/joined')->assertOk()->assertJsonCount(0, 'data.visits');
+});

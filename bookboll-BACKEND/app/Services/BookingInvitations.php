@@ -88,7 +88,7 @@ final class BookingInvitations
 
         // Pausing or rotating a URL does not revoke existing participation.
         return $links->filter(fn ($link) => $hosts->has($link->owner_id)
-            && $this->schedule->current($link, $this->schedule->forLink($link)))
+            && $this->schedule->current($link, $this->schedule->forLink($link, existingGuest: true)))
             ->map(fn ($link) => $this->schedule->recipient($link, $hosts[$link->owner_id]))
             ->sortBy('windows.0.date')->values()->all();
     }

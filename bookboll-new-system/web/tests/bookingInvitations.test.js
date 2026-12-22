@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { validHeadcount, shareUrl, takeInvitation } from '../src/events/invitations/schedule.js'
+import { buildAccount, filterActivities } from '../src/events/account/activities.js'
 import { quoteBooking } from '../src/customer/booking.js'
 import { reviewDays } from '../src/events/checkout/review.js'
 
@@ -33,4 +34,15 @@ test('a fragment is stripped before routing. No token in requests, paths or quer
     assert.equal(history.state.invitation,null)
   }
   assert.equal(shareUrl('https://preview.invalid','?private=1'), '')
+})
+
+test('a guest visit counts as a joined booking, with no host actions or payment access',()=>{
+  const visits=[{host:'Ali',windows:[{venue:'Al Sadd',listing:'Padel',date:'2027-01-08',start_time:'18:00',end_time:'20:00',timezone:'Asia/Qatar'}]}]
+  const {items,orders}=buildAccount([],[],[],Date.parse('2027-01-08T15:05Z'),visits)
+  assert.equal(orders.size,0)
+  assert.equal(filterActivities(items,{role:'joined',type:'bookings',q:'sadd'}).counts.upcoming,1)
+  assert.equal(filterActivities(items,{role:'booked'}).visible.length,0)
+  assert.equal(filterActivities(items,{type:'events'}).visible.length,0)
+  assert.deepEqual(items[0].rows,[])
+  assert.equal(buildAccount([],[],[],Date.parse('2027-01-08T17:00Z'),visits).items[0].period,'past')
 })

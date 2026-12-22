@@ -2,6 +2,7 @@
 import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue'
 import { LockKeyhole, Pause, Play, Replace, X, RefreshCw, Users, Globe, ChevronDown, Check } from 'lucide-vue-next'
 import { apiFetch, CUSTOMER_TOKEN_KEY, getCustomerToken } from '../../lib/api.js'
+import { venueTime,venueDay } from '../../lib/bookingOrder.js'
 import { activeBrand } from '../../lib/brand.js'
 import { customerTheme } from '../../lib/customerSession.js'
 import { arabic,t } from '../account/labels.js'
@@ -12,14 +13,17 @@ import { validHeadcount } from './schedule.js'
 import '../components/events.css'
 import './invitations.css'
 
-const props=defineProps({anchor:Number,paid:Boolean})
+const props=defineProps({anchor:Number,paid:Boolean,reference:String})
 const emit=defineEmits(['close'])
 const dialog=ref(null),link=ref(null),busy=ref(false),error=ref(false),confirmReplace=ref(false)
 const places=ref(''),saved=ref(false)
 const valid=computed(()=>validHeadcount(places.value))
 const account=getCustomerToken()
 const scope=activeBrand.value?.ownerUserId ? {brand_owner:String(activeBrand.value.ownerUserId)} : {}
-const close=()=>emit('close')
+function close(){
+  dialog.value?.close()
+  emit('close')
+}
 function changed(e){
   if((!e.key || e.key===CUSTOMER_TOKEN_KEY) && account!==getCustomerToken()) close()
 }
@@ -58,6 +62,7 @@ async function request(action='free') {
           <div>
             <span class="inv-tag"><component :is="paid?Globe:LockKeyhole" :size="14"/>{{paid?t('Draft · Not listed','مسودة · غير منشورة'):t('Private · Free','خاصة · مجانية')}}</span>
             <h2 id="invite-title">{{paid?t('Open paid places','فتح أماكن مدفوعة'):t('Share free link','مشاركة الرابط المجاني')}}</h2>
+            <small v-if="reference"><bdi dir="ltr">{{reference}}</bdi></small>
           </div>
           <CheckoutArt :scene="paid?'04B':'04C'"/>
           <button class="iv-btn inv-close" :aria-label="t('Close','إغلاق')" @click="close"><X :size="19"/></button>
@@ -71,6 +76,7 @@ async function request(action='free') {
             <p v-else-if="!link" role="status">{{t('Checking booking…','جارٍ التحقق من الحجز…')}}</p>
             <template v-else-if="paid">
               <h3><Users :size="18"/><bdi>{{link.windows[0].listing}}</bdi></h3>
+              <p>{{venueDay(link.windows[0].date,arabic)}} · <bdi dir="ltr">{{venueTime(link.windows[0],arabic)}}</bdi></p>
               <label class="inv-field">{{t('How many paid places do you want to open?','كم مكاناً مدفوعاً تريد إتاحته؟')}}
                 <input type="number" min="1" step="1" inputmode="numeric" placeholder="8" :disabled="busy" v-model="places" @input="saved=false"/>
                 <small>{{t('Free guests don’t use paid places.','الضيوف المجانيون لا يشغلون الأماكن المدفوعة.')}}</small>

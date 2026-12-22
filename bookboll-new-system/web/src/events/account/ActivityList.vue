@@ -8,7 +8,6 @@ import { groupBookingTimes, venueDay, venueTime } from '../../lib/bookingOrder.j
 import { filterActivities, gameUrl, eventClosed, hasPass } from './activities.js'
 import { arabic, t, local, label, sum, paymentLabel, statusTone } from './labels.js'
 import BookingInvites from '../invitations/BookingInvites.vue'
-import JoinedBookings from '../invitations/JoinedBookings.vue'
 import CheckoutArt from '../checkout/CheckoutArt.vue'
 
 const props=defineProps({account:Object,refunds:Array,title:String,scopedSite:Boolean})
@@ -106,7 +105,6 @@ function go(item){
     </select></label>
     <button class="refresh" :aria-label="t('Refresh','تحديث')" @click="emit('refresh')"><RefreshCw :size="17"/></button>
   </div>
-  <JoinedBookings v-if="!scopedSite && filters.period==='upcoming' && ['all','joined'].includes(filters.role) && filters.type!=='events'" :query="filters.q"/>
   <div v-if="!result.visible.length" class="vacant">
     <CalendarDays :size="34"/><h2>{{t('No visits in this view','لا توجد زيارات في هذا العرض')}}</h2>
     <button v-if="filters.q||filters.role!=='all'||filters.type!=='all'" class="action" @click="set({q:'',type:'all',role:'all'})"><X :size="16"/>{{t('Clear filters','مسح الفلاتر')}}</button>
@@ -114,9 +112,16 @@ function go(item){
     <router-link v-if="!scopedSite" class="action" :to="local(filters.type==='events'?'/games':'/facilities')">{{filters.type==='events'?t('Browse events','تصفّح الفعاليات'):t('Find a venue','ابحث عن ملعب')}}</router-link>
   </div>
   <div v-else class="visits">
-    <article v-for="item in result.visible" :key="item.key" class="activity-card">
+    <article v-for="item in result.visible" :key="item.key" class="activity-card" :class="{'joined-visits':item.guest}">
       <div class="date-stub" aria-hidden="true"><span>{{when(item.date,'weekday')}}</span><strong>{{when(item.date,'day')}}</strong><span>{{when(item.date,'month')}}</span></div>
-      <div class="fixture-info">
+      <div v-if="item.guest" class="fixture-info">
+        <div class="tags"><span class="tag green"><CheckCircle2 :size="14"/>{{label('joined')}}</span></div>
+        <h2><bdi>{{item.title}}</bdi></h2>
+        <p><MapPin :size="15"/><bdi>{{item.venue}}</bdi></p>
+        <p class="fixture-times"><Clock3 :size="15"/>{{venueDay(item.date,arabic)}} <bdi dir="ltr">{{venueTime(item.guest,arabic)}}</bdi></p>
+        <p v-if="item.host"><Users :size="15"/>{{t('Hosted by','المستضيف')}} <bdi>{{item.host}}</bdi></p>
+      </div>
+      <div v-else class="fixture-info">
         <div class="tags">
           <span v-for="role in item.roles.filter(r=>r!=='joined')" :key="role" :class="['tag',role==='hosting'?'purple':role==='joined'?'green':'blue']"><component :is="roles[role]" :size="14"/>{{label(role)}}</span>
           <span :class="['tag',statusTone(status(item))]"><component :is="['confirmed','accepted'].includes(status(item))?CheckCircle2:statusTone(status(item))==='red'?CircleAlert:Clock3" :size="14"/>{{item.event?.state==='pending'&&!eventClosed(item.event.game)?t('Request pending','الطلب قيد المراجعة'):label(status(item))}}</span>
@@ -131,7 +136,7 @@ function go(item){
           <bdi v-else-if="item.event.game.start_time" dir="ltr">{{venueTime(item.event.game,arabic)}}</bdi>
         </p>
       </div>
-      <div class="fixture-end">
+      <div v-if="!item.guest" class="fixture-end">
         <template v-if="item.rows.length">
           <strong><bdi dir="ltr">{{sum(item.rows,'total')}}</bdi></strong>
           <small>{{item.rows.length===1?paymentLabel(item.rows[0]):item.rows.length+' '+t('bookings','حجوزات')}}</small>
